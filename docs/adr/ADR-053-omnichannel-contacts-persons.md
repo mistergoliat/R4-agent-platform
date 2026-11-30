@@ -117,6 +117,7 @@ del modelo. Un dato declarado sirve solo como pista para ofrecer la verificació
 4. Qué va primero, Instagram o Facebook: abierta.
 5. El número de WhatsApp que el módulo de la tienda ofrece es **la línea de Pesín** (la de R4). Así los mensajes que
    llegan desde la web quedan en R4 y en la mesa. (Owner, 2026-11-30.)
+6. **Código de 4 caracteres**, y **la consola también une y deshace** (no solo muestra la ficha). (Owner, 2026-11-30.)
 
 ## F2 — diseño técnico
 
@@ -219,12 +220,11 @@ continuidad para el agente es F3.
 
 **NOT_RUN** hasta el paso 4: el flujo real con un WhatsApp y el módulo instalado.
 
-### Para el owner
+### Decidido por el owner (2026-11-30)
 
-- **Largo del código:** 4 caracteres como el ejemplo (unas 920 mil combinaciones, suficiente con 10 minutos y uso
-  único) o 5.
-- **La consola:** ¿también une y deshace, o solo muestra la ficha? Por la regla «todo en la consola», la propuesta es
-  que también pueda.
+- **Largo del código: 4 caracteres** (unas 920 mil combinaciones; suficiente con 10 minutos y uso único).
+- **La consola también une y deshace**, además de mostrar la ficha, con el mismo motivo obligatorio que la mesa. Su
+  pantalla pasa primero por el lienzo.
 
 ## Fuera de alcance
 
