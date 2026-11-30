@@ -81,7 +81,8 @@ export type GoalRejectionCode = (typeof GOAL_REJECTION_CODES)[number];
 // (ADR-052) `knowledge.curate`: propose, verify and retire knowledge entries; `knowledge.sign`: sign a verified entry.
 // (ADR-054) `agent.draft`: create, revise and discard agent drafts (a draft never runs in production).
 // (ADR-058) `artifact.curate`: approve or reject proposed changes to a signed artifact; `artifact.sign`: sign one of its versions.
-export const HUMAN_SCOPES = ['consultation.answer', 'approval.decide', 'handoff.manage', 'task.cancel', 'reconciliation.manage', 'autonomy.control', 'incident.triage', 'knowledge.curate', 'knowledge.sign', 'agent.draft', 'artifact.curate', 'artifact.sign'] as const;
+// (ADR-053 F2) `contact.link`: link two contacts as one person (with a reason) and revoke such a link.
+export const HUMAN_SCOPES = ['consultation.answer', 'approval.decide', 'handoff.manage', 'task.cancel', 'reconciliation.manage', 'autonomy.control', 'incident.triage', 'knowledge.curate', 'knowledge.sign', 'agent.draft', 'artifact.curate', 'artifact.sign', 'contact.link'] as const;
 export type HumanScope = (typeof HUMAN_SCOPES)[number];
 
 /**

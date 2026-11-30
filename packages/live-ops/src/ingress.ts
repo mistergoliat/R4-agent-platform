@@ -7,6 +7,7 @@ import type { AutonomyControls } from './controls.js';
 import type { ProductionConfig, ProductionSecrets } from './mode.js';
 import type { InboundInspector } from './inspection.js';
 import { isOptOut, type ContactOptOut, type ContactStore } from './contact.js';
+import { bridgeCodeHash, type ContactLinkStore } from './contact-links.js';
 import { mediaRefContent, parseMediaRefContent, parseReactionRefContent, parseTranscriptRefContent, reactionRefContent, transcriptRefContent, type MediaKind, type MediaPerception } from './media.js';
 import { IDLE_TIMEOUT } from './idle-close.js';
 import type { OutboundDeliveryRuntime } from './outbound.js';
@@ -75,6 +76,12 @@ export interface ChannelIngressOptions {
    * is sent; in a new case the agent receives the pack's frame instead of the words. Absent: exactly as before.
    */
   readonly contact?: { readonly store: ContactStore; readonly optOut: ContactOptOut };
+  /**
+   * (ADR-053 F2) Bridge codes between channels. The adapter's `bridges` events record a code a conversation was given;
+   * with `pattern` (the pack's wording, first group = the code), a text of ANOTHER channel carrying an active code links
+   * both contacts. The input itself is unchanged (no continuity for the agent). Absent: exactly as before.
+   */
+  readonly bridge?: { readonly store: ContactLinkStore; readonly pattern?: RegExp };
 }
 
 interface ServedProfile {
@@ -228,7 +235,16 @@ export class ChannelIngress {
     for (const t of parsed.transcripts ?? []) {
       transcripts += await this.#o.store.recordTranscript(channel, conversationKey(this.#o.secrets.identityHashKey, channel, t.accountRef, t.conversationRef), t);
     }
-    return { status: 200, body: { ok: true, ...results, ...(parsed.presence ? { presence } : {}), ...(parsed.feedback ? { feedback } : {}), ...(parsed.transcripts ? { transcripts } : {}), ...(adapter.returnsOutcomes ? { landed } : {}) } };
+    // (ADR-053 F2) A bridge code the channel gave a conversation: only its hash, never an input. The sender shows the
+    // code only once it is recorded (`bridges` = how many were recorded; `limited` or `duplicate` are not).
+    let bridges = 0;
+    for (const b of parsed.bridges ?? []) {
+      if (!this.#o.bridge) break;
+      const recorded = await this.#o.bridge.store.recordBridgeCode({ channel, conversationKey: conversationKey(this.#o.secrets.identityHashKey, channel, b.accountRef, b.conversationRef) }, b.codeSha256);
+      if (recorded === 'recorded') bridges += 1;
+      emitTelemetry(this.#o.logger, 'contact.bridge_code', { channel, outcome: recorded, correlationId });
+    }
+    return { status: 200, body: { ok: true, ...results, ...(parsed.presence ? { presence } : {}), ...(parsed.feedback ? { feedback } : {}), ...(parsed.transcripts ? { transcripts } : {}), ...(parsed.bridges ? { bridges } : {}), ...(adapter.returnsOutcomes ? { landed } : {}) } };
   }
 
   /** Canonical inbound → durable input. Idempotent by the provider event identity. */
@@ -379,6 +395,13 @@ export class ChannelIngress {
     const optOut = contact !== undefined && record.contentKind === 'text' && isOptOut(contact.optOut, record.content);
     try {
       if (optOut) await contact.store.recordOptOut({ channel: record.channel, conversationKey: record.conversationKey, source: 'contact_keyword', inboundId: record.inboundId });
+      // (ADR-053 F2) A code carried from another channel links both contacts; the text still reaches the case unchanged.
+      const bridge = this.#o.bridge;
+      const codeSha256 = bridge?.pattern && record.contentKind === 'text' ? bridgeCodeHash(record.content, bridge.pattern) : null;
+      if (bridge && codeSha256) {
+        const link = await bridge.store.redeemBridgeCode(codeSha256, { channel: record.channel, conversationKey: record.conversationKey }, record.inboundId);
+        emitTelemetry(logger, 'contact.link.bridged', { channel: record.channel, inboundId: record.inboundId, linked: link !== null, linkId: link?.linkId ?? null });
+      }
       for (let attempt = 0; ; attempt += 1) {
         let binding = await store.findOpenBinding(record.channel, record.conversationKey);
         if (binding?.taskId) {

@@ -9,6 +9,20 @@ const inbound = new WebInboundAdapter(config, { now: () => NOW });
 const signed = (body: string, at = NOW, secret = SECRET) => ({ 'x-r4-web-timestamp': String(at), 'x-r4-web-signature': signWebBody(secret, String(at), body) });
 const event = (over: Record<string, unknown> = {}) => ({ type: 'message', eventId: 'evt-00000001', accountRef: 'shop-qa', conversationRef: 'session-0001', occurredAt: '2026-11-10T14:59:59.000Z', text: 'hola', ...over });
 
+describe('(ADR-053 F2) bridge event', () => {
+  it('carries only the code hash of a conversation; anything else is rejected', () => {
+    const codeSha256 = 'f'.repeat(64);
+    const parsed = inbound.parse(JSON.stringify({ events: [{ type: 'bridge', eventId: 'evt-0000000b1', accountRef: 'shop-qa', conversationRef: 'session-0001', codeSha256, occurredAt: '2026-11-10T14:59:59.000Z' }] }));
+    expect(parsed.bridges).toEqual([{ accountRef: 'shop-qa', conversationRef: 'session-0001', codeSha256 }]);
+    expect(parsed.inbound).toEqual([]);
+    for (const bad of [{ codeSha256: '4F7K' }, { codeSha256: 'F'.repeat(64) }, { conversationRef: 'bad ref' }]) {
+      const p = inbound.parse(JSON.stringify({ events: [{ type: 'bridge', eventId: 'evt-0000000b2', accountRef: 'shop-qa', conversationRef: 'session-0001', codeSha256, ...bad }] }));
+      expect(p.bridges).toBeUndefined();
+      expect(p.rejected).toEqual([{ providerEventId: 'evt-0000000b2', reason: 'invalid_event' }]);
+    }
+  });
+});
+
 describe('web channel configuration', () => {
   it('fails closed on a weak secret, a non-https remote edge or a remote edge without the network opt-in', () => {
     const base = { R4_WEB_ACCOUNT_REF: 'shop-qa', R4_WEB_SHARED_SECRET: SECRET, R4_WEB_EDGE_URL: 'http://127.0.0.1:8094' };
