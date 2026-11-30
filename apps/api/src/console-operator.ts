@@ -66,8 +66,11 @@ interface ConsoleOperator {
 
 const identityKey = (issuer: string, subject: string) => `${issuer}\u0000${subject}`;
 
-/** What the desk signer may ever grant: take or give back a conversation, write to the contact, answer a consultation. */
-export const DESK_SIGNER_SCOPES: readonly HumanScope[] = Object.freeze(['handoff.manage', 'consultation.answer']);
+/**
+ * What the desk signer may ever grant: take or give back a conversation, write to the contact, answer a consultation,
+ * and (ADR-053 F2, owner 2026-11-30) link two conversations of the same person, or undo such a link.
+ */
+export const DESK_SIGNER_SCOPES: readonly HumanScope[] = Object.freeze(['handoff.manage', 'consultation.answer', 'contact.link']);
 
 interface Signer {
   readonly secret: Buffer;

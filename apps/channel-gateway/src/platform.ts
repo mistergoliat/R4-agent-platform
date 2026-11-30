@@ -4,7 +4,7 @@ import type { Logger } from 'pino';
 import { PlatformError, systemClock, uuidV7Generator, type Clock, type IdGenerator } from '@r4/contracts';
 import { AgentRegistry } from '@r4/agent-registry';
 import { createLogger } from '@r4/observability';
-import { PostgresAgentDefinitionStore, PostgresContactStore, PostgresExecutionStore, PostgresProductionStore, PostgresTaskRuntimeStore, PostgresTranscripts, PostgresWorkerPresenceStore, checkDatabaseReadiness, coreSchemaHead, createPool, migrationStatus, type Pool } from '@r4/persistence-postgres';
+import { PostgresAgentDefinitionStore, PostgresContactLinks, PostgresContactStore, PostgresExecutionStore, PostgresProductionStore, PostgresTaskRuntimeStore, PostgresTranscripts, PostgresWorkerPresenceStore, checkDatabaseReadiness, coreSchemaHead, createPool, migrationStatus, type Pool } from '@r4/persistence-postgres';
 import {
   AutonomyControls,
   CaseIdleCloser,
@@ -53,6 +53,11 @@ export interface GatewayBindings {
   readonly media?: { readonly perception: MediaPerception; readonly profiles: readonly string[] };
   /** (ADR-055) The pack's contact rules, opt-out words and sources; used only when R4_PROD_CONTACT_MODE is observe or active. */
   readonly contact?: { readonly rules: ContactRules; readonly optOut: ContactOptOut; readonly source: ContactSource };
+  /**
+   * (ADR-053 F2) Bridge codes between channels: present = this channel records the codes its adapter reports; with
+   * `pattern` (the pack's wording, first group = the code), its texts redeem codes given in another channel. Absent: as before.
+   */
+  readonly bridge?: { readonly pattern?: RegExp };
 }
 
 export interface GatewayOverrides {
@@ -171,6 +176,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
       ...(bindings.lane ? { lane: bindings.lane } : {}),
       ...(bindings.media ? { media: bindings.media } : {}),
       ...(contacts && bindings.contact ? { contact: { store: contacts, optOut: bindings.contact.optOut } } : {}),
+      ...(bindings.bridge ? { bridge: { store: new PostgresContactLinks(pool), ...(bindings.bridge.pattern ? { pattern: bindings.bridge.pattern } : {}) } } : {}),
       ...(workingSignals ? { onAutonomousInput: (input: Parameters<WorkingSignals['started']>[0]) => workingSignals.started(input) } : {}),
     });
     const presence = new PostgresWorkerPresenceStore(pool);

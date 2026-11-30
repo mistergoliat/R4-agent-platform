@@ -16,7 +16,7 @@ import {
 import type { AgentRegistry } from '@r4/agent-registry';
 import type { TaskRuntime, TemporalRuntime } from '@r4/task-runtime';
 import type { ProductionOperator } from '@r4/live-ops';
-import { ARTIFACT_PROPOSAL_STATES, INCIDENT_SIGNATURE, type PostgresAgentDrafts, type PostgresArtifactFacts, type PostgresArtifacts, type PostgresConsoleReads, type PostgresFeedback, type PostgresIncidents, type PostgresTranscripts, type PostgresInsights, type PostgresKnowledge } from '@r4/persistence-postgres';
+import { ARTIFACT_PROPOSAL_STATES, INCIDENT_SIGNATURE, type PostgresAgentDrafts, type PostgresArtifactFacts, type PostgresArtifacts, type PostgresConsoleReads, type PostgresContactLinks, type PostgresFeedback, type PostgresIncidents, type PostgresTranscripts, type PostgresInsights, type PostgresKnowledge } from '@r4/persistence-postgres';
 import { resolveCorrelationId, runWithCorrelation } from '@r4/observability';
 import { toErrorResponse } from './errors.js';
 import { unauthenticatedPrincipalResolver, type PrincipalResolver } from './principal.js';
@@ -52,6 +52,8 @@ export interface AppDependencies {
   readonly incidents?: PostgresIncidents;
   /** (ADR-067) Contact satisfaction ratings (read). */
   readonly feedback?: PostgresFeedback;
+  /** (ADR-053 F2) Links between contacts (the person) and the seller's or console's link/revoke. */
+  readonly contactLinks?: PostgresContactLinks;
   /** (ADR-069) Session (call) transcripts (read). */
   readonly transcripts?: PostgresTranscripts;
   /** (ADR-052) Releases, quality funnel, learning gaps and autonomy reads. */
@@ -323,6 +325,39 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
           if (!operator.scopes.includes('incident.triage')) throw new PlatformError('precondition', 'human_scope_denied', 'operator lacks the incident.triage scope');
           const { signature, state, note, requestUrl } = parse(triageBody, request.body ?? undefined, 'body');
           return { signature, triage: await incidents.triage(signature, { state, note, requestUrl: requestUrl ?? null }, operator.humanRef, request.id) };
+        }),
+      );
+    }
+
+    if (deps.contactLinks) {
+      // ADR-053 F2: one person across channels. Reading is like a thread (service reader or operator); linking and undoing
+      // need a signed operator with contact.link and a reason. Who linked is the operator, never the request body.
+      const links = deps.contactLinks;
+      const withLinkScope = (request: FastifyRequest): TrustedHumanContext => {
+        const operator = human(request);
+        if (!operator.scopes.includes('contact.link')) throw new PlatformError('precondition', 'human_scope_denied', 'operator lacks the contact.link scope');
+        return operator;
+      };
+      const reason = z.string().trim().min(3).max(500);
+      app.get('/v1/tasks/:id/person', (request) =>
+        inContext(request, async () => {
+          reader(request);
+          return links.personOfTask(parse(taskParams, request.params, 'path').id);
+        }),
+      );
+      app.post('/v1/contacts/links', (request, reply) =>
+        inContext(request, async () => {
+          const operator = withLinkScope(request);
+          const body = parse(z.strictObject({ taskIdA: uuidSchema, taskIdB: uuidSchema, reason }), request.body ?? undefined, 'body');
+          const result = await links.linkTasks(body.taskIdA, body.taskIdB, body.reason, operator.humanRef);
+          return reply.status(result.created ? 201 : 200).send(result);
+        }),
+      );
+      app.post('/v1/contacts/links/:id/revoke', (request) =>
+        inContext(request, async () => {
+          const operator = withLinkScope(request);
+          const { id } = parse(taskParams, request.params, 'path');
+          return { link: await links.revoke(id, parse(z.strictObject({ reason }), request.body ?? undefined, 'body').reason, operator.humanRef) };
         }),
       );
     }

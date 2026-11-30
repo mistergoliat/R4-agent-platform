@@ -15,6 +15,12 @@ export const SALES_CONTACT_RULES: ContactRules = Object.freeze({
   freeTextWindowMs: 24 * 3_600_000,
 });
 
+/**
+ * (ADR-053 F2) How the store's module writes the bridge code in the prefilled WhatsApp text: «Código: 4F7K». The first
+ * group is the code (alphabet without 0, O, 1, I). The message still reaches Pesín unchanged (no continuity: F3).
+ */
+export const SALES_BRIDGE_CODE_PATTERN = /c[oó]digo:?\s*([2-9A-HJ-NP-Z]{4})(?![0-9A-Z])/i;
+
 export const SALES_OPT_OUT: ContactOptOut = Object.freeze({
   phrases: Object.freeze(['baja', 'no me escriban', 'no quiero mas mensajes']),
   confirmation: 'Listo, no te escribiremos por iniciativa propia. Si nos escribes, te respondemos como siempre.',

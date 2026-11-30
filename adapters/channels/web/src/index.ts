@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { FEEDBACK_COMMENT_MAX, FEEDBACK_VALUES } from '@r4/live-ops';
 import type {
   CanonicalInbound,
+  ContactBridgeEvent,
   ContactFeedbackEvent,
   ContactPresenceEvent,
   FeedbackValue,
@@ -160,6 +161,7 @@ export class WebInboundAdapter implements InboundChannelAdapter {
     const rejected: RejectedInbound[] = [];
     const presence: ContactPresenceEvent[] = [];
     const feedback: ContactFeedbackEvent[] = [];
+    const bridges: ContactBridgeEvent[] = [];
     let payload: unknown;
     try {
       payload = JSON.parse(rawBody);
@@ -183,6 +185,12 @@ export class WebInboundAdapter implements InboundChannelAdapter {
         if (typeof e.conversationRef !== 'string' || !REF.test(e.conversationRef) || (e.state !== 'present' && e.state !== 'away')) rejected.push({ providerEventId: id, reason: 'invalid_event' });
         else if (!occurred || Number.isNaN(occurred.getTime())) rejected.push({ providerEventId: id, reason: 'invalid_timestamp' });
         else presence.push({ accountRef: this.#config.accountRef, conversationRef: e.conversationRef, state: e.state, occurredAt: occurred.toISOString() });
+        continue;
+      }
+      // (ADR-053 F2) The edge gave this conversation a bridge code: only its SHA-256 travels, never the code.
+      if (e.type === 'bridge') {
+        if (typeof e.conversationRef !== 'string' || !REF.test(e.conversationRef) || typeof e.codeSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(e.codeSha256)) rejected.push({ providerEventId: id, reason: 'invalid_event' });
+        else bridges.push({ accountRef: this.#config.accountRef, conversationRef: e.conversationRef, codeSha256: e.codeSha256 });
         continue;
       }
       // (ADR-067 D1) A rating of the conversation or of one reply: closed lists, delivered apart, never an input.
@@ -212,7 +220,7 @@ export class WebInboundAdapter implements InboundChannelAdapter {
         });
       }
     }
-    return { inbound, statuses: [], rejected, ...(presence.length ? { presence } : {}), ...(feedback.length ? { feedback } : {}) };
+    return { inbound, statuses: [], rejected, ...(presence.length ? { presence } : {}), ...(feedback.length ? { feedback } : {}), ...(bridges.length ? { bridges } : {}) };
   }
 }
 

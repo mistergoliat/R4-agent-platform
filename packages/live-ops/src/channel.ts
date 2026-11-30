@@ -137,6 +137,16 @@ export interface SessionTranscriptEvent {
   readonly audit: { readonly delegations: number; readonly unbacked: readonly string[] } | null;
 }
 
+/**
+ * (ADR-053 F2) The channel gave this conversation a bridge code to carry to another channel. Only the code's SHA-256
+ * travels: R4 never sees the code itself. Never an input: nothing wakes, the agent never sees it.
+ */
+export interface ContactBridgeEvent {
+  readonly accountRef: string;
+  readonly conversationRef: string;
+  readonly codeSha256: string;
+}
+
 export interface ParsedNotification {
   readonly inbound: readonly CanonicalInbound[];
   readonly statuses: readonly ProviderStatusEvent[];
@@ -144,6 +154,7 @@ export interface ParsedNotification {
   readonly presence?: readonly ContactPresenceEvent[];
   readonly feedback?: readonly ContactFeedbackEvent[];
   readonly transcripts?: readonly SessionTranscriptEvent[];
+  readonly bridges?: readonly ContactBridgeEvent[];
 }
 
 export type HeaderBag = Readonly<Record<string, string | undefined>>;

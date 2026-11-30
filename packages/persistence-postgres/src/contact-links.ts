@@ -1,0 +1,154 @@
+import { PlatformError } from '@r4/contracts';
+import { BRIDGE_CODE_ACTOR, BRIDGE_CODE_TTL_MS, BRIDGE_CODES_PER_WINDOW, PERSON_MAX_CONTACTS, type BridgeCodeRecording, type ContactLinkRecord, type ContactLinkStore, type ContactRef } from '@r4/live-ops';
+import { query, withTransaction, type Pool, type PoolClient } from './pool.js';
+
+type LinkRow = { link_id: string; a_channel: string; a_key: string; b_channel: string; b_key: string; method: 'bridge_code' | 'operator'; reason: string | null; created_by: string; created_at: Date; revoked_at: Date | null };
+const LINK_COLUMNS = 'link_id, a_channel, a_key, b_channel, b_key, method, reason, created_by, created_at, revoked_at';
+const toLink = (r: LinkRow): ContactLinkRecord => ({
+  linkId: r.link_id, a: { channel: r.a_channel, conversationKey: r.a_key }, b: { channel: r.b_channel, conversationKey: r.b_key },
+  method: r.method, reason: r.reason, createdBy: r.created_by, createdAt: r.created_at.toISOString(), revokedAt: r.revoked_at?.toISOString() ?? null,
+});
+/** The pair as stored: ordered, so (x, y) and (y, x) are the same link. */
+const ordered = (x: ContactRef, y: ContactRef): [ContactRef, ContactRef] =>
+  x.channel < y.channel || (x.channel === y.channel && x.conversationKey < y.conversationKey) ? [x, y] : [y, x];
+const SHA256 = /^[0-9a-f]{64}$/;
+
+export interface PersonContact {
+  readonly channel: string;
+  /** The tasks of this contact's conversations, oldest first. */
+  readonly taskIds: readonly string[];
+  /** The link that joined this contact to the person; null for the contact the person was read from. */
+  readonly link: { readonly linkId: string; readonly method: 'bridge_code' | 'operator'; readonly reason: string | null; readonly createdBy: string; readonly createdAt: string } | null;
+}
+
+/** (ADR-053 F2) Bridge codes, links between contacts and the person they form (migration 0034). */
+export class PostgresContactLinks implements ContactLinkStore {
+  readonly #pool: Pool;
+  constructor(pool: Pool) {
+    this.#pool = pool;
+  }
+
+  async recordBridgeCode(contact: ContactRef, codeSha256: string): Promise<BridgeCodeRecording> {
+    if (!SHA256.test(codeSha256)) throw new PlatformError('validation', 'invalid_bridge_code', 'a bridge code hash is 64 hex characters');
+    const recent = await query<{ n: string }>(
+      this.#pool,
+      `select count(*) as n from contact_bridge_codes where channel = $1 and conversation_key = $2 and created_at > clock_timestamp() - make_interval(secs => $3)`,
+      [contact.channel, contact.conversationKey, BRIDGE_CODE_TTL_MS / 1000],
+    );
+    if (Number(recent.rows[0]?.n ?? 0) >= BRIDGE_CODES_PER_WINDOW) return 'limited';
+    // An expired code's row is not evidence (the link keeps its own): a new code with the same hash replaces it.
+    const r = await query(
+      this.#pool,
+      `insert into contact_bridge_codes (code_sha256, channel, conversation_key, expires_at) values ($1, $2, $3, clock_timestamp() + make_interval(secs => $4))
+       on conflict (code_sha256) do update set channel = excluded.channel, conversation_key = excluded.conversation_key, created_at = clock_timestamp(),
+         expires_at = excluded.expires_at, redeemed_at = null, redeemed_channel = null, redeemed_key = null
+        where contact_bridge_codes.expires_at <= clock_timestamp()`,
+      [codeSha256, contact.channel, contact.conversationKey, BRIDGE_CODE_TTL_MS / 1000],
+    );
+    return (r.rowCount ?? 0) > 0 ? 'recorded' : 'duplicate';
+  }
+
+  async redeemBridgeCode(codeSha256: string, contact: ContactRef, inboundId: string): Promise<ContactLinkRecord | null> {
+    return withTransaction(this.#pool, async (client) => {
+      const code = await client.query<{ channel: string; conversation_key: string }>(
+        `select channel, conversation_key from contact_bridge_codes
+          where code_sha256 = $1 and redeemed_at is null and expires_at > clock_timestamp() and channel <> $2 for update`,
+        [codeSha256, contact.channel],
+      );
+      const issuer = code.rows[0];
+      if (!issuer) return null;
+      await client.query(`update contact_bridge_codes set redeemed_at = clock_timestamp(), redeemed_channel = $2, redeemed_key = $3 where code_sha256 = $1`, [codeSha256, contact.channel, contact.conversationKey]);
+      return this.#link(client, { channel: issuer.channel, conversationKey: issuer.conversation_key }, contact, 'bridge_code', { inboundId }, null, BRIDGE_CODE_ACTOR);
+    });
+  }
+
+  /** A person of the team links the contacts of two tasks, with a reason. An active link of the pair is returned as is. */
+  async linkTasks(taskIdA: string, taskIdB: string, reason: string, humanRef: string): Promise<{ link: ContactLinkRecord; created: boolean }> {
+    if (taskIdA === taskIdB) throw new PlatformError('validation', 'same_task', 'two different tasks are needed to link');
+    return withTransaction(this.#pool, async (client) => {
+      const [a, b] = [await this.#contactOf(client, taskIdA), await this.#contactOf(client, taskIdB)];
+      if (a.channel === b.channel && a.conversationKey === b.conversationKey) throw new PlatformError('validation', 'same_contact', 'both tasks are the same contact');
+      const existing = await this.#active(client, a, b);
+      if (existing) return { link: existing, created: false };
+      return { link: await this.#link(client, a, b, 'operator', { taskIds: [taskIdA, taskIdB] }, reason, humanRef), created: true };
+    });
+  }
+
+  async revoke(linkId: string, reason: string, humanRef: string): Promise<ContactLinkRecord> {
+    const r = await query<LinkRow>(
+      this.#pool,
+      `update contact_links set revoked_at = clock_timestamp(), revoked_by = $2, revoke_reason = $3 where link_id = $1 and revoked_at is null returning ${LINK_COLUMNS}`,
+      [linkId, humanRef, reason],
+    );
+    if (r.rows[0]) return toLink(r.rows[0]);
+    const known = await query(this.#pool, 'select 1 from contact_links where link_id = $1', [linkId]);
+    throw (known.rowCount ?? 0) > 0
+      ? new PlatformError('conflict', 'link_already_revoked', 'the link was already revoked')
+      : new PlatformError('not_found', 'link_not_found', 'no such link');
+  }
+
+  /** The person a task's contact belongs to: every contact joined by active links (at most PERSON_MAX_CONTACTS). */
+  async personOfTask(taskId: string): Promise<{ contacts: PersonContact[] }> {
+    const start = await this.#contactOf(this.#pool, taskId);
+    // ponytail: walks by depth up to the cap; a person is a handful of contacts, so cycles cost nothing that matters.
+    const r = await query<{ channel: string; conversation_key: string; link_id: string | null; method: 'bridge_code' | 'operator' | null; reason: string | null; created_by: string | null; created_at: Date | null; task_ids: string[] }>(
+      this.#pool,
+      `with recursive walk (channel, conversation_key, link_id, depth) as (
+         select $1::text, $2::text, null::uuid, 0
+         union
+         select case when l.a_channel = w.channel and l.a_key = w.conversation_key then l.b_channel else l.a_channel end,
+                case when l.a_channel = w.channel and l.a_key = w.conversation_key then l.b_key else l.a_key end,
+                l.link_id, w.depth + 1
+           from walk w join contact_links l on l.revoked_at is null
+            and ((l.a_channel = w.channel and l.a_key = w.conversation_key) or (l.b_channel = w.channel and l.b_key = w.conversation_key))
+          where w.depth < $3
+       ), people as (
+         select distinct on (channel, conversation_key) channel, conversation_key, link_id, depth from walk order by channel, conversation_key, depth
+       )
+       select p.channel, p.conversation_key, p.link_id, l.method, l.reason, l.created_by, l.created_at,
+              coalesce(array(select b.task_id::text from channel_conversation_bindings b
+                              where b.channel = p.channel and b.conversation_key = p.conversation_key and b.task_id is not null order by b.created_at), '{}') as task_ids
+         from people p left join contact_links l on l.link_id = p.link_id
+        order by p.depth, p.channel limit $3`,
+      [start.channel, start.conversationKey, PERSON_MAX_CONTACTS],
+    );
+    return {
+      contacts: r.rows.map((row) => ({
+        channel: row.channel,
+        taskIds: row.task_ids,
+        link: row.link_id && row.method && row.created_by && row.created_at
+          ? { linkId: row.link_id, method: row.method, reason: row.reason, createdBy: row.created_by, createdAt: row.created_at.toISOString() } : null,
+      })),
+    };
+  }
+
+  async #contactOf(db: Pool | PoolClient, taskId: string): Promise<ContactRef> {
+    const r = await db.query<{ channel: string; conversation_key: string }>('select channel, conversation_key from channel_conversation_bindings where task_id = $1', [taskId]);
+    const row = r.rows[0];
+    if (!row) throw new PlatformError('not_found', 'task_without_contact', 'the task has no conversation with a contact');
+    return { channel: row.channel, conversationKey: row.conversation_key };
+  }
+
+  async #active(client: PoolClient, x: ContactRef, y: ContactRef): Promise<ContactLinkRecord | null> {
+    const [a, b] = ordered(x, y);
+    const r = await client.query<LinkRow>(
+      `select ${LINK_COLUMNS} from contact_links where a_channel = $1 and a_key = $2 and b_channel = $3 and b_key = $4 and revoked_at is null`,
+      [a.channel, a.conversationKey, b.channel, b.conversationKey],
+    );
+    return r.rows[0] ? toLink(r.rows[0]) : null;
+  }
+
+  /** Inserts the link, or returns the active one of the pair (a concurrent link of the same pair wins, no error). */
+  async #link(client: PoolClient, x: ContactRef, y: ContactRef, method: 'bridge_code' | 'operator', evidence: Record<string, unknown>, reason: string | null, createdBy: string): Promise<ContactLinkRecord> {
+    const [a, b] = ordered(x, y);
+    const r = await client.query<LinkRow>(
+      `insert into contact_links (a_channel, a_key, b_channel, b_key, method, evidence, reason, created_by) values ($1, $2, $3, $4, $5, $6, $7, $8)
+       on conflict (a_channel, a_key, b_channel, b_key) where revoked_at is null do nothing returning ${LINK_COLUMNS}`,
+      [a.channel, a.conversationKey, b.channel, b.conversationKey, method, JSON.stringify(evidence), reason, createdBy],
+    );
+    if (r.rows[0]) return toLink(r.rows[0]);
+    const existing = await this.#active(client, a, b);
+    if (!existing) throw new PlatformError('conflict', 'link_race', 'the pair changed while linking; retry');
+    return existing;
+  }
+}
