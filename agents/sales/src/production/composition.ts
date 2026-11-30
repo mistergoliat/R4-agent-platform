@@ -56,7 +56,7 @@ import { salesHumanRequestNotice, salesRunFailureNotice } from './service-hours.
 import { configuredMediaPerception } from '../model.js';
 import { catalogCapabilities, catalogProductsContextCapability } from '../capabilities/catalog.js';
 import { withWebProgress, type WebProgressReporter } from './web-progress.js';
-import { loadWebBudget, startWebBudgetReporter } from './web-budget.js';
+import { loadWebBudget, ntfyBudgetNotifier, startWebBudgetReporter } from './web-budget.js';
 import { F1_COMMERCIAL_POLICY_V2_VERSION, F1_COMMERCIAL_POLICY_VERSION, type CommercialEligibility } from '../capabilities/commercial-snapshot.js';
 import { F1_COMMERCIAL_POLICY_V3_VERSION } from '../capabilities/promotion-policy.js';
 import { shippingCapability } from '../capabilities/shipping.js';
@@ -526,12 +526,13 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
   const now = options.now ?? (() => new Date());
   const budget = loadWebBudget(options.env);
   const fetchOption = options.fetch ? { fetch: options.fetch } : {};
+  const notify = budget ? ntfyBudgetNotifier(options.env) : null;
   return {
     ...(budget ? {
       startBudget: (log: (event: string, fields: Record<string, unknown>) => void) =>
-        startWebBudgetReporter({ pool: options.pool, adapter: new WebOutboundAdapter(web, fetchOption), accountRef: web.accountRef, agentId: agent.agentId, config: budget, log, now }),
+        startWebBudgetReporter({ pool: options.pool, adapter: new WebOutboundAdapter(web, fetchOption), accountRef: web.accountRef, agentId: agent.agentId, config: budget, log, now, ...(notify ? { notify } : {}) }),
     } : {}),
-    describe: { ...describeWebChannelConfig(web), dailySpendCapUsd: budget ? String(budget.capUsd) : 'off' },
+    describe: { ...describeWebChannelConfig(web), dailySpendCapUsd: budget ? String(budget.capUsd) : 'off', dailySpendCapAlerts: notify ? 'ntfy' : 'off' },
     bindings: {
       production: options.production,
       profile,

@@ -39,6 +39,35 @@ export function webBudgetState(spentUsd: number, capUsd: number): WebBudgetState
   return spentUsd >= capUsd ? 'new_closed' : 'open';
 }
 
+export const WEB_BUDGET_WARN = 0.8;
+/** 0 under 80 %, 1 from 80 %, 2 from the cap, 3 from the cap + 20 %. */
+export function webBudgetAlertLevel(spentUsd: number, capUsd: number): number {
+  if (spentUsd >= capUsd * (1 + WEB_BUDGET_GRACE)) return 3;
+  if (spentUsd >= capUsd) return 2;
+  return spentUsd >= capUsd * WEB_BUDGET_WARN ? 1 : 0;
+}
+
+export interface WebBudgetAlert { readonly title: string; readonly message: string; readonly priority: number }
+const usdText = (n: number) => `US$ ${n.toFixed(2).replace('.', ',')}`;
+/** Plain words for the owner's phone; amounts only, never customer data. */
+export function webBudgetAlert(level: number, spentUsd: number, capUsd: number): WebBudgetAlert {
+  const spent = `${usdText(spentUsd)} de ${usdText(capUsd)}`;
+  if (level >= 3) return { title: 'Chat web detenido hasta las 00:00', message: `Pasó el tope más 20 % (${spent}). Todos los mensajes reciben el aviso de WhatsApp. Puedes subir el tope en la consola (Autonomía).`, priority: 5 };
+  if (level === 2) return { title: 'Chat web llegó al tope diario', message: `${spent}. Las conversaciones nuevas reciben el aviso de WhatsApp; las que ya estaban siguen hasta un 20 % más.`, priority: 4 };
+  return { title: 'Chat web al 80 % del tope diario', message: `${spent} hoy. Sin cambios para los clientes todavía.`, priority: 3 };
+}
+
+/** ntfy, like the other R4 alerts (NTFY_SERVER default https://ntfy.sh, NTFY_TOPIC); null without a topic. */
+export function ntfyBudgetNotifier(env: Readonly<Record<string, string | undefined>>, fetchImpl: typeof fetch = fetch): ((alert: WebBudgetAlert) => Promise<void>) | null {
+  const topic = env.NTFY_TOPIC?.trim();
+  if (!topic) return null;
+  const server = env.NTFY_SERVER?.trim() || 'https://ntfy.sh';
+  return async (alert) => {
+    const res = await fetchImpl(server, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ topic, title: alert.title, message: alert.message, priority: alert.priority, tags: ['moneybag'] }), signal: AbortSignal.timeout(8_000) });
+    if (!res.ok) throw new Error(`ntfy ${res.status}`);
+  };
+}
+
 /** What the agent's runs started since 00:00 in Chile cost so far (USD). */
 export async function webSpendTodayUsd(pool: Pick<pg.Pool, 'query'>, agentId: string, config: WebBudgetConfig, now: Date): Promise<number> {
   // ponytail: a scan of today's runs once a minute (no index on started_at); add one if agent_runs grows into millions.
@@ -65,15 +94,22 @@ export function startWebBudgetReporter(options: {
   readonly log: (event: string, fields: Record<string, unknown>) => void;
   readonly intervalMs?: number;
   readonly now?: () => Date;
+  /** The owner's phone alert (ntfy), once each time the day climbs to 80 %, to the cap and to the cap + 20 %. */
+  readonly notify?: (alert: WebBudgetAlert) => Promise<void>;
 }): () => void {
   const now = options.now ?? (() => new Date());
   let last: WebBudgetState | null = null;
+  let level = 0;
   const tick = async () => {
     try {
       const spentUsd = await webSpendTodayUsd(options.pool, options.agentId, options.config, now());
       const state = webBudgetState(spentUsd, options.config.capUsd);
       if (state !== last) options.log('web.budget.state', { state, spentUsd: Math.round(spentUsd * 100) / 100, capUsd: options.config.capUsd });
       last = state;
+      // ponytail: the level lives in memory; a restart above 80 % alerts once more (rare, and better than missing one).
+      const reached = webBudgetAlertLevel(spentUsd, options.config.capUsd);
+      if (reached > level && options.notify) void options.notify(webBudgetAlert(reached, spentUsd, options.config.capUsd)).catch(() => options.log('web.budget.notify_failed', { level: reached }));
+      level = reached; // a new day starts at 0 again
       const delivered = await options.adapter.reportBudget({ accountRef: options.accountRef, state, spentUsd, capUsd: options.config.capUsd }, { timeoutMs: REPORT_TIMEOUT_MS });
       if (!delivered) options.log('web.budget.report_failed', { state });
     } catch (error) {
