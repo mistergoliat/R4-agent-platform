@@ -101,17 +101,134 @@ del modelo. Un dato declarado sirve solo como pista para ofrecer la verificació
 |---|---|---|
 | F0 | Consola separada por canal (Decisión 2) | Hecha en la consola, sin desplegar |
 | F1 | Chat web sobre la base de producción, con cuenta de QA (Decisión 1) | Espera que QA vuelva a estar encendido y la autorización del owner |
-| F2 | Vínculos (tabla, código puente web → WhatsApp, operador) y ficha de persona en la consola | Propuesta |
+| F2 | Vínculos (tabla, código puente web → WhatsApp, operador) y ficha de persona en la consola | **Autorizada (owner 2026-11-30).** Diseño técnico abajo; construir y desplegar cada paso sigue pidiendo OK |
 | F3 | Continuidad para el agente (versiones nuevas de `sales` y `sales-web`) | Propuesta |
 | F4 | Adaptadores de Instagram y Facebook (API de mensajería de Meta), con su agente y su worker | Propuesta |
 | F5 | Persona → cliente con CIA | Bloqueada por ADR-039 D1 |
 
-## Decisiones abiertas del owner
+## Decisiones del owner
 
-1. Si el código puente puede ir visible en el mensaje ya escrito de WhatsApp («Hola, sigo desde la web: código 4F7K»).
-2. Si el operador puede vincular a mano o solo sugerir el vínculo, para que el cliente lo confirme.
-3. Cuánto tiempo se guarda cada canal y qué se borra a pedido del cliente.
-4. Qué va primero, Instagram o Facebook.
+1. **Código puente visible** en el mensaje ya escrito de WhatsApp: «Hola, vengo del chat de la tienda. Código: 4F7K».
+   Sirve una vez y vence en 10 minutos. (Owner, 2026-11-30.)
+2. **El vendedor une él mismo** dos contactos, con un motivo obligatorio. Queda marcado «unido por vendedor» y se puede
+   deshacer. No da acceso a pedidos ni a datos de una cuenta. (Owner, 2026-11-30.)
+3. **12 meses desde el último mensaje, en todos los canales.** Después se anonimiza. Un pedido del titular se atiende
+   antes (ADR-070). (Owner, 2026-11-30.)
+4. Qué va primero, Instagram o Facebook: abierta.
+5. El número de WhatsApp que el módulo de la tienda ofrece es **la línea de Pesín** (la de R4). Así los mensajes que
+   llegan desde la web quedan en R4 y en la mesa. (Owner, 2026-11-30.)
+6. **Código de 4 caracteres**, y **la consola también une y deshace** (no solo muestra la ficha). (Owner, 2026-11-30.)
+7. **Entre todos los canales, no solo de la web a WhatsApp** («las conversaciones se conectan también desde los otros
+   canales»). El código se emite para cualquier contacto y se canjea en cualquier otro canal; la unión por vendedor o
+   consola ya es entre cualquier par. Primero se construye web → WhatsApp; cada emisor nuevo (Instagram, Facebook,
+   WhatsApp → web) es un paso propio. Pantallas de F2 aprobadas en el lienzo (v100). (Owner, 2026-11-30.)
+
+## F2 — diseño técnico
+
+Leído en el código de `main` (e90d9e6). F2 une contactos para verlos juntos. **No** cambia lo que el agente sabe: la
+continuidad para el agente es F3.
+
+### Qué es un contacto hoy
+
+- **Un contacto** es el par `(channel, conversation_key)` de `channel_conversation_bindings`.
+  - `conversation_key` = HMAC con `IDENTITY_HASH_KEY` de canal, cuenta y `recipient_ref` (`rollout.ts`, `conversationKey`).
+  - El vínculo guarda las dos claves tal como las calcula cada gateway. No hace falta que coincidan entre canales.
+  - Lo que sí hace falta es que la clave de cada gateway no cambie. Si se rota `IDENTITY_HASH_KEY`, los vínculos
+    anteriores dejan de encontrar sus conversaciones, igual que hoy las bajas de `contact_opt_outs`.
+- **`recipient_ref`** es el teléfono en WhatsApp. En la web es la referencia opaca de la conversación (`r4Ref` del
+  edge), que cambia con «Nueva conversación».
+- **Las tablas de contacto** ya usan esa clave y no guardan datos personales: `contact_opt_outs`, `contact_decisions`
+  (0029).
+
+### Datos (una migración aditiva, la siguiente libre; hoy 0034, porque #178 reserva 0033)
+
+| Tabla | Columnas | Reglas |
+|---|---|---|
+| `contact_bridge_codes` | `code_sha256` (pk), `channel`, `conversation_key` (quien lo pidió), `created_at`, `expires_at`, `redeemed_at`, `redeemed_channel`, `redeemed_key` | El código nunca se guarda en claro. Se canjea una vez, antes de `expires_at` (10 min), y solo desde **otro** canal. Se pueden borrar las filas vencidas hace más de un día: no son evidencia |
+| `contact_links` | `link_id` (pk), `a_channel`, `a_key`, `b_channel`, `b_key` (par ordenado), `method` (`bridge_code` \| `operator`), `evidence` jsonb (`{inboundId}` o `{taskIds}`), `reason` (obligatorio con `operator`), `created_by`, `created_at`, `revoked_at`, `revoked_by`, `revoke_reason` | Solo agregar. La única actualización permitida es revocar una vez, por trigger como `contact_opt_outs`. Un solo vínculo activo por par |
+
+- **No hay tabla de personas.** Una persona es el componente conexo de los vínculos activos. Se calcula al leer con un
+  CTE recursivo, con un tope de 20 contactos.
+- **Retención (ADR-070).** Los vínculos solo tienen claves hash y quedan aunque la conversación se anonimice. La ficha
+  mostrará esa conversación sin texto.
+
+### Código puente: web → WhatsApp
+
+1. **El cliente aprieta «Seguir por WhatsApp»** en el chat (botón del edge, `r4chat:advisor`).
+2. **El edge genera el código** solo si la conversación ya llegó a R4 (tiene mensajes).
+   - Son 4 caracteres del alfabeto `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`, sin 0, O, 1 ni I.
+   - Hasta 3 códigos por conversación cada 10 minutos.
+3. **El edge envía a R4 un evento firmado** por el webhook web de siempre:
+   - `{type: "bridge", eventId, accountRef, conversationRef, codeSha256, occurredAt}`;
+   - `WebInboundAdapter.parse` lo acepta como `presence` y `feedback`;
+   - el ingreso lo guarda con `recordBridgeCode(channel, conversationKey, codeSha256)`, con vencimiento a 10 minutos
+     según la hora de R4.
+4. **El edge entrega el código al widget** solo después de que R4 lo aceptó. El widget lo manda en
+   `r4chat:advisor {code}`.
+5. **El módulo** (`openAdvisor`, versión nueva 0.6.10 / 0.6.11) agrega la línea `Código: XXXX` al texto que arma. Valida
+   el formato y no agrega ningún dato personal.
+6. **WhatsApp.** En `ChannelIngress`, donde hoy se detectan las palabras de baja (ADR-055, misma transacción):
+   - si el texto de un canal distinto del que pidió el código trae un código según el patrón del pack, se calcula el
+     hash y se canjea con `select … for update`;
+   - si es válido, se crea el vínculo `bridge_code` con `{inboundId}` como evidencia;
+   - si no, no pasa nada;
+   - el patrón lo entrega el pack (`bindings.bridge`, `/c[oó]digo:?\s*([2-9A-HJ-NP-Z]{4})/i`), como las palabras de baja.
+     Core no conoce el texto.
+7. **El mensaje sigue igual hacia Pesín.** En F2 el agente no recibe nada nuevo: verá un saludo con un código. Quitar la
+   línea o explicársela al agente es parte de F3.
+
+### Vínculo por el vendedor
+
+- **Escope nuevo `contact.link`** en `HUMAN_SCOPES`. Se agrega al techo del firmante de la mesa (`DESK_SIGNER_SCOPES`)
+  y al de la consola.
+- **Rutas de `r4-api`,** con el operador firmado de siempre (ADR-048, ADR-050):
+  - `POST /v1/contacts/links {taskIdA, taskIdB, reason}`: resuelve el contacto de cada tarea desde su binding. Rechaza:
+    la misma tarea o el mismo contacto, un motivo de menos de 3 caracteres, y un par ya vinculado (responde el
+    existente).
+  - `POST /v1/contacts/links/:id/revoke {reason}`.
+  - `GET /v1/tasks/:id/person` → `{contacts: [{channel, taskIds, link: {linkId, method, createdBy, createdAt}}]}`.
+- **`created_by`** es el `humanRef` del operador, y el nombre visible sale del registro de operadores. Nunca viene del
+  cuerpo del pedido.
+
+### Lo que necesita la mesa (contrato; el código es del desk)
+
+- **Leer la persona** de una conversación con `GET /v1/tasks/:id/person`, y los hilos con el
+  `GET /v1/tasks/:id/thread` de siempre. Muestra una ficha con una línea de tiempo por canal, marcada «unido con código»
+  o «unido por vendedor (motivo)».
+- **Unir y deshacer** con las dos rutas de escritura. El motivo es obligatorio.
+- **Las pantallas** pasan primero por el lienzo «Consola R4».
+
+### Abuso y seguridad
+
+- **Un código no abre nada:** solo junta conversaciones para el equipo. No da pedidos, datos de cuenta ni continuidad
+  al agente.
+- **Adivinar códigos no sirve:**
+  - hay pocos activos a la vez, viven 10 minutos y se canjean una sola vez;
+  - cada intento es un mensaje de WhatsApp que Pesín responde;
+  - el peor caso es una ficha mal unida, que el vendedor deshace.
+  - ponytail: sin tabla de intentos. Agregar un límite por contacto si los registros muestran intentos.
+- **Nunca une:** el nombre, ni un teléfono o un correo escritos en el chat, ni lo que infiera el modelo (Decisión 4).
+- **El código no lleva datos personales.** R4 guarda solo su hash.
+
+### Orden de construcción
+
+1. **R4:** migración, store, evento `bridge` del adaptador web, canje en el ingreso, rutas de `r4-api` y escope.
+   - Pruebas unitarias: patrón y alfabeto; canje único, vencido y desde el mismo canal; par repetido; revocar.
+   - Pruebas de integración: los dos gateways sobre una base.
+   - Un despliegue normal más el árbol web.
+2. **Edge:** `POST /api/bridge`, el evento firmado y el código en `r4chat:advisor`. Pruebas del servidor del chat.
+3. **Mesa:** la ficha de persona más unir y deshacer, después de aprobar el lienzo. Con 1 y 3 el vendedor ya puede
+   unir a mano, antes de tener el módulo nuevo.
+4. **Módulo 0.6.10 / 0.6.11:** la línea del código. Se instala cuando vuelva QA. Después, una prueba real de punta a
+   punta: web → WhatsApp → ficha en la mesa.
+
+**NOT_RUN** hasta el paso 4: el flujo real con un WhatsApp y el módulo instalado.
+
+### Decidido por el owner (2026-11-30)
+
+- **Largo del código: 4 caracteres** (unas 920 mil combinaciones; suficiente con 10 minutos y uso único).
+- **La consola también une y deshace**, además de mostrar la ficha, con el mismo motivo obligatorio que la mesa. Su
+  pantalla pasa primero por el lienzo.
 
 ## Fuera de alcance
 
@@ -123,5 +240,5 @@ del modelo. Un dato declarado sirve solo como pista para ofrecer la verificació
 
 - Cada canal nuevo cuesta un adaptador, una identidad de agente, un worker y su evaluación. A cambio, ningún canal
   cambia el comportamiento de otro.
-- La consola muestra una bandeja con filtro por canal. La ficha de persona llega en F2.
+- La consola muestra una bandeja con filtro por canal. La ficha de persona llega en F2, también en la mesa de ventas.
 - Las métricas de QA y de producción conviven en la base desde F1. Se separan por `accountRef`.
