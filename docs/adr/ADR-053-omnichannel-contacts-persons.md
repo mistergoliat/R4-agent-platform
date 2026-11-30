@@ -118,6 +118,10 @@ del modelo. Un dato declarado sirve solo como pista para ofrecer la verificació
 5. El número de WhatsApp que el módulo de la tienda ofrece es **la línea de Pesín** (la de R4). Así los mensajes que
    llegan desde la web quedan en R4 y en la mesa. (Owner, 2026-11-30.)
 6. **Código de 4 caracteres**, y **la consola también une y deshace** (no solo muestra la ficha). (Owner, 2026-11-30.)
+7. **Entre todos los canales, no solo de la web a WhatsApp** («las conversaciones se conectan también desde los otros
+   canales»). El código se emite para cualquier contacto y se canjea en cualquier otro canal; la unión por vendedor o
+   consola ya es entre cualquier par. Primero se construye web → WhatsApp; cada emisor nuevo (Instagram, Facebook,
+   WhatsApp → web) es un paso propio. Pantallas de F2 aprobadas en el lienzo (v100). (Owner, 2026-11-30.)
 
 ## F2 — diseño técnico
 
