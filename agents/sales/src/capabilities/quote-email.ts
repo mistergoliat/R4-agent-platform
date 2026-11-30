@@ -10,6 +10,22 @@ export const QUOTE_EMAIL_SCOPE = 'quote.email';
 /** One mailbox, as the Quote owner's strict check accepts it: no spaces, no list or comment syntax, exactly one @. */
 const MAILBOX = /^[^\s<>,;:"()[\]\\@]{1,64}@[^\s<>,;:"()[\]\\@]{1,189}\.[^\s<>,;:"()[\]\\@]{2,63}$/;
 
+/** At most this many different recipients per conversation: our mailbox must not become a spam relay. */
+export const QUOTE_EMAIL_MAX_ADDRESSES = 2;
+
+/** The distinct addresses the customer wrote in this conversation, in the order they first wrote them. */
+function customerAddresses(thread: Awaited<ReturnType<ConversationThreadReader['thread']>>): string[] {
+  const found: string[] = [];
+  for (const entry of thread) {
+    if (entry.kind !== 'contact' || typeof entry.text !== 'string') continue;
+    for (const raw of entry.text.toLowerCase().match(/[^\s<>,;:"()[\]\\@]+@[^\s<>,;:"()[\]\\@]+/g) ?? []) {
+      const address = raw.replace(/^['´`¡¿]+/, '').replace(/[.!?'´`]+$/, ''); // «mi correo es a@b.cl.»
+      if (MAILBOX.test(address) && !found.includes(address)) found.push(address);
+    }
+  }
+  return found;
+}
+
 export const quoteEmailInput = z.strictObject({
   quoteNumber: z.string().trim().min(1).max(40),
   email: z.string().trim().max(254),
@@ -43,7 +59,8 @@ const rejected = (code: string, message: string): Refusal => ({ status: 'rejecte
  * (POST /v2/quotes/{id}/deliveries/email). Model output is untrusted, so the platform checks, before anything is sent:
  *  - the quote was issued in THIS conversation (never another customer's quote);
  *  - the address appears in the customer's OWN messages of this conversation (never one the model wrote or guessed);
- *  - it is one strict mailbox.
+ *  - it is one strict mailbox;
+ *  - it is one of the first QUOTE_EMAIL_MAX_ADDRESSES different addresses the customer wrote (never a spam relay).
  * The same quote and address always use the same owner key: a retry or a repeated request replays the one delivery,
  * never a second email. Only the owner's masked address comes back; the raw address is never in the output.
  */
@@ -53,7 +70,7 @@ export function quoteEmailCapability(deps: QuoteEmailDeps): WriteCapabilityRegis
       capabilityId: QUOTE_EMAIL_CAPABILITY_ID,
       version: 1,
       description:
-        'Emails the PDF of a quote issued in this conversation to the customer, through the quote owner. Use it only when the customer asked for the quote by email and wrote their email address in this conversation; pass the quoteNumber of the issued quote and that address exactly as they wrote it. Refused, with nothing sent, when the quote was not issued in this conversation, when the address does not appear in the customer\'s own messages (ask them to write it), when it is not a single valid address, or when email is unavailable right now (say so; never promise the email). The result gives only the masked address (for example ca***@gmail.com) and the status: sent = tell the customer it was sent there; pending or sending = it is on its way there; failed = it could not be sent. Never the full address, and never that it arrived.',
+        'Emails the PDF of a quote issued in this conversation to the customer, through the quote owner. Use it only when the customer asked for the quote by email and wrote their email address in this conversation; pass the quoteNumber of the issued quote and that address exactly as they wrote it. Refused, with nothing sent, when the quote was not issued in this conversation, when the address does not appear in the customer\'s own messages (ask them to write it), when it is not a single valid address, when the customer already wrote two other addresses in this conversation (only the first two can receive quotes; ask which one), or when email is unavailable right now (say so; never promise the email). The result gives only the masked address (for example ca***@gmail.com) and the status: sent = tell the customer it was sent there; pending or sending = it is on its way there; failed = it could not be sent. Never the full address, and never that it arrived.',
       owner: 'quote',
       riskClass: 'EXTERNAL_COMMUNICATION',
       requiredScopes: [QUOTE_EMAIL_SCOPE],
@@ -75,10 +92,9 @@ export function quoteEmailCapability(deps: QuoteEmailDeps): WriteCapabilityRegis
       if (!MAILBOX.test(email)) return rejected('invalid_email', 'that is not one valid email address: ask the customer to write it again');
       const quote = (await deps.store.conversationQuotes([taskId], { since: '1970-01-01T00:00:00Z', limit: 100 })).find((q) => q.quoteNumber.toUpperCase() === input.quoteNumber.toUpperCase());
       if (!quote) return rejected('quote_not_in_conversation', 'no quote with that number was issued in this conversation: only a quote issued here can be emailed');
-      const thread = await deps.conversation.thread(taskId);
-      const fromCustomer = thread.some((e) => e.kind === 'contact' && typeof e.text === 'string' && e.text.toLowerCase().includes(email));
-      if (!fromCustomer) return rejected('email_not_from_customer', 'the customer has not written that address in this conversation: ask them to write the email address where they want the quote');
-      // ponytail: one delivery per (quote, address); no cap on how many different addresses the customer writes — add one if abused.
+      const written = customerAddresses(await deps.conversation.thread(taskId));
+      if (!written.includes(email)) return rejected('email_not_from_customer', 'the customer has not written that address in this conversation: ask them to write the email address where they want the quote');
+      if (written.indexOf(email) >= QUOTE_EMAIL_MAX_ADDRESSES) return rejected('email_address_limit', `this conversation already has ${QUOTE_EMAIL_MAX_ADDRESSES} other email addresses: the quote can only go to one of those (ask the customer which); nothing was sent`);
       const key = `r4-qe_${createHash('sha256').update(`${taskId}|${quote.quoteId}|${email}`).digest('hex').slice(0, 48)}`;
       try {
         const options = { signal: context.signal, correlationId: context.execution.correlationId };
