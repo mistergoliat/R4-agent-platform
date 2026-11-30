@@ -316,9 +316,15 @@ async function webGateway(production: ReturnType<typeof loadProductionConfig>): 
   const config = loadGatewayConfig(process.env);
   const logger = createLogger({ service: 'r4-web-gateway', level: config.logLevel });
   const pool = createPool({ connectionString: config.databaseUrl, logger, applicationName: 'r4-web-gateway-bindings', max: 2 });
-  const { bindings, describe } = composeSalesWebGateway({ pool, production, env: process.env });
+  const { bindings, describe, startBudget } = composeSalesWebGateway({ pool, production, env: process.env });
   logger.info({ event: 'service.composed', profile: profileLabel(bindings.profile), web: describe }, 'web gateway composed');
-  await runGatewayProcess(config, bindings, { logger });
+  // (Daily spend cap) Reports the day's state to the edge every minute; only with R4_WEB_DAILY_SPEND_CAP_USD.
+  const stopBudget = startBudget?.((event, fields) => logger.info({ ...fields, event }, event));
+  try {
+    await runGatewayProcess(config, bindings, { logger });
+  } finally {
+    stopBudget?.();
+  }
 }
 
 /** (ADR-060) The gateway of one Meta channel (the profile's: instagram or facebook), the Meta adapters; nothing of the other gateways. */
