@@ -198,4 +198,16 @@ describe('outbound: one honest submission to the edge', () => {
     await new WebOutboundAdapter(config, { fetch: replying(204, undefined, seen) }).reportProgress({ accountRef: 'shop-qa', providerEventId: 'evt-00000001', step: 'build', detail: 'Elegí 3 opciones', products: keys }, { timeoutMs: 1000 });
     expect((JSON.parse(seen.body!) as { products?: string[] }).products).toEqual(['P1547', 'P1547-V12', 'P2', 'P3', 'P4', 'P5']);
   });
+
+  it('(daily spend cap) the budget state goes signed to /r4/v1/budget, rounded to cents; only known states; never throws', async () => {
+    const seen: { url?: string; headers?: Record<string, string>; body?: string } = {};
+    const report = { accountRef: 'shop-qa', state: 'new_closed' as const, spentUsd: 10.004, capUsd: 10 };
+    expect(await new WebOutboundAdapter(config, { fetch: replying(204, undefined, seen) }).reportBudget(report, { timeoutMs: 1000 })).toBe(true);
+    expect(seen.url).toBe('http://127.0.0.1:8094/r4/v1/budget');
+    expect(JSON.parse(seen.body!)).toEqual({ accountRef: 'shop-qa', state: 'new_closed', spentUsd: 10, capUsd: 10 });
+    expect(seen.headers!['x-r4-web-signature']).toBe(signWebBody(SECRET, seen.headers!['x-r4-web-timestamp']!, seen.body!));
+    expect(await new WebOutboundAdapter(config, { fetch: replying(204, undefined) }).reportBudget({ ...report, state: 'paused' as never }, { timeoutMs: 1000 })).toBe(false);
+    expect(await new WebOutboundAdapter(config, { fetch: replying(204, undefined) }).reportBudget({ ...report, accountRef: 'other' }, { timeoutMs: 1000 })).toBe(false);
+    expect(await new WebOutboundAdapter(config, { fetch: () => Promise.reject(new Error('down')) }).reportBudget(report, { timeoutMs: 1000 })).toBe(false);
+  });
 });

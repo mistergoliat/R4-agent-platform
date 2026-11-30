@@ -32,6 +32,9 @@ const PAGES = ['index', 'product', 'category', 'cart', 'search', 'other'] as con
 /** What the agent can say it is doing while it works (ADR-046): a catalog search, Discover, a product or a shipping quote. */
 export const WEB_PROGRESS_STEPS = ['search', 'discover', 'product', 'shipping', 'build'] as const;
 export type WebProgressStep = (typeof WEB_PROGRESS_STEPS)[number];
+/** (Daily spend cap) open · new_closed (new conversations get the notice) · closed (every message gets it). */
+export const WEB_BUDGET_STATES = ['open', 'new_closed', 'closed'] as const;
+export type WebBudgetState = (typeof WEB_BUDGET_STATES)[number];
 const SLUG = /^[a-z][a-z0-9.-]{0,63}$/;
 const REF = /^[A-Za-z0-9_-]{8,128}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -272,6 +275,17 @@ export class WebOutboundAdapter implements OutboundChannelAdapter {
     // Catalog keys the edge may show as thumbnails (edge contract 0.5: at most 6, P<id>[-V<id>]).
     const products = (signal.products ?? []).filter((k) => /^P[1-9]\d{0,8}(?:-V\d{1,9})?$/u.test(k)).slice(0, 6);
     const sent = await this.#post('/r4/v1/working', { accountRef: signal.accountRef, eventId: signal.providerEventId, step: signal.step, ...(detail ? { detail } : {}), ...(products.length ? { products } : {}) }, options.timeoutMs).catch(() => null);
+    return sent !== null && !('error' in sent) && sent.status >= 200 && sent.status < 300;
+  }
+
+  /**
+   * (Daily spend cap) The chat's budget state for today, so the edge answers with the «sigue por WhatsApp» notice
+   * instead of forwarding. Best effort: never throws; the edge treats a stale state as open.
+   */
+  async reportBudget(report: { readonly accountRef: string; readonly state: WebBudgetState; readonly spentUsd: number; readonly capUsd: number }, options: { readonly timeoutMs: number }): Promise<boolean> {
+    if (report.accountRef !== this.#config.accountRef || !WEB_BUDGET_STATES.includes(report.state)) return false;
+    const usd = (n: number) => Math.round(n * 100) / 100;
+    const sent = await this.#post('/r4/v1/budget', { accountRef: report.accountRef, state: report.state, spentUsd: usd(report.spentUsd), capUsd: usd(report.capUsd) }, options.timeoutMs).catch(() => null);
     return sent !== null && !('error' in sent) && sent.status >= 200 && sent.status < 300;
   }
 
