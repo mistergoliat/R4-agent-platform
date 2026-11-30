@@ -71,6 +71,22 @@ describe('quote.email@1 (ADR-057 C4)', () => {
     expect(calls).toEqual([]);
   });
 
+  it('only the first two different addresses the customer wrote can receive quotes (never a spam relay)', async () => {
+    const { run, calls } = setup({ said: ['mándala a Primero@Mail.cl.', 'mejor a segundo@mail.cl y a tercero@mail.cl', 'otra vez primero@mail.cl, y cuarto@mail.cl!'] });
+    expect(await run({ quoteNumber: 'PC-000210', email: 'primero@mail.cl' })).toMatchObject({ status: 'applied' });
+    expect(await run({ quoteNumber: 'PC-000210', email: 'segundo@mail.cl' })).toMatchObject({ status: 'applied' });
+    for (const email of ['tercero@mail.cl', 'cuarto@mail.cl']) {
+      expect(await run({ quoteNumber: 'PC-000210', email })).toMatchObject({ status: 'rejected', code: 'email_address_limit' });
+    }
+    expect(calls.map((c) => c.email)).toEqual(['primero@mail.cl', 'segundo@mail.cl']);
+  });
+
+  it('a part of an address the customer wrote is not an address the customer wrote', async () => {
+    const { run, calls } = setup();
+    expect(await run({ quoteNumber: 'PC-000210', email: 'rojas@gmail.com' })).toMatchObject({ status: 'rejected', code: 'email_not_from_customer' });
+    expect(calls).toEqual([]);
+  });
+
   it.each([
     ['email provider off', new DomainError('temporarily_unavailable', 'email_provider_unavailable', 'x'), { status: 'failed', code: 'email_unavailable' }],
     ['kill switch', new DomainError('temporarily_unavailable', 'autonomy_disabled', 'x'), { status: 'failed', code: 'email_unavailable' }],
