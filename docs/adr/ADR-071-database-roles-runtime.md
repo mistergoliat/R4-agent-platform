@@ -117,3 +117,29 @@ Las claves nuevas se generan en el host (`openssl rand -hex 24`), como hace `ops
   - si `r4_console_reader` tiene conexiones;
   - qué otros scripts del host usan `R4_DATABASE_URL`: `ops/r4-identity-rotation/*` y `ops/r4-provider-budget/check.mjs` leen `production.env`; con `r4_service` siguen funcionando si solo hacen DML.
 - **NOT_RUN:** la implementación, el ensayo sobre la copia y el cambio en producción.
+
+## Aplicado (2026-11-30, owner: «puedes hacer todos los cambios»)
+
+- **Roles creados:** `r4_runtime` (grupo), `r4_api` y `r4_service`, con `ops/db/runtime-roles.sh create`. Las claves están en
+  `~/.config/r4/secrets/db-runtime.env` y la URL del dueño en `secrets/db-owner.env`, ambos `600`.
+- **Ajuste a D5:** `production.env` **conserva la URL del dueño**. Una prueba mostró que hasta un `db:migrate` sin cambios
+  falla con el rol de servicio («permission denied for schema public»). Un `deploy.sh` anterior a #209, o una vuelta atrás a
+  un SHA viejo, migraría con `production.env` y fallaría con los procesos ya detenidos. Por eso la llave de servicio no va en
+  el archivo compartido: va en el arranque de cada proceso que corre todo el día.
+  - `run-gateway.sh`, `run-worker-lane.sh`, `run-worker.sh`, `run-graph-curator-worker.sh` y
+    `~/.config/r4-web-qa/prod-db.sh` (gateway y 3 workers del chat web) toman `R4_SERVICE_DATABASE_URL` de
+    `db-runtime.env` si existe.
+  - `r4-scheduler` (pm2 `npm run start:scheduler`) quedó con esa URL en su entorno guardado (`pm2 restart --update-env` y
+    `pm2 save`).
+  - `r4-api.env` pasó a `r4_api`.
+- **Quedan con el dueño, a propósito:** los despliegues y las CLI de operador en el host (`production:sales:control`,
+  `bootstrap`, `graph:*`, que la consola lanza como operaciones). Son acciones de un operador en el servidor, no procesos
+  expuestos.
+- **Verificado:** cada proceso reinició en línea y sin `permission denied`. `pg_stat_activity` mostró solo `r4_api` y
+  `r4_service` en los procesos; `r4_production` solo en la consulta de revisión. Los health/ready de WhatsApp, el chat web y
+  `r4-api` respondieron 200, y hubo 10 minutos de observación.
+- **Vuelta atrás:** el respaldo `*.bak-roles-*` junto a cada script o archivo, más `pm2 restart`. Para el scheduler,
+  `pm2 restart r4-scheduler --update-env` con `production.env` cargado. Respaldo de roles y env en
+  `~/backups/r4-production/pre-roles-20261130T203713Z`.
+- **Pendiente:** cambiar la clave de `r4_production` en una semana sin errores (D5.5). También revisar las bases de la app
+  de ventas, Cotizaciones y Checkout.
