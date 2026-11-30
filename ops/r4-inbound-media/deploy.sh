@@ -22,6 +22,9 @@ GATEWAY="$GATEWAY $(running r4-web-qa-gateway r4-instagram-gateway r4-facebook-g
 echo "processes: $WORKERS| $GATEWAY"
 step() { echo "== $(date -u +%T) $*"; }
 envrun() { (cd "$R" && set -a && . "$C/production.env" && set +a && "$@"); }
+# ADR-071 D3: migrations and grants run as the owner (r4_production). With secrets/db-owner.env the owner URL comes from
+# there, because the processes' R4_DATABASE_URL is then a rows-only runtime role; without it, from production.env as before.
+envrun_owner() { (cd "$R" && set -a && . "$C/production.env" && if [ -f "$C/secrets/db-owner.env" ]; then . "$C/secrets/db-owner.env"; R4_DATABASE_URL=$R4_OWNER_DATABASE_URL; fi && set +a && "$@"); }
 db() { docker exec r4-production-postgres psql -U r4_production -d r4_production -At -c "$1"; }
 autonomy() { envrun npm run -s production:sales:control -- autonomy status | grep -oE '"autonomy": "[a-z]+"' | head -1 || true; }
 STARTED=$(date -u +%FT%TZ)
@@ -36,6 +39,8 @@ grep -q "^R4_PROD_LANE_PROFILE=$LANE$" "$C/production.env" && grep -q "^R4_PROD_
 curl -sf -m 5 127.0.0.1:8090/health >/dev/null
 [ "$(autonomy)" = '"autonomy": "enabled"' ] || { echo "autonomy was not enabled ($(autonomy)): stop"; exit 1; }
 [ "$(db "select count(*) from action_executions where status not in ('succeeded','failed','rejected')")" = 0 ] || { echo "an action is not settled"; exit 1; }
+OWNER_USER=$(envrun_owner node -e 'process.stdout.write(decodeURIComponent(new URL(process.env.R4_DATABASE_URL).username))')
+[ "$OWNER_USER" = r4_production ] || { echo "migrations would run as $OWNER_USER, not the owner: add ~/.config/r4/secrets/db-owner.env (ADR-071); nothing was stopped"; exit 1; }
 (cd "$R" && git fetch -q origin && [ "$(git rev-parse --verify -q "$TARGET^{commit}")" = "$TARGET" ]) || { echo "TARGET $TARGET is not a commit of this repository: nothing was stopped"; exit 1; }
 (cd "$R" && git cat-file -e "$TARGET:packages/persistence-postgres/migrations/$EXPECT_HEAD.sql") || { echo "TARGET does not ship migration $EXPECT_HEAD: nothing was stopped"; exit 1; }
 
@@ -72,10 +77,16 @@ npm run build > /tmp/r4-deploy-build.log 2>&1 || { tail -5 /tmp/r4-deploy-build.
 echo "built $(git log --oneline -1)"
 
 step "4. migrations (expected head $EXPECT_HEAD)"
-envrun npm run -s db:migrate > /tmp/r4-deploy-coremigrate.log 2>&1 || { tail -5 /tmp/r4-deploy-coremigrate.log; exit 1; }
-envrun npm run -s sales:migrate > /tmp/r4-deploy-salesmigrate.log 2>&1 || { tail -5 /tmp/r4-deploy-salesmigrate.log; exit 1; }
+envrun_owner npm run -s db:migrate > /tmp/r4-deploy-coremigrate.log 2>&1 || { tail -5 /tmp/r4-deploy-coremigrate.log; exit 1; }
+envrun_owner npm run -s sales:migrate > /tmp/r4-deploy-salesmigrate.log 2>&1 || { tail -5 /tmp/r4-deploy-salesmigrate.log; exit 1; }
 grep -oE '"applied":\[[^]]*\]' /tmp/r4-deploy-coremigrate.log | head -1
 [ "$(db "select id from r4_schema_migrations order by id desc limit 1")" = "$EXPECT_HEAD" ] || { echo "head is not $EXPECT_HEAD"; exit 1; }
+# ADR-071 D2: whatever the migrations added gets the runtime grants before any process starts (an older TARGET has no file).
+if [ -f "$R/ops/db/runtime-grants.sql" ]; then
+  missing=$(docker exec -i r4-production-postgres psql -U r4_production -d r4_production -v ON_ERROR_STOP=1 -qAt < "$R/ops/db/runtime-grants.sql" | tail -1)
+  [ "$missing" = 0 ] || { echo "runtime grants incomplete ($missing relations)"; exit 1; }
+  echo "runtime grants OK"
+fi
 
 step "5. start in order (lane still $LANE)"
 for p in $WORKERS $GATEWAY; do pm2 start "$p" >/dev/null; sleep 3; done
