@@ -101,10 +101,16 @@ crédito, por su código de vendedor.
   de cada vendedor superan el umbral de proyecto del plan, también valor de configuración.
 - Lo de la tienda en línea se muestra aparte y no se le acredita a nadie.
 
-**Lo que el plan quiere ver, y por qué importa.** Hay vendedores que ya llegan a su meta; el objetivo de gerencia es
-potenciarlos con Pesín. Por eso la cifra que más interesa no es solo si llegan, sino **cuánto de su venta nació de
-una oportunidad que les pasó Pesín**. Esa cifra sale del cruce de la Decisión 5 y se agrega a «Metas y ventas» en la
-fase S3.
+**Lo que el plan quiere ver, y por qué importa.** Hay vendedores que ya llegan a su meta, y Pesín no va a generar
+toda esa venta. Lo que el owner quiere saber es **cuánto sube el promedio** (2026-12-01). Para eso hay dos cifras:
+
+- **Antes y después.** La copia trae dos años de historia, así que el promedio mensual de cada vendedor antes de
+  Pesín sale de los mismos datos, sin pedirle nada a nadie. «Metas y ventas» muestra el mes contra ese promedio.
+- **Cuánto nació de Pesín.** La parte de la venta de un vendedor que vino de una oportunidad que le pasó Pesín. Sale
+  del cruce de la Decisión 5 y se agrega en la fase S3.
+
+La meta propia de Pesín (su venta en línea) no se mide aquí: es la atribución de ADR-059, que es la prioridad que el
+owner fijó el mismo día.
 
 ## Decisión 5 — «Ganada» comprobada: cruce por niveles
 
@@ -167,8 +173,8 @@ R4 Core no cambia.
 2. **Ventana del nivel débil y «monto parecido».** Recomendación para partir: 30 días y ±10 %.
 3. **El campo de referencia en Master.** Si se agrega, lo vendido a nombre del cliente genérico también se puede
    cruzar.
-4. **Quiénes cuentan para la meta por vendedor.** La copia tiene más códigos con ventas que los vendedores que
-   nombra el plan. Recomendación: cuenta quien se registró como vendedor en la app; los demás códigos se ven aparte.
+4. **Quiénes cuentan para la meta por vendedor.** La copia tiene varios códigos de personas con ventas.
+   Recomendación: cuenta quien se registró como vendedor en la app; los demás códigos se ven aparte.
 5. **Las otras metas del plan que esto no mide:** la venta en línea de Pesín (necesita la atribución de ADR-059 y
    una línea base para separar lo migrado de lo incremental), la atención presencial (necesita que los vendedores
    registren al cliente en tienda) y el tiempo liberado (no lo mide ningún sistema).
