@@ -98,6 +98,16 @@ export const customerTurns = (since: string, until?: string): string =>
 const ms = (from: unknown, to: unknown): number | null => (from == null || to == null ? null : new Date(to as string).getTime() - new Date(from as string).getTime());
 const actor = (col: string) => `case when ${col} ~ '^[a-z][a-z0-9_.-]{0,63}:[0-9a-f]{32}$' then 'contact' when ${col} like '%@%' then 'redacted' else ${col} end`;
 
+export interface OutboundOrigin {
+  readonly outboundId: string;
+  readonly taskId: string;
+  readonly agentId: string;
+  readonly agentVersion: number | null;
+  readonly origin: 'agent' | 'operator' | 'platform';
+  readonly channel: string;
+  readonly createdAt: string;
+}
+
 export class PostgresConsoleReads {
   readonly #pool: Pool;
   readonly #clock: Clock;
@@ -214,4 +224,48 @@ export class PostgresConsoleReads {
     });
     return { events, nextCursor: events.length === limit ? events.at(-1)!.cursor : null };
   }
+
+  /**
+   * (ADR-059 A1) Who produced one outbound message: its task, the agent and the version of the RUN that wrote it (a
+   * conversation can migrate between versions, so the task's current version is not enough). Operator and platform
+   * messages have no run: their agentVersion is null.
+   */
+  async outboundOrigin(outboundId: string): Promise<OutboundOrigin> {
+    const row = (
+      await query<Row>(
+        this.#pool,
+        `select o.outbound_id, o.task_id, o.origin, o.channel, o.created_at,
+                coalesce(r.agent_id, t.agent_id) as agent_id, r.agent_version
+           from outbound_messages o
+           join agent_tasks t on t.task_id = o.task_id
+           left join agent_runs r on r.run_id = o.run_id
+          where o.outbound_id = $1`,
+        [outboundId],
+      )
+    ).rows[0];
+    if (!row) throw new PlatformError('not_found', 'outbound_not_found', `outbound ${outboundId} not found`);
+    return {
+      outboundId: row.outbound_id as string,
+      taskId: row.task_id as string,
+      agentId: row.agent_id as string,
+      agentVersion: row.agent_version == null ? null : Number(row.agent_version),
+      origin: row.origin as OutboundOrigin['origin'],
+      channel: row.channel as string,
+      createdAt: iso(row.created_at),
+    };
+  }
+
+  /** (ADR-059 A1) The tasks of one channel conversation, by the channel's own recipient reference (oldest first, capped). */
+  async conversationTasks(channel: string, recipientRef: string): Promise<{ taskIds: string[] }> {
+    const rows = (
+      await query<Row>(
+        this.#pool,
+        'select task_id from channel_conversation_bindings where channel = $1 and recipient_ref = $2 and task_id is not null order by created_at limit 20',
+        [channel, recipientRef],
+      )
+    ).rows;
+    if (rows.length === 0) throw new PlatformError('not_found', 'conversation_not_found', 'no conversation with that reference');
+    return { taskIds: rows.map((r) => r.task_id as string) };
+  }
+
 }

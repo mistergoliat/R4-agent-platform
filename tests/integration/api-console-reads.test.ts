@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPlatform, type Platform } from '@r4/api';
 import { createSilentLogger } from '@r4/observability';
+import { PostgresConsoleReads } from '@r4/persistence-postgres';
+import { systemClock } from '@r4/contracts';
 import { SALES_AGENT_DIR, migrateSales } from '@r4-sales/agent';
 import { createMigratedTestDatabase, openPool, type TestDatabase } from '../support/database.js';
 import { LiveOpsTestbed, invalid, say } from '../support/live-ops.js';
@@ -54,7 +56,19 @@ describe('ADR-049 Phase 2 reads: access and validation', () => {
     expect([missing.statusCode, code(missing)]).toEqual([404, 'run_not_found']);
   });
 
+  it('ADR-059 A1 reads: token required; unknown outbound and unknown web reference are 404', async () => {
+    const res = await get(`/v1/outbound/${RUN}/origin`, {});
+    expect([res.statusCode, code(res)]).toEqual([422, 'trusted_human_required']);
+    const missing = await get(`/v1/outbound/${RUN}/origin`);
+    expect([missing.statusCode, code(missing)]).toEqual([404, 'outbound_not_found']);
+    const none = await get('/v1/conversations/web/AbCdEfGh12_3');
+    expect([none.statusCode, code(none)]).toEqual([404, 'conversation_not_found']);
+  });
+
   it.each([
+    '/v1/outbound/not-a-uuid/origin',
+    '/v1/conversations/web/short',
+    '/v1/conversations/web/has.dot.in.it',
     '/v1/runs/not-a-uuid/steps',
     '/v1/production/activity?days=0',
     '/v1/production/activity?days=32',
@@ -107,6 +121,19 @@ describe('ADR-049 Phase 2 reads: data on a live conversation', () => {
     expect(res.body).not.toMatch(/SECRETO|56933334444|ops@example\.com/);
     return res.json<T>();
   };
+
+  it('ADR-059 A1: the origin of an agent message is the version of the run that wrote it, not the current one of the task', async () => {
+    const [out] = await bed.rows<{ outbound_id: string; run_id: string }>("select outbound_id, run_id from outbound_messages where task_id = $1 and origin = 'agent' order by created_at limit 1", [taskId]);
+    const [run] = await bed.rows<{ agent_id: string; agent_version: number }>('select agent_id, agent_version from agent_runs where run_id = $1', [out!.run_id]);
+    const origin = await get<Record<string, unknown>>(`/v1/outbound/${out!.outbound_id}/origin`);
+    expect(origin).toMatchObject({ outboundId: out!.outbound_id, taskId, agentId: run!.agent_id, agentVersion: run!.agent_version, origin: 'agent', channel: 'whatsapp' });
+    expect(Object.keys(origin).sort()).toEqual(['agentId', 'agentVersion', 'channel', 'createdAt', 'origin', 'outboundId', 'taskId']);
+    // The store read is generic by channel; the route serves only the web chat's reference.
+    const [binding] = await bed.rows<{ recipient_ref: string }>('select recipient_ref from channel_conversation_bindings where task_id = $1', [taskId]);
+    expect(await new PostgresConsoleReads(bed.pool, systemClock).conversationTasks('whatsapp', binding!.recipient_ref)).toEqual({ taskIds: [taskId] });
+    const viaRoute = await bed.api.app.inject({ method: 'GET', url: '/v1/conversations/web/AbCdEfGh12_3' });
+    expect(viaRoute.statusCode).toBe(404);
+  });
 
   it('run steps: oldest first, decision type and timings, no content', async () => {
     const runs = await bed.rows<{ run_id: string }>('select run_id from agent_runs where task_id = $1 order by sequence', [taskId]);
