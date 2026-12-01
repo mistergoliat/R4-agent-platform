@@ -285,6 +285,22 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
           return reads.runSteps(parse(runParams, request.params, 'path').id);
         }),
       );
+      // (ADR-059 A1) Sales attribution: which agent version produced the message that showed a product, and the tasks of
+      // a web conversation by the store chat's opaque reference. Read-only, like the thread.
+      app.get('/v1/outbound/:id/origin', (request) =>
+        inContext(request, async () => {
+          reader(request);
+          return reads.outboundOrigin(parse(z.strictObject({ id: uuidSchema }), request.params, 'path').id);
+        }),
+      );
+      app.get('/v1/conversations/web/:ref', (request) =>
+        inContext(request, async () => {
+          reader(request);
+          // The edge's session reference: base64url, with an optional «_N» after a restart marker. Nothing else.
+          const { ref } = parse(z.strictObject({ ref: z.string().regex(/^[A-Za-z0-9_-]{8,100}$/) }), request.params, 'path');
+          return reads.conversationTasks('web', ref);
+        }),
+      );
       app.get('/v1/production/activity', (request) =>
         inContext(request, async () => {
           reader(request);
