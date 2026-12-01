@@ -14,6 +14,8 @@
   - Ya decidido por el owner el 2026-11-26: el cupón se ofrece solo en el seguimiento, nunca lo improvisa el modelo;
     la cotización sigue a precio de lista y el cupón se aplica en el carrito; lo puede ofrecer el seguimiento
     automático o un vendedor.
+  - 2026-12-01, más tarde: el owner dio las condiciones por conversadas («las condiciones ya las hablamos»). Quedan
+    las de la Decisión 1, escritas como la tienda las puede cumplir (revisión de la sesión que mantiene el módulo).
   - La implementación necesita su OK explícito. Los despliegues necesitan su OK por SHA.
 - **Fecha:** 2026-12-01
 - **Modifica:** la política «sin descuentos» del 2026-11-20, con esta única excepción. Todo lo demás sigue igual:
@@ -48,12 +50,13 @@
 | Descuento | 5 % | Decisión del owner. Es un valor de configuración: se cambia sin tocar código |
 | Vigencia | 7 días | La misma ventana de la atribución (ADR-059) y de la conversación recordada |
 | Usos | Uno | Un cupón, una compra |
-| A quién | Primera compra | Es lo que dice el plan. Se comprueba en el carrito, contra la cuenta |
-| Productos | No aplica a los que ya están en oferta, ni a servicios, ni al despacho | No sumar descuento sobre descuento |
+| A quién | Primera compra | Es lo que dice el plan. Se comprueba **al crear el cupón** (la cuenta no tiene pedidos válidos) y el cupón queda atado a esa cuenta. La tienda no tiene una condición «primer pedido» al pagar |
+| Productos | No aplica a los que ya están en oferta, ni al despacho. A los servicios tampoco, **si están en una categoría propia** | No sumar descuento sobre descuento. La tienda restringe por lista de categorías incluidas: sin una categoría de servicios, esa exclusión no se puede hacer |
 | Otros cupones | No se combina | Lo mismo |
-| Monto | Solo carritos y cotizaciones bajo $1M | Sobre eso la venta es de un vendedor (Decisión 5) |
+| Monto | Solo carritos y cotizaciones bajo $1M **al momento de enviar** | Sobre eso la venta es de un vendedor (Decisión 5). La tienda no puede poner un máximo al pagar: si el cliente agrega productos después, el cupón igual vale |
 | Frecuencia | Uno por cliente cada 30 días | Que nadie aprenda a abandonar el carrito para recibir un descuento |
 
+- **Límite que se acepta:** una persona con una segunda cuenta, con otro correo, puede obtener otro cupón.
 - **La cotización no cambia.** Sigue a precio de lista. El cupón se aplica en el carrito de la tienda.
 
 ## Decisión 2 — Dos situaciones lo activan
@@ -63,7 +66,8 @@
 | **Carrito abandonado** | Un visitante identificado dejó productos en el carrito y no pagó | 24 horas después, en horario hábil |
 | **Interés de cierre sin compra** | Pesín emitió una cotización y el cliente no compró | En el primer seguimiento, al día siguiente (ADR-055) |
 
-- «Identificado» es que la tienda tiene su correo, porque inició sesión o empezó a comprar. Al visitante anónimo no
+- «Identificado» es que inició sesión: la tienda no permite comprar como invitado, así que sin sesión no hay correo.
+  El carrito abandonado es el de una cuenta, sin pedido y sin cambios hace más de 24 horas. Al visitante anónimo no
   hay cómo escribirle: solo recibe la oferta si vuelve a la tienda en el mismo navegador, cuando Pesín lo saluda.
 - Si el cliente compró entre medio, no se envía nada.
 
@@ -77,6 +81,10 @@ Es el canal que parte primero, porque el objetivo es potenciar la web.
   Texto fijo, sin modelo.
 - **Baja:** cada correo trae el enlace para no recibir más. Quien se da de baja no vuelve a recibirlos.
 - **Uno por carrito.** No hay segundo ni tercer recordatorio en esta versión.
+- **Solo a quien aceptó recibir comunicaciones comerciales** en la tienda. Es la recomendación con que se parte: el
+  correo es publicidad y debe identificar al remitente y permitir la baja.
+- **Necesita una tarea programada en el servidor de la tienda,** cada hora. La instala el equipo web: es una
+  dependencia externa de la fase K1.
 
 ## Decisión 4 — Un enlace que vuelve al carrito, sin iniciar sesión por nadie
 
@@ -85,6 +93,9 @@ El mismo enlace sirve para el correo y para WhatsApp.
 - Es una dirección de la tienda con una referencia firmada, que vence con el cupón.
 - Al abrirla, la tienda **carga esos productos en el carrito del navegador que la abrió** y deja el cupón aplicado.
   Después muestra el carrito.
+- **El cupón se activa al iniciar sesión.** Está atado a una cuenta, así que la tienda no lo acepta en un carrito sin
+  sesión. El enlace recuerda el código, lo aplica cuando el cliente inicia sesión y, por si acaso, lo muestra en la
+  página del carrito. Si inicia sesión otra persona, no vale: el cupón es personal.
 - **Nunca inicia sesión en la cuenta del cliente.** Quien reenvía el enlace comparte una lista de productos y un
   cupón de un uso, no el acceso a una cuenta. Para pagar, cada uno se identifica como siempre.
 - Si los productos ya no tienen stock o cambiaron de precio, el carrito muestra lo vigente. El enlace no congela
@@ -149,8 +160,8 @@ R4 Core no cambia. Cupón, carrito y pedido son conceptos de la tienda y de la m
 
 ## Decisiones abiertas del owner
 
-1. **Las condiciones de la Decisión 1.** Son la propuesta para partir. Las que más pesan: solo primera compra, y uno
-   cada 30 días.
+1. **La categoría de los servicios** en la tienda, para poder excluirlos (Decisión 1). Sin ella, esa condición se
+   quita.
 2. **Los textos:** del correo, del mensaje de seguimiento y de la plantilla de WhatsApp.
 3. **El permiso de marketing por WhatsApp** (para K4): dónde y cómo se le pide al cliente en la tienda.
 4. **Si la venta recuperada por la tienda cuenta para la meta en línea.** Recomendación: mostrarla aparte de la de
