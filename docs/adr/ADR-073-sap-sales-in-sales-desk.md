@@ -1,7 +1,8 @@
 # ADR-073 — Las ventas de SAP en la mesa de ventas: metas por vendedor y «ganada» comprobada
 
 - **Identificador:** `R4-DESK-SAP-SALES-01`
-- **Estado:** **Propuesto.**
+- **Estado:** **Aceptado** por el owner el 2026-12-01, con las decisiones abiertas 1, 2 y 4 resueltas ese día. Autoriza la
+  fase S1. Las fases S2 y S3 necesitan su autorización explícita.
   - Origen: la revisión del cierre del proyecto con el owner, 2026-11-30 y 2026-12-01.
   - Lo que el owner dijo:
     - Sobre marcar las ventas: «los vendedores difícilmente van a poner ganada solos».
@@ -10,7 +11,7 @@
     - 2026-12-01: la copia de ventas que mantiene Master se actualiza a diario, «nos serviría», y designó el usuario
       de solo lectura con que se lee.
     - 2026-12-01, al revisar el cierre: «las ventas de SAP las leemos desde Master». La fuente queda confirmada.
-  - La implementación necesita su OK explícito. Los despliegues necesitan su OK por SHA.
+  - Los despliegues necesitan su OK por SHA.
 - **Fecha:** 2026-12-01
 - **Amplía:** ADR-062 Decisión 6 («el resultado llega de la tienda, no se digita»): agrega SAP como segunda fuente,
   para lo que venden las personas.
@@ -173,19 +174,21 @@ R4 Core no cambia.
 
 ## Decisiones abiertas del owner
 
-1. **Usuario de lectura limitado.** Se parte con el usuario designado. Recomendación: pedir a Master uno limitado a
-   las tablas de venta antes de abrir la mesa a los vendedores.
-2. **Ventana del nivel débil y «monto parecido».** Recomendación para partir: 30 días y ±10 %.
-3. **El campo de referencia en Master.** Si se agrega, lo vendido a nombre del cliente genérico también se puede
+1. **El campo de referencia en Master.** Si se agrega, lo vendido a nombre del cliente genérico también se puede
    cruzar.
-4. **Quiénes cuentan para la meta por vendedor.** La copia tiene varios códigos de personas con ventas.
-   Recomendación: cuenta quien se registró como vendedor en la app; los demás códigos se ven aparte.
-5. **Las otras metas del plan que esto no mide:** la venta en línea de Pesín (necesita la atribución de ADR-059 y
+2. **Las otras metas del plan que esto no mide:** la venta en línea de Pesín (necesita la atribución de ADR-059 y
    una línea base para separar lo migrado de lo incremental), la atención presencial (necesita que los vendedores
    registren al cliente en tienda) y el tiempo liberado (no lo mide ningún sistema).
 
-Resueltas por el owner el 2026-12-01: el mapa de códigos (cada vendedor declara el suyo, Decisión 3) y la meta
-mensual (la misma para todos, Decisión 4).
+Resueltas por el owner el 2026-12-01:
+
+- El mapa de códigos: cada vendedor declara el suyo (Decisión 3).
+- La meta mensual: la misma para todos (Decisión 4).
+- La credencial: se parte con el usuario de lectura designado, y después se pide a Master uno limitado a las tablas
+  de venta (Decisión 2).
+- El nivel débil del cruce: ventana de 30 días y monto dentro de ±10 % (Decisión 5).
+- Quiénes cuentan para la meta por vendedor: quien se registró como vendedor en la app. Los demás códigos se ven
+  aparte.
 
 ## Fuera de alcance
 
