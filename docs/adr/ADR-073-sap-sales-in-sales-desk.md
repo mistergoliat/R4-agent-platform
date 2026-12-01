@@ -9,6 +9,7 @@
     - Los vendedores venden por el POS o directo en SAP, y todo termina en SAP.
     - 2026-12-01: la copia de ventas que mantiene Master se actualiza a diario, «nos serviría», y designó el usuario
       de solo lectura con que se lee.
+    - 2026-12-01, al revisar el cierre: «las ventas de SAP las leemos desde Master». La fuente queda confirmada.
   - La implementación necesita su OK explícito. Los despliegues necesitan su OK por SHA.
 - **Fecha:** 2026-12-01
 - **Amplía:** ADR-062 Decisión 6 («el resultado llega de la tienda, no se digita»): agrega SAP como segunda fuente,
@@ -111,6 +112,10 @@ toda esa venta. Lo que el owner quiere saber es **cuánto sube el promedio** (20
 
 La meta propia de Pesín (su venta en línea) no se mide aquí: es la atribución de ADR-059, que es la prioridad que el
 owner fijó el mismo día.
+
+- **Qué cuenta para esa meta (owner, 2026-12-01):** la venta directa y la asistida, las dos.
+- Siguen siendo dos cifras distintas. El libro de atribución no cambia y la asistida no pasa a ser venta de nadie
+  (ADR-059 Decisión 6): «Metas y ventas» muestra cada una y su suma contra la meta.
 
 ## Decisión 5 — «Ganada» comprobada: cruce por niveles
 
