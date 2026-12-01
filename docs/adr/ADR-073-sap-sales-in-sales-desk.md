@@ -72,13 +72,22 @@ Con el usuario de solo lectura que el owner designó.
   ejecuta tres consultas fijas, pero si la credencial se filtrara, lo expuesto en lectura es más amplio. Queda como
   decisión abierta pedir a Master un usuario limitado a esas tablas.
 
-## Decisión 3 — Qué vendedor es cada código
+## Decisión 3 — Cada vendedor declara su código de SAP al registrarse
 
-Una tabla de la mesa une cada código de vendedor de SAP con una persona de la mesa, o lo marca como «no es una
-persona» (la tienda en línea, un canal mayorista). La edita un administrador.
+Decisión del owner, 2026-12-01: «cuando los vendedores se registren en la app de ventas, ellos mismos pongan su
+código SAP». Así nadie tiene que armar ni mantener un mapa.
 
-Un código sin asignar no se le suma a nadie: aparece como «sin asignar» hasta que alguien lo resuelve. Nunca se
-adivina por el nombre.
+- **Lo elige de una lista, no lo escribe.** La primera vez que entra, la app le muestra los códigos de vendedor de la
+  copia con su nombre en SAP, y elige el suyo. Ver el nombre al lado evita el error de tipeo.
+- **Un código, una persona.** Un código ya tomado no se puede elegir de nuevo.
+- **Un administrador puede corregirlo** desde «Equipo», y marcar un código como «no es una persona» (la tienda en
+  línea, un canal mayorista).
+- **Cada elección y cada cambio quedan registrados,** con quién y cuándo.
+- **Un código sin persona no se le suma a nadie:** aparece como «sin asignar». Nunca se adivina por el nombre.
+- Quien no vende en SAP (postventa, por ejemplo) no elige ninguno.
+
+Como no hay comisiones, declarar el código de otro no da plata; aun así, la lista con nombres, la unicidad y el
+registro lo dejan a la vista.
 
 ## Decisión 4 — Metas por vendedor: se suman, no se cruzan
 
@@ -86,8 +95,16 @@ La venta neta de un vendedor en un mes es la suma de las líneas de sus facturas
 crédito, por su código de vendedor.
 
 - No necesita cruzar nada con las oportunidades.
-- Se compara con la meta del plan comercial. La meta es un valor de configuración de la mesa.
+- Se compara con la meta mensual del plan comercial, que es la misma para todos los vendedores (owner, 2026-12-01).
+  El monto es un valor de configuración de la mesa.
+- **Proyectos:** el plan pide además un mínimo de ventas grandes por vendedor al mes. Se cuenta cuántos documentos
+  de cada vendedor superan el umbral de proyecto del plan, también valor de configuración.
 - Lo de la tienda en línea se muestra aparte y no se le acredita a nadie.
+
+**Lo que el plan quiere ver, y por qué importa.** Hay vendedores que ya llegan a su meta; el objetivo de gerencia es
+potenciarlos con Pesín. Por eso la cifra que más interesa no es solo si llegan, sino **cuánto de su venta nació de
+una oportunidad que les pasó Pesín**. Esa cifra sale del cruce de la Decisión 5 y se agrega a «Metas y ventas» en la
+fase S3.
 
 ## Decisión 5 — «Ganada» comprobada: cruce por niveles
 
@@ -125,7 +142,7 @@ trae un campo de referencia. Queda como mejora si Master lo agrega.
 
 | Fase | Qué | Dónde |
 |---|---|---|
-| S1 | La copia diaria, la tabla de vendedores y la venta neta por vendedor en la lectura de la consola | `pesaschile-sales-desk` |
+| S1 | La copia diaria, la elección del código al registrarse y la venta neta por vendedor en la lectura de la consola | `pesaschile-sales-desk` |
 | S2 | «Metas y ventas» en la consola y «mi venta del mes» en la app | `r4-console`, `pesaschile-sales-desk` |
 | S3 | «Ganada» comprobada: niveles fuerte y débil, folio a mano y reversa | `pesaschile-sales-desk` |
 
@@ -147,11 +164,17 @@ R4 Core no cambia.
 
 1. **Usuario de lectura limitado.** Se parte con el usuario designado. Recomendación: pedir a Master uno limitado a
    las tablas de venta antes de abrir la mesa a los vendedores.
-2. **El mapa de códigos de vendedor a personas.** Lo tiene que dar alguien que conozca al equipo.
-3. **Ventana del nivel débil y «monto parecido».** Recomendación para partir: 30 días y ±10 %.
-4. **El campo de referencia en Master.** Si se agrega, lo vendido a nombre del cliente genérico también se puede
+2. **Ventana del nivel débil y «monto parecido».** Recomendación para partir: 30 días y ±10 %.
+3. **El campo de referencia en Master.** Si se agrega, lo vendido a nombre del cliente genérico también se puede
    cruzar.
-5. **La meta mensual por vendedor**, si es la misma para todos.
+4. **Quiénes cuentan para la meta por vendedor.** La copia tiene más códigos con ventas que los vendedores que
+   nombra el plan. Recomendación: cuenta quien se registró como vendedor en la app; los demás códigos se ven aparte.
+5. **Las otras metas del plan que esto no mide:** la venta en línea de Pesín (necesita la atribución de ADR-059 y
+   una línea base para separar lo migrado de lo incremental), la atención presencial (necesita que los vendedores
+   registren al cliente en tienda) y el tiempo liberado (no lo mide ningún sistema).
+
+Resueltas por el owner el 2026-12-01: el mapa de códigos (cada vendedor declara el suyo, Decisión 3) y la meta
+mensual (la misma para todos, Decisión 4).
 
 ## Fuera de alcance
 
