@@ -1,8 +1,8 @@
 # ADR-077 — Temperatura del contacto y seguimiento cuando hubo interés sin cotización
 
 - **Identificador:** `R4-SALES-LEAD-TEMPERATURE-01`
-- **Estado:** **Propuesto**, con la fase T1 (medir) autorizada por el owner el 2026-12-02 («dale con medir»). Las
-  fases T2 a T4 necesitan su autorización explícita.
+- **Estado:** **Propuesto**, con dos fases autorizadas por el owner el 2026-12-02: T1, medir («dale con medir»), y T3,
+  el seguimiento en sombra («dale con la fase T3»). T2 y T4 necesitan su autorización explícita.
 - **Fecha:** 2026-12-02.
 - **Mandato:** owner, 2026-12-02.
   - Sobre el seguimiento de las 23 horas: debe salir «cuando hay interés también», no solo cuando hubo cotización.
@@ -156,6 +156,11 @@ T1 no depende de nada nuevo. Los textos de referencia que T3 necesita quedaron a
 3. ~~Canales.~~ Resuelta el 2026-12-02: todo canal con ventana abierta, también Instagram y Facebook.
 4. **Abierta:** si el primer seguimiento con cotización (ADR-055), hoy texto fijo, pasa también a escribirlo el
    agente. Recomendación: decidirlo después de ver la muestra de T3.
+
+## Pendiente, con su propio diseño
+
+- **El seguimiento del chat web va por correo** (owner, 2026-12-02). Falta decidir cómo se obtiene el correo del
+  visitante y cómo se envía. Este ADR no lo resuelve.
 
 ## Fuera de alcance
 
