@@ -52,7 +52,7 @@ export interface GatewayBindings {
   /** (Inbound multimodal v1) Image and voice-note perception (absent: media is held as unsupported, exactly as before). */
   readonly media?: { readonly perception: MediaPerception; readonly profiles: readonly string[] };
   /** (ADR-055) The pack's contact rules, opt-out words and sources; used only when R4_PROD_CONTACT_MODE is observe or active. */
-  readonly contact?: { readonly rules: ContactRules; readonly optOut: ContactOptOut; readonly source: ContactSource };
+  readonly contact?: { readonly rules: ContactRules; readonly optOut: ContactOptOut; readonly source: ContactSource; /** (ADR-077) Decided and recorded, never sent, in either mode. */ readonly observed?: readonly ContactSource[] };
   /**
    * (ADR-053 F2) Bridge codes between channels: present = this channel records the codes its adapter reports; with
    * `pattern` (the pack's wording, first group = the code), its texts redeem codes given in another channel. Absent: as before.
@@ -168,7 +168,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
     const idleClose = production.caseIdleCloseHours ? new CaseIdleCloser({ store, temporal, channel: profile.channel.id, idleForMs: production.caseIdleCloseHours * 3_600_000, logger }) : null;
     const contacts = production.contactMode && bindings.contact ? new PostgresContactStore(pool) : null;
     const contact = contacts && bindings.contact && production.contactMode
-      ? new ContactSweep({ store, contacts, source: bindings.contact.source, rules: bindings.contact.rules, mode: production.contactMode, logger })
+      ? new ContactSweep({ store, contacts, source: bindings.contact.source, ...(bindings.contact.observed ? { observed: bindings.contact.observed } : {}), rules: bindings.contact.rules, mode: production.contactMode, logger })
       : null;
     const ingress = new ChannelIngress({
       store, tasks, temporal, controls, adapters: bindings.inbound, delivery, config: production, secrets: bindings.production.secrets, profile, taskFactory: bindings.taskFactory, ids, logger,

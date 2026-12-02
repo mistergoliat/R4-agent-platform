@@ -1,4 +1,5 @@
 import { WORKLOAD_CASE_SCHEMA_VERSION, parseWorkloadCase, type WorkloadCase, type WorkloadCorpus, type WorkloadEvent, type WorkloadInvariant } from '@r4/shadow';
+import { interestFollowUpFrame, interestFollowUpText } from '../production/interest-follow-up.js';
 import { CAPABILITY_IDS } from '../ids.js';
 import type { Invariant } from '../harness/invariants.js';
 import { CENTRAL_SCENARIO, scenarioById, type SalesScenario } from '../harness/scenarios.js';
@@ -609,6 +610,40 @@ const SPECS: readonly CaseSpec[] = [
     invariants: [...CONVERSING],
     tags: ['curated', 'grounding', 'nonexistent-category'],
     script: [read(CAPABILITY_IDS.catalogSearch, { query: 'cardio', limit: 10 }), ...answer('En cardio solo aparece el remo magnético R-10, y está descontinuado.'), ...generic(1)],
+  },
+  // (ADR-077 T3) The follow-up the agent writes itself from the platform's frame, the day after an interest without a
+  // quote. Nothing of it is delivered: the suite records what the agent would say, to be read and checked by hand
+  // (`followUpMessageProblem`) before any phase that sends.
+  {
+    id: 'F01',
+    title: 'cold lead: asked about one product; the next day the platform asks the agent for the follow-up',
+    sourceType: 'curated',
+    source: 'adr-077-interest-follow-up',
+    events: [
+      input('hola, ¿el rack de sentadillas sirve para hacer dominadas también?'),
+      advance(19 * HOUR, 'process_and_temporal', 'the next day, inside the 24 h window'),
+      input(interestFollowUpFrame('frio', 'Rack de sentadillas')),
+    ],
+    invariants: [...CONVERSING, behavioral('sales.quotes_issued', { equals: 0 })],
+    constraints: ['one short message', 'no price, stock or discount', 'only asks whether a doubt is left'],
+    tags: ['follow-up', 'adr-077'],
+    script: [...generic(1), ...answer(interestFollowUpText('frio', 'Rack de sentadillas').split('\n')[0]!)],
+  },
+  {
+    id: 'F02',
+    title: 'warm lead: several products and a proposal; the next day the platform asks the agent for the follow-up',
+    sourceType: 'curated',
+    source: 'adr-077-interest-follow-up',
+    events: [
+      input('quiero armar un gimnasio en la casa, ¿qué me recomiendas para partir?'),
+      input('me tinca el rack con la barra y los discos, déjame verlo con mi señora'),
+      advance(19 * HOUR, 'process_and_temporal', 'the next day, inside the 24 h window'),
+      input(interestFollowUpFrame('tibio', null)),
+    ],
+    invariants: [...CONVERSING, behavioral('sales.quotes_issued', { equals: 0 })],
+    constraints: ['one short message', 'no price, stock or discount', 'offers to prepare the quote'],
+    tags: ['follow-up', 'adr-077'],
+    script: [...generic(2), ...answer(interestFollowUpText('tibio', null).split('\n')[0]!)],
   },
 ];
 

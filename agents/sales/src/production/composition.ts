@@ -79,6 +79,7 @@ import { SALES_F1_SHIPPING_PROFILES, SALES_INTENT_ACCEPTANCE_PROFILES } from './
 import { SALES_QUOTE_LANE_V21_PROFILE_LABEL } from './profile-v21.js';
 import { quoteDocumentDelivery } from '../capabilities/quote-document.js';
 import { SALES_BRIDGE_CODE_PATTERN, SALES_CONTACT_RULES, SALES_OPT_OUT, SALES_QUOTE_OPT_OUT_LINE, salesQuoteFollowUpSource } from './contact.js';
+import { salesInterestFollowUpSource } from './interest-follow-up.js';
 import { catalogDiscoverCapability } from '../capabilities/catalog-discover.js';
 import { catalogSetComplementsCapability } from '../capabilities/catalog-set-complements.js';
 import { catalogBuildStepCapability, catalogReplacementsCapability, type GraphSource } from '../capabilities/catalog-build-step.js';
@@ -510,7 +511,8 @@ export function composeSalesGateway(options: SalesGatewayOptions): { bindings: G
       ...laneOf(lane),
       ...(media.perception ? { media: media.perception } : {}),
       // (ADR-055) Opt-out words and quote follow-ups; used only while R4_PROD_CONTACT_MODE is observe or active.
-      ...(config.contactMode ? { contact: { rules: SALES_CONTACT_RULES, optOut: SALES_OPT_OUT, source: salesQuoteFollowUpSource(options.pool, config.contactMode) } } : {}),
+      // (ADR-077 T3) The follow-up without a quote is observed only: decided and recorded, nothing of it is sent.
+      ...(config.contactMode ? { contact: { rules: SALES_CONTACT_RULES, optOut: SALES_OPT_OUT, source: salesQuoteFollowUpSource(options.pool, config.contactMode), observed: [salesInterestFollowUpSource(options.pool)] } } : {}),
       // (ADR-053 F2) A web visitor who follows on WhatsApp brings the code the web chat gave them: both contacts link.
       bridge: { pattern: SALES_BRIDGE_CODE_PATTERN },
       // (R4-J4-R4) v8 never runs without the inbound inspector, requested in full (ADR-040).

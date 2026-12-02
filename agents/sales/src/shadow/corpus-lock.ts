@@ -41,4 +41,6 @@ export const SALES_SHADOW_CORPUS_LOCK: Readonly<Record<string, string>> = Object
   'R05@1': '95814630000e0f892dbb313fc2fbed15b0dcc9e19d686ece9bf24723baf07be1',
   'R06@1': 'e42d2cef6fd922eaf511cc61eab64e861ac8cd6250c46e1f09c274089edb8dbe',
   'R07@1': '664de15d5ceb967346888016a8b6b0debaa71c180b6847525e8f79dafd9cb9bc',
+  'F01@1': 'eb01dde9ea0a88cd052c65b7187632dce2dbb738b36a34deb7711afed51a65bc',
+  'F02@1': 'e408c17274fbda5c73832f6c48cca559ec4a376b460818e5b4283047ca146363',
 });
