@@ -1,14 +1,15 @@
 # ADR-075 — Confirmar en SAP las ventas del chat web: «pagado» y «devuelto» dejan de depender del estado del pedido
 
 - **Identificador:** `R4-DESK-WEB-SALES-SAP-CONFIRMATION-01`
-- **Estado:** **Propuesto.** Solo diseño.
+- **Estado:** **Propuesto**, con la fase V1 autorizada por el owner el 2026-12-02 («sí, dale»). Las fases V2 a V4
+  necesitan su autorización explícita.
   - Origen: el owner, 2026-12-01 y 2026-12-02.
     - Sobre la lista de estados «pagado» de la tienda: «sirve pero ahí no más, porque las órdenes se crean como
       pagadas».
     - «Las ventas de SAP las leemos desde Master.»
     - Pidió diseñar la confirmación en SAP de las ventas web, para lo pagado y para lo devuelto, como segundo nivel
       después del estado de la tienda.
-  - La implementación necesita su OK explícito. Los despliegues necesitan su OK por SHA.
+  - Los despliegues necesitan su OK por SHA.
 - **Fecha:** 2026-12-02
 - **Amplía:**
   - ADR-059 Decisión 3 («solo cuenta lo pagado, y se revierte»): agrega la factura de SAP como comprobación.
@@ -117,6 +118,8 @@ Una venta de Pesín pasa por los mismos estados que su pedido:
 
 Lo mismo vale para las ventas asistidas, que siguen siendo una cifra aparte (ADR-059 Decisión 6).
 
+- **Solo los pedidos de hasta el tope de Pesín son venta suya** (owner, 2026-12-02; el mismo tope de ADR-062). Sobre
+  ese monto la venta es de un vendedor: esas líneas se guardan y se muestran aparte.
 - **El aviso de la tienda no cambia.** El módulo sigue informando qué líneas vienen del chat. Lo que cambia es qué
   hace falta para que cuenten.
 - **Con esto, la lista de estados «pagado» deja de ser crítica.** Un pedido que nace pagado y nunca se factura
@@ -191,7 +194,8 @@ R4 Core no cambia. Pedido, factura y nota de crédito son conceptos de la tienda
 
 ## Decisiones abiertas del owner
 
-1. **Leer los pedidos de la tienda desde la mesa** (Decisión 1), o que los envíe el módulo. Recomendación: leerlos.
+1. ~~Leer los pedidos de la tienda desde la mesa, o que los envíe el módulo.~~ Resuelta el 2026-12-02 al autorizar
+   V1: los lee la mesa.
 2. **Que la meta cuente solo lo confirmado** (Decisión 4). Recomendación: sí, con lo «por confirmar» a la vista.
 3. **Los 5 días** antes de dar un pedido por «sin factura». Son los 3 de la ventana más un margen.
 4. **Pedir el arreglo de fondo** (Decisión 7) a quien mantiene la integración con SAP y la copia de ventas.
