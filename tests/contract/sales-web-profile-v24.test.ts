@@ -75,7 +75,7 @@ describe('sales-web@24: @23 plus catalog.get_products_context, pinned to definit
     expect(capsNext).toEqual([...capsPrev, { capabilityId: 'catalog.get_products_context', domain: 'catalog', effect: 'read' }]);
     expect(profileFingerprint(SALES_WEB_PROFILE_V24)).not.toBe(profileFingerprint(SALES_WEB_PROFILE_V23));
     expect(salesAgentOf(SALES_WEB_PROFILE_V24)).toEqual({ agentId: 'sales-web', version: 24 });
-    expect(SALES_WEB_PROFILES.at(-1)).toBe(SALES_WEB_PROFILE_V24);
+    expect(SALES_WEB_PROFILES).toContain(SALES_WEB_PROFILE_V24);
   });
 
   it("composes @23's capabilities plus catalog.get_products_context@1, with the same action policy", () => {

@@ -1,13 +1,14 @@
 /**
- * (Owner decision 2026-11-12) The Sales team's service hours: business days (Monday to Friday) from 10:00 to 17:00,
- * Chile time (America/Santiago). Outside them, every platform message that promises a person says so: "nuestro equipo
+ * (Owner decision 2026-11-12; closing moved from 17:00 to 19:00 by the owner decision of 2026-12-02, for every channel)
+ * The Sales team's service hours: business days (Monday to Friday) from 10:00 to 19:00, Chile time (America/Santiago).
+ * Outside them, every platform message that promises a person says so: "nuestro equipo
  * está entrenando" and when they will answer. Pure: the instant is always passed in (the composition owns the clock).
  *
  * ponytail: Chilean public holidays are not modelled (a holiday counts as a business day); add a holiday list when the
  * owner provides one.
  */
 
-export const SALES_SERVICE_HOURS = Object.freeze({ timeZone: 'America/Santiago', opens: 10, closes: 17 });
+export const SALES_SERVICE_HOURS = Object.freeze({ timeZone: 'America/Santiago', opens: 10, closes: 19 });
 
 export interface ServiceWindow {
   /** A person can answer now. */
@@ -58,7 +59,8 @@ export function salesConsultationExpiry({ now, latestInputAt }: { readonly now: 
 
 /** "Nuestro equipo está entrenando…" with when they answer; only meaningful when the window is closed. */
 export function salesTeamTrainingSentence(w: ServiceWindow): string {
-  return `Nuestro equipo está entrenando 💪 y te responderá ${w.reopens === 'today' ? 'hoy' : 'el siguiente día hábil'}, entre las 10:00 y las 17:00.`;
+  const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
+  return `Nuestro equipo está entrenando 💪 y te responderá ${w.reopens === 'today' ? 'hoy' : 'el siguiente día hábil'}, entre las ${hh(SALES_SERVICE_HOURS.opens)} y las ${hh(SALES_SERVICE_HOURS.closes)}.`;
 }
 
 /**
