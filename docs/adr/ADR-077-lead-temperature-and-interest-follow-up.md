@@ -1,4 +1,4 @@
-# ADR-076 — Temperatura del contacto y seguimiento cuando hubo interés sin cotización
+# ADR-077 — Temperatura del contacto y seguimiento cuando hubo interés sin cotización
 
 - **Identificador:** `R4-SALES-LEAD-TEMPERATURE-01`
 - **Estado:** **Propuesto**, con la fase T1 (medir) autorizada por el owner el 2026-12-02 («dale con medir»). Las
