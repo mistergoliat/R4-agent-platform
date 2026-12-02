@@ -53,22 +53,51 @@ Tres niveles. Se calculan con una regla fija sobre las señales y la intención.
 - **La mesa** la muestra en la oportunidad y la usa para ordenar: primero «en riesgo», después calientes, tibias y
   dormidas.
 
-## Decisión 3 — Seguimiento sin cotización: un mensaje, una vez
+## Decisión 3 — Seguimiento sin cotización: un mensaje, una vez, escrito por el agente
 
 Una segunda fuente del paquete de ventas para el propósito de seguimiento (ADR-055, Decisión 4).
 
 - **Candidatos:** conversaciones tibias o frías, sin cotización, con la tarea en espera del cliente.
 - **Cuándo:** la misma ventana del primer paso de ADR-055, entre las 18 h y las 23 h 30 desde el último mensaje del
-  cliente, dentro del horario. Sale con la ventana de 24 h abierta: no necesita plantilla del proveedor.
+  cliente, dentro del horario.
 - **Cuántos:** uno. No hay segundo mensaje sin cotización.
-- **Texto fijo del paquete,** distinto por temperatura. Nombra el producto de la observación registrada, nunca un
-  precio ni una promesa de stock.
+- **Canales:** todo canal con una ventana de respuesta abierta: WhatsApp, Instagram y Facebook. El chat web queda
+  fuera: no hay cómo escribirle al visitante que se fue.
 - **Pasa por la misma compuerta de contacto:** tope de frecuencia, separación mínima, baja voluntaria, horario y
   apagado de emergencia. Nada de eso cambia.
 - **Nunca sale si:**
   - la conversación tiene cotización: manda la secuencia de ADR-055;
   - una persona tomó la conversación o es dueña de la oportunidad: el seguimiento es de esa persona;
   - el contacto no tiene temperatura.
+
+### El mensaje lo escribe el agente, no es un texto fijo
+
+Decisión del owner, 2026-12-02: «que no sean mensajes quemados»; «que el mismo agente haga la pregunta».
+
+- **Cómo:** cuando la compuerta aprueba el contacto, la plataforma abre un turno del agente con un marco fijo, como
+  ya hace con la baja voluntaria. El marco dice la temperatura, el producto de la observación registrada y qué se le
+  pide: una sola pregunta, corta, en el tono de la conversación.
+- **Lo que el marco prohíbe:** precios, promesas de stock, descuentos y más de un mensaje. Un tibio recibe la oferta
+  de cotizar; un frío, solo la puerta abierta.
+- **La salida del modelo no es confiable.** Antes de enviar, la plataforma revisa el mensaje con reglas fijas: un
+  solo mensaje, largo máximo, sin montos ni cifras de precio. Si no pasa, o el modelo falla, sale el texto de
+  referencia de abajo.
+- **Los dos textos de referencia,** aprobados por el owner el 2026-12-02. Van en el marco como ejemplo y son el
+  respaldo cuando la revisión falla:
+  - Tibio: «Hola, ¿seguiste viendo {producto}? Si quieres, te preparo la cotización con el despacho a tu comuna y te
+    la dejo lista.»
+  - Frío: «Hola, ¿te quedó alguna duda sobre {producto}? Lo que necesites saber, me escribes por aquí.»
+  - Con varios productos vistos, en lugar del nombre va «lo que estuvimos viendo».
+- **La línea de baja** la agrega la plataforma, igual que hoy. No depende del agente.
+- **Costo:** cada seguimiento es una llamada al modelo. Cuenta para el tope de gasto del canal.
+
+### Solo dentro de la ventana abierta
+
+- El mensaje libre del agente sale únicamente con la ventana de respuesta abierta (24 h desde el último mensaje del
+  cliente).
+- **Fuera de la ventana** solo puede salir lo que cada canal permite: en WhatsApp, una plantilla aprobada por el
+  proveedor, que es texto fijo por definición. Esta decisión no envía nada fuera de la ventana.
+- Un mensaje posterior para quien no tuvo cotización necesitaría su propia plantilla y otra decisión.
 
 ## Decisión 4 — Primero se mide, después se escribe
 
@@ -82,10 +111,10 @@ Una segunda fuente del paquete de ventas para el propósito de seguimiento (ADR-
 |---|---|---|
 | T1 | Un informe de solo lectura: la regla aplicada a las señales que la mesa ya guarda de cada conversación. No se envía ni se muestra nada | Mesa |
 | T2 | Las dos señales nuevas; la temperatura viaja en el registro; etiqueta y orden en la mesa; conversión por temperatura en la consola | Paquete, mesa y consola |
-| T3 | La segunda fuente de seguimiento, en sombra: decide y registra, no envía | Paquete de ventas |
+| T3 | La segunda fuente de seguimiento, en sombra: decide, hace escribir al agente y registra el mensaje que habría salido. No envía | Paquete de ventas |
 | T4 | Seguimiento sin cotización activo | Paquete de ventas |
 
-T1 no depende de nada nuevo. T3 necesita los textos aprobados por el owner.
+T1 no depende de nada nuevo. Los textos de referencia que T3 necesita quedaron aprobados el 2026-12-02.
 
 **Resultado de T1 al 2026-12-02.**
 - La mesa ya guarda, por conversación, la intención y cuatro de las señales. La regla se puede medir sobre eso sin
@@ -109,14 +138,24 @@ T1 no depende de nada nuevo. T3 necesita los textos aprobados por el owner.
   - baja voluntaria, tope y separación mínima: no sale, y queda el motivo;
   - fuera de la ventana o del horario: no sale, y queda registrado;
   - nunca sale dos veces para la misma conversación.
+- **El mensaje del agente:**
+  - con un precio, un monto o una promesa de stock en la salida: no se envía y sale el texto de referencia;
+  - con dos mensajes o sobre el largo máximo: lo mismo;
+  - con el modelo caído: sale el texto de referencia, dentro de la misma ventana;
+  - la línea de baja está siempre, escriba lo que escriba el agente;
+  - con la ventana cerrada: no sale nada.
 - **Repetibilidad:** las mismas observaciones dan la misma temperatura.
-- **En sombra, antes de T4:** el informe de T1 y una muestra de decisiones de T3 revisada a mano.
+- **En sombra, antes de T4:** el informe de T1 y una muestra de los mensajes de T3, revisada a mano por el owner.
 
-## Decisiones abiertas del owner
+## Decisiones del owner
 
-1. **Las reglas de cada nivel** (Decisión 1), antes de medir. Recomendación: partir con estas y ajustar con T1.
-2. **Los textos** del mensaje tibio y del frío.
-3. **Canales:** solo los que tienen ventana de 24 h. El chat web no tiene cómo escribirle al visitante que se fue.
+1. ~~Las reglas de cada nivel (Decisión 1).~~ Resuelta el 2026-12-02: «están bien». Se ajustan con los primeros
+   números reales.
+2. ~~Los textos del mensaje tibio y del frío.~~ Resuelta el 2026-12-02: aprobados como referencia; el mensaje lo
+   escribe el agente (Decisión 3).
+3. ~~Canales.~~ Resuelta el 2026-12-02: todo canal con ventana abierta, también Instagram y Facebook.
+4. **Abierta:** si el primer seguimiento con cotización (ADR-055), hoy texto fijo, pasa también a escribirlo el
+   agente. Recomendación: decidirlo después de ver la muestra de T3.
 
 ## Fuera de alcance
 
