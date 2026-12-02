@@ -1,8 +1,9 @@
 # ADR-075 — Confirmar en SAP las ventas del chat web: «pagado» y «devuelto» dejan de depender del estado del pedido
 
 - **Identificador:** `R4-DESK-WEB-SALES-SAP-CONFIRMATION-01`
-- **Estado:** **Propuesto**, con la fase V1 autorizada por el owner el 2026-12-02 («sí, dale»). Las fases V2 a V4
-  necesitan su autorización explícita.
+- **Estado:** **Propuesto**, con la fase V1 autorizada por el owner el 2026-12-02 («sí, dale») y, el mismo día, la
+  parte de V2 que cuenta solo lo confirmado («sí, que la meta cuente solo lo confirmado»). Encender el envío desde la
+  tienda de producción y las fases V3 y V4 necesitan su autorización explícita.
   - Origen: el owner, 2026-12-01 y 2026-12-02.
     - Sobre la lista de estados «pagado» de la tienda: «sirve pero ahí no más, porque las órdenes se crean como
       pagadas».
@@ -171,7 +172,18 @@ resuelven solas. Las Decisiones 2 y 3 quedan como respaldo para los documentos s
 | V3 | Reversa por SAP y la lista para revisar | Mesa y consola |
 | V4 | Calce exacto por la referencia del pedido, cuando SAP y la copia la traigan | Mesa |
 
-V1 no depende de nada nuevo. V2 necesita una semana de V1 con el indicador sobre 95 %.
+V1 no depende de nada nuevo. V2 pedía una semana de V1 con el indicador sobre 95 %. El owner autorizó contar solo lo
+confirmado el 2026-12-02, con el indicador sobre ese umbral en las primeras corridas reales y una muestra de pedidos
+sin factura revisada a mano con él. El envío desde la tienda de producción no se enciende con esta autorización.
+
+Cómo queda V2 en la práctica:
+
+- Cada venta que la mesa entrega a la consola dice su estado: confirmada, por confirmar, sin factura o devuelta.
+- La consola suma solo las confirmadas, en la meta y en las cifras por versión. Lo «por confirmar» se muestra al
+  lado y no suma. Lo «sin factura» y lo devuelto se muestran aparte.
+- Si el pareo deja de correr, las ventas nuevas quedan «por confirmar». Nunca pasan a «sin factura» por una falla
+  del pareo.
+- El pareo cubre los meses que la consola muestra, para que una venta no pierda su factura mientras está a la vista.
 
 R4 Core no cambia. Pedido, factura y nota de crédito son conceptos de la tienda, de SAP y de la mesa.
 
@@ -190,13 +202,17 @@ R4 Core no cambia. Pedido, factura y nota de crédito son conceptos de la tienda
 - **Alcance de la lectura:** el trabajo solo ejecuta sus consultas fijas; una prueba falla si aparece otra tabla o
   columna.
 - **En producción, antes de V2:** el indicador de salud medido una semana, y una muestra de pedidos revisada a mano
-  contra SAP.
+  contra SAP. (Hecho en parte: la muestra se revisó con el owner; la semana de medición la acortó su autorización.)
+- **V2:** una prueba de punta a punta sobre datos sintéticos con una venta de cada estado, y una que comprueba que
+  sin un pareo reciente ninguna venta sale «sin factura». En la consola, pruebas de que solo lo confirmado suma y de
+  que una mesa anterior, que no informa el estado, se sigue leyendo como antes.
 
 ## Decisiones abiertas del owner
 
 1. ~~Leer los pedidos de la tienda desde la mesa, o que los envíe el módulo.~~ Resuelta el 2026-12-02 al autorizar
    V1: los lee la mesa.
-2. **Que la meta cuente solo lo confirmado** (Decisión 4). Recomendación: sí, con lo «por confirmar» a la vista.
+2. ~~Que la meta cuente solo lo confirmado (Decisión 4).~~ Resuelta el 2026-12-02: sí, con lo «por confirmar» a la
+   vista.
 3. **Los 5 días** antes de dar un pedido por «sin factura». Son los 3 de la ventana más un margen.
 4. **Pedir el arreglo de fondo** (Decisión 7) a quien mantiene la integración con SAP y la copia de ventas.
 5. **Un usuario de lectura limitado.** La credencial actual puede leer más que estas columnas, y esa base sí tiene
