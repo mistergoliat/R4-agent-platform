@@ -1,7 +1,8 @@
 # ADR-076 — Temperatura del contacto y seguimiento cuando hubo interés sin cotización
 
 - **Identificador:** `R4-SALES-LEAD-TEMPERATURE-01`
-- **Estado:** **Propuesto.** Ninguna fase está autorizada: cada una necesita la autorización explícita del owner.
+- **Estado:** **Propuesto**, con la fase T1 (medir) autorizada por el owner el 2026-12-02 («dale con medir»). Las
+  fases T2 a T4 necesitan su autorización explícita.
 - **Fecha:** 2026-12-02.
 - **Mandato:** owner, 2026-12-02.
   - Sobre el seguimiento de las 23 horas: debe salir «cuando hay interés también», no solo cuando hubo cotización.
@@ -79,12 +80,21 @@ Una segunda fuente del paquete de ventas para el propósito de seguimiento (ADR-
 
 | Fase | Qué | Dónde |
 |---|---|---|
-| T1 | Las dos señales nuevas y la temperatura, en sombra, con su informe. No se envía ni se muestra nada | Paquete de ventas |
-| T2 | La temperatura viaja en el registro; etiqueta y orden en la mesa; conversión por temperatura en la consola | Paquete, mesa y consola |
+| T1 | Un informe de solo lectura: la regla aplicada a las señales que la mesa ya guarda de cada conversación. No se envía ni se muestra nada | Mesa |
+| T2 | Las dos señales nuevas; la temperatura viaja en el registro; etiqueta y orden en la mesa; conversión por temperatura en la consola | Paquete, mesa y consola |
 | T3 | La segunda fuente de seguimiento, en sombra: decide y registra, no envía | Paquete de ventas |
 | T4 | Seguimiento sin cotización activo | Paquete de ventas |
 
 T1 no depende de nada nuevo. T3 necesita los textos aprobados por el owner.
+
+**Resultado de T1 al 2026-12-02.**
+- La mesa ya guarda, por conversación, la intención y cuatro de las señales. La regla se puede medir sobre eso sin
+  tocar el paquete de ventas: el informe es una consulta de solo lectura que se corre a mano.
+- Mientras solo se mide, «tibio» es un producto visto más una propuesta. Las dos señales nuevas pasan a T2: se
+  construyen si los primeros números reales muestran que hacen falta para separar tibio de frío.
+- **Todavía no hay con qué ajustar la regla.** Los canales siguen en piloto y casi todas las conversaciones son de
+  prueba. El informe corre y clasifica, pero su resultado no dice nada sobre clientes.
+- La medición empieza sola cuando un canal se abra a clientes: no hay que construir nada más para eso.
 
 ## Evaluación (va con la implementación)
 
