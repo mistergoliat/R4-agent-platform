@@ -125,6 +125,24 @@ T1 no depende de nada nuevo. Los textos de referencia que T3 necesita quedaron a
   prueba. El informe corre y clasifica, pero su resultado no dice nada sobre clientes.
 - La medición empieza sola cuando un canal se abra a clientes: no hay que construir nada más para eso.
 
+**Resultado de T3 al 2026-12-02** (construido, sin desplegar).
+- **En producción, solo registrar.** La compuerta de contacto acepta fuentes que nunca envían, cualquiera sea su modo.
+  La fuente nueva decide una vez por conversación, en la ventana de las 18 a las 23 h 30, y deja registrado el texto de
+  referencia. Parte solo en WhatsApp, el único canal con seguimiento conectado.
+- **La temperatura usa solo las señales registradas.** R4 no guarda la intención de la conversación: vive en la mesa.
+  Mientras solo se registra, una conversación de postventa que vio un producto cuenta como fría. Hay que resolverlo
+  antes de enviar.
+- **Un contacto caliente sin cotización** (despacho cotizado y producto visto) también recibe seguimiento, con el
+  texto del tibio. La Decisión 3 hablaba solo de tibios y fríos.
+- **El mensaje del agente, fuera de producción.** Dos casos del banco de pruebas le dan al agente el marco del
+  seguimiento. Corridos con un modelo real, sin entregar nada, el agente escribió un mensaje corto por caso, sin
+  precios, y los dos pasaron la revisión fija. Los dos quedaron casi iguales al ejemplo del marco.
+  - La muestra usó el modelo de desarrollo, no el de producción, y la definición de evaluación del agente.
+  - Para que el agente escriba con sus palabras, el marco no debería llevar el ejemplo completo. Es una decisión
+    para T4.
+- **Lo que falta para T4:** retener el mensaje del agente antes de la entrega, revisarlo y reemplazarlo por el texto
+  de referencia cuando no pasa. Hoy la respuesta de un turno sale directo al contacto.
+
 ## Evaluación (va con la implementación)
 
 - **Temperatura, con una tabla de casos sintéticos y su resultado esperado:**
