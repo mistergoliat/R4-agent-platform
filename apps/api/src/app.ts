@@ -443,7 +443,7 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
     }
 
     if (deps.knowledge) {
-      // ADR-052: curated knowledge (no agent reads it). Writes: signed operator with knowledge.curate / knowledge.sign.
+      // ADR-052: curated knowledge (ADR-076: agents read only the signed entries, never through this API). Writes: signed operator with knowledge.curate / knowledge.sign.
       const knowledge = deps.knowledge;
       const entryBody = z.strictObject({
         topic: z.string().trim().min(1).max(120),

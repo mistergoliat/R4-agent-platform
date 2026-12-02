@@ -3,7 +3,7 @@ import { runGatewayProcess, loadGatewayConfig } from '@r4/channel-gateway';
 import { stableJson } from '@r4/evaluation';
 import { gitState, secretsFromEnv, writeArtifacts } from '@r4/evaluator';
 import { createLogger } from '@r4/observability';
-import { PostgresArtifactFacts, PostgresArtifacts, PostgresObservationStore, PostgresProductionStore, createPool } from '@r4/persistence-postgres';
+import { PostgresArtifactFacts, PostgresArtifacts, PostgresKnowledge, PostgresObservationStore, PostgresProductionStore, createPool } from '@r4/persistence-postgres';
 import {
   assertProductionComposition,
   capabilityAvailability,
@@ -31,7 +31,8 @@ import { isSalesMetaProfile } from '../production/profile-meta.js';
 import { checkMetaConnection, loadMetaChannelConfig, META_CONNECTION_PARAMETERS } from '@r4-adapters/meta';
 import { STORE_GRAPH_KIND, SignedStoreGraph, type SignedRead } from '../production/store-graph.js';
 import { ProductFactsSource, type ProductFactsRead } from '../production/product-facts.js';
-import { QUOTE_RECOVERY_SOURCE_ID } from '../ids.js';
+import { QUOTE_RECOVERY_SOURCE_ID, STORE_KNOWLEDGE_SOURCE_ID } from '../ids.js';
+import type { StoreKnowledgeRead } from '../workspace/store-knowledge-source.js';
 import { webProgressReporter } from '../production/web-progress.js';
 import { WebOutboundAdapter, loadWebChannelConfig } from '@r4-adapters/web';
 import { isAutonomousQuoteProfile } from '../production/profile-v5.js';
@@ -197,7 +198,7 @@ function composition() {
   const catalog = productionCatalog(production);
   const shipping = productionShipping(production);
   const quotes = productionQuotes(production);
-  return composeSalesProductionWorker({ pool: { query: () => Promise.reject(new Error('plan only')) } as never, store: noStore, production, modelProvider: { providerId: 'plan', invoke: () => Promise.reject(new Error('plan only')) }, logger: createLogger({ service: 'plan', level: 'silent' }), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production), ...deskOf(production), taskObservations });
+  return composeSalesProductionWorker({ pool: { query: () => Promise.reject(new Error('plan only')) } as never, store: noStore, storeKnowledge: planOnly, production, modelProvider: { providerId: 'plan', invoke: () => Promise.reject(new Error('plan only')) }, logger: createLogger({ service: 'plan', level: 'silent' }), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production), ...deskOf(production), taskObservations });
 }
 
 /** (ADR-046) A web worker reports what it reads to the store chat, through the same signed edge as its replies. */
@@ -374,6 +375,12 @@ function productFactsRead(pool: ReturnType<typeof createPool>): ProductFactsRead
   return async () => (await facts.current(STORE_GRAPH_KIND)).map((f) => ({ subject: f.subject, field: f.field, value: f.value }));
 }
 
+/** (ADR-076) The signed store knowledge entries of the production database (Core knowledge entries, ADR-052). */
+function storeKnowledgeRead(pool: ReturnType<typeof createPool>): StoreKnowledgeRead {
+  const knowledge = new PostgresKnowledge(pool);
+  return () => knowledge.signed();
+}
+
 async function worker(production: ReturnType<typeof loadProductionConfig>): Promise<void> {
   const model = configuredModelProvider(process.env);
   if (!model) throw new Error('refusing: no model provider configured (R4_MODEL_*)');
@@ -392,10 +399,10 @@ async function worker(production: ReturnType<typeof loadProductionConfig>): Prom
   const storeGraph = isSalesWebProfile(workerProfile(production)) ? (await SignedStoreGraph.load(signedStoreGraphRead(pool), logger))?.start() ?? null : null;
   // (ADR-058 G5b) Facts answered in R4 for products: part of each product sheet Pesín reads (WhatsApp and web).
   const productFacts = catalog ? (await ProductFactsSource.load(productFactsRead(pool), logger)).start() : null;
-  const composed = composeSalesProductionWorker({ pool, store: new PostgresProductionStore(pool), production, modelProvider: model.provider, logger, ...(storeGraph ? { storeGraph } : {}), ...(productFacts ? { productFacts } : {}), ...webProgressOf(production, pool), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production, logger), ...deskOf(production), taskObservations: new PostgresObservationStore(pool), quoteRecovery: loadQuoteRecovery(process.env) , catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env) });
+  const composed = composeSalesProductionWorker({ pool, store: new PostgresProductionStore(pool), production, modelProvider: model.provider, logger, ...(storeGraph ? { storeGraph } : {}), ...(productFacts ? { productFacts } : {}), storeKnowledge: storeKnowledgeRead(pool), ...webProgressOf(production, pool), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production, logger), ...deskOf(production), taskObservations: new PostgresObservationStore(pool), quoteRecovery: loadQuoteRecovery(process.env) , catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env) });
   await assertSalesProductionPrerequisites(workerProfile(production), pool);
   // (M3) What the operator needs to see from the logs: whether the quote-recovery source was composed, and the promotional-quotes switch.
-  const features = { quoteRecovery: composed.bindings.contextSources?.some((s) => s.id === QUOTE_RECOVERY_SOURCE_ID) === true, promotionalQuotes: loadPromotionalQuotes(process.env) };
+  const features = { quoteRecovery: composed.bindings.contextSources?.some((s) => s.id === QUOTE_RECOVERY_SOURCE_ID) === true, storeKnowledge: composed.bindings.contextSources?.some((s) => s.id === STORE_KNOWLEDGE_SOURCE_ID) === true, promotionalQuotes: loadPromotionalQuotes(process.env) };
   logger.info({ event: 'service.composed', profile: composed.report.profile, profileFingerprint: composed.report.profileFingerprint, features }, 'production worker composed');
   await runWorkerProcess(config, composed.bindings, { logger });
 }

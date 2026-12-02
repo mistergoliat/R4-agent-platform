@@ -5,7 +5,7 @@ import { iso, type Row } from './rows.js';
 
 /**
  * ADR-052: a curated knowledge base (statements with their source) that operators propose, verify, sign and
- * retire. No agent reads it: consuming it is a future agent-definition version with its own evaluation.
+ * retire. ADR-076: agent packs may read the signed entries (`signed()`), each through its own versioned definitions.
  */
 
 export const KNOWLEDGE_STATES = ['proposed', 'verified', 'signed', 'retired'] as const;
@@ -66,6 +66,11 @@ export class PostgresKnowledge {
   /** Every state, newest first. */
   async list(): Promise<KnowledgeEntry[]> {
     return (await query<Row>(this.#pool, `select ${COLUMNS} from knowledge_entries order by created_at desc, entry_id limit ${MAX_KNOWLEDGE_ENTRIES}`)).rows.map(entryOf);
+  }
+
+  /** (ADR-076) The signed entries (a retired entry is no longer signed), by topic; expiry is the reader's to apply. */
+  async signed(): Promise<KnowledgeEntry[]> {
+    return (await query<Row>(this.#pool, `select ${COLUMNS} from knowledge_entries where state = 'signed' order by topic, entry_id limit ${MAX_KNOWLEDGE_ENTRIES}`)).rows.map(entryOf);
   }
 
   async propose(entry: NewKnowledgeEntry, createdBy: string, correlationId: string): Promise<KnowledgeEntry> {

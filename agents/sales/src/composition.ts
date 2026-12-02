@@ -11,6 +11,7 @@ import { shippingCapability } from './capabilities/shipping.js';
 import { workspaceCapability } from './capabilities/workspace.js';
 import { SALES_ACTION_POLICY } from './policy.js';
 import { SalesWorkspaceContextSource } from './workspace/context-source.js';
+import { SalesStoreKnowledgeContextSource, type StoreKnowledgeRead } from './workspace/store-knowledge-source.js';
 import { PostgresSalesStore } from './workspace/store.js';
 
 /** The domain owners the pack talks to — each behind its port (fixtures today; live adapters pending). */
@@ -27,6 +28,8 @@ export interface SalesCompositionOptions {
   readonly domains: SalesDomains;
   readonly modelProvider: ModelProvider;
   readonly clock?: Clock;
+  /** (ADR-076) The signed store knowledge entries to put in the context; absent: none (as before). */
+  readonly storeKnowledge?: StoreKnowledgeRead;
 }
 
 export interface SalesComposition {
@@ -41,6 +44,8 @@ export interface SalesComposition {
  * one context source for the Sales workspace, and the pack's action policy.
  * The worker, kernel, context compiler and runtimes are used unchanged.
  */
+const SILENT = { info: () => undefined, warn: () => undefined };
+
 export function composeSales(options: SalesCompositionOptions): SalesComposition {
   const clock = options.clock ?? systemClock;
   const store = new PostgresSalesStore(options.pool);
@@ -59,7 +64,7 @@ export function composeSales(options: SalesCompositionOptions): SalesComposition
     bindings: {
       modelProvider: options.modelProvider,
       capabilities,
-      contextSources: [new SalesWorkspaceContextSource(store)],
+      contextSources: [new SalesWorkspaceContextSource(store), ...(options.storeKnowledge ? [new SalesStoreKnowledgeContextSource(options.storeKnowledge, SILENT)] : [])],
       actionPolicy: SALES_ACTION_POLICY,
     },
   };
