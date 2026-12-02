@@ -133,7 +133,8 @@ solo muestra lo que la política decidió.
 
 - **Un auditor de calidad con modelo.** Necesita una decisión de presupuesto del owner. `packages/evaluation` ya tiene
   evaluadores por rúbrica y semánticos para cuando se autorice.
-- Que un agente consuma la base de conocimiento (Decisión 4).
+- Que un agente consuma la base de conocimiento (Decisión 4). **Enmendado por ADR-076:** las versiones de Sales de
+  ese ADR leen las entradas firmadas y vigentes.
 - Cambiar límites de autonomía desde R4 (Decisión 5).
 - Costo en dinero por versión: se muestran tokens, como en ADR-049.
 

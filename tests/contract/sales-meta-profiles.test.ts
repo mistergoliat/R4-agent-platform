@@ -113,7 +113,7 @@ describe('the two Meta agents', () => {
 
   it('are isolated: never WhatsApp or web profiles, never selectable by their gateways; a Meta gateway takes no other profile', async () => {
     const labels = SALES_META_PROFILES.map(profileLabel);
-    expect(labels).toEqual(['sales-instagram@1', 'sales-facebook@1', 'sales-instagram@2', 'sales-facebook@2', 'sales-instagram@3', 'sales-facebook@3']);
+    expect(labels).toEqual(['sales-instagram@1', 'sales-facebook@1', 'sales-instagram@2', 'sales-facebook@2', 'sales-instagram@3', 'sales-facebook@3', 'sales-instagram@4', 'sales-facebook@4']);
     for (const label of labels) {
       expect([...SALES_PRODUCTION_PROFILES, ...SALES_LANE_PROFILES, ...SALES_WEB_PROFILES].map(profileLabel)).not.toContain(label);
       expect(() => selectedSalesProductionProfile(production(label).config, { lane: true })).toThrow(/not a Sales production profile/);

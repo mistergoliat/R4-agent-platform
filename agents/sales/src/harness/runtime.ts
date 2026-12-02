@@ -22,6 +22,7 @@ import { composeSales, type SalesDomains } from '../composition.js';
 import { SALES_AGENT_DIR } from '../definition.js';
 import { SALES_AGENT_ID, SALES_TASK_TYPE } from '../ids.js';
 import type { PostgresSalesStore } from '../workspace/store.js';
+import type { StoreKnowledgeEntry } from '../workspace/store-knowledge-source.js';
 
 /** A process clock that scenarios can move forward (C2 freshness, observation validity). */
 export interface ShiftableClock extends Clock {
@@ -65,6 +66,8 @@ export interface SalesHarnessOptions {
   readonly ports?: SalesDomains;
   /** Action policy the worker is composed with (default: the pack's SALES_ACTION_POLICY). */
   readonly actionPolicy?: ActionPolicyConfigurationInput;
+  /** (ADR-076) Signed store knowledge entries the worker puts in the context (default: none). */
+  readonly knowledge?: readonly StoreKnowledgeEntry[];
 }
 
 export interface TurnRecord {
@@ -330,7 +333,8 @@ export type ConversationState = {
 };
 
 async function bootWorker(options: SalesHarnessOptions, pool: Pool, domains: FixtureDomains, clock: ShiftableClock, logger: Logger): Promise<{ worker: WorkerPlatform; store: PostgresSalesStore }> {
-  const sales = composeSales({ pool, domains: options.ports ?? domains, modelProvider: options.modelProvider, clock });
+  const knowledge = options.knowledge;
+  const sales = composeSales({ pool, domains: options.ports ?? domains, modelProvider: options.modelProvider, clock, ...(knowledge ? { storeKnowledge: () => Promise.resolve(knowledge) } : {}) });
   const worker = await createWorkerPlatform(
     {
       databaseUrl: options.databaseUrl,

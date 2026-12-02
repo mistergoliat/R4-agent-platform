@@ -91,6 +91,13 @@ export class ContextView {
     throw new Error(`no current catalog evidence for ${productKey}`);
   }
 
+  /** (ADR-076) The statement of a signed store knowledge entry the model can see (by topic), or null. */
+  knowledge(topic: string): string | null {
+    const item = this.context.sections.agent.find((i) => i.sourceId === 'sales.store_knowledge');
+    const entries = (item?.content as { entries?: { topic: string; statement: string }[] } | undefined)?.entries ?? [];
+    return entries.find((e) => e.topic === topic)?.statement ?? null;
+  }
+
   goals(): CompiledContextItem[] {
     return this.context.sections.goals;
   }

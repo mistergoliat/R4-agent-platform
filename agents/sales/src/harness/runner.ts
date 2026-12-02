@@ -49,6 +49,7 @@ export async function runScenario(scenario: SalesScenario, options: RunScenarioO
     modelProvider: provider,
     captureTelemetry: true,
     ...(scenario.harness ?? {}),
+    ...(scenario.knowledge ? { knowledge: scenario.knowledge } : {}),
     execution: { modelCallTimeoutMs: options.modelCallTimeoutMs ?? (options.mode === 'live' ? 180_000 : 10_000) },
   });
   try {

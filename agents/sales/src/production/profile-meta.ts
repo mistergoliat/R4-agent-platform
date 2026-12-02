@@ -56,7 +56,16 @@ const withHours19 = (v2: ProductionProfile, description: string): ProductionProf
 export const SALES_INSTAGRAM_PROFILE_V3 = withHours19(SALES_INSTAGRAM_PROFILE_V2, 'sales-instagram@2 pinned to definition v3: the team attends Monday to Friday from 10:00 to 19:00 (owner decision 2026-12-02); everything else is v2\'s.');
 export const SALES_FACEBOOK_PROFILE_V3 = withHours19(SALES_FACEBOOK_PROFILE_V2, 'sales-facebook@2 pinned to definition v3: the team attends Monday to Friday from 10:00 to 19:00 (owner decision 2026-12-02); everything else is v2\'s.');
 
-export const SALES_META_PROFILES: readonly ProductionProfile[] = Object.freeze([SALES_INSTAGRAM_PROFILE_V1, SALES_FACEBOOK_PROFILE_V1, SALES_INSTAGRAM_PROFILE_V2, SALES_FACEBOOK_PROFILE_V2, SALES_INSTAGRAM_PROFILE_V3, SALES_FACEBOOK_PROFILE_V3]);
+/**
+ * (ADR-076, owner authorization 2026-12-02) v3 pinned to definition v4 = v3 plus the «Signed store knowledge» block, and
+ * composed with the signed store knowledge in its context. Everything else is v3's; v3 stays the rollback.
+ */
+const withKnowledge = (v3: ProductionProfile, description: string): ProductionProfile => Object.freeze({ ...v3, version: 4, description } satisfies ProductionProfile);
+
+export const SALES_INSTAGRAM_PROFILE_V4 = withKnowledge(SALES_INSTAGRAM_PROFILE_V3, 'sales-instagram@3 pinned to definition v4 and composed with the signed store knowledge (ADR-076): store facts the team confirmed and the owner signed are answered directly instead of consulting; never over the catalog. Everything else is v3\'s.');
+export const SALES_FACEBOOK_PROFILE_V4 = withKnowledge(SALES_FACEBOOK_PROFILE_V3, 'sales-facebook@3 pinned to definition v4 and composed with the signed store knowledge (ADR-076): store facts the team confirmed and the owner signed are answered directly instead of consulting; never over the catalog. Everything else is v3\'s.');
+
+export const SALES_META_PROFILES: readonly ProductionProfile[] = Object.freeze([SALES_INSTAGRAM_PROFILE_V1, SALES_FACEBOOK_PROFILE_V1, SALES_INSTAGRAM_PROFILE_V2, SALES_FACEBOOK_PROFILE_V2, SALES_INSTAGRAM_PROFILE_V3, SALES_FACEBOOK_PROFILE_V3, SALES_INSTAGRAM_PROFILE_V4, SALES_FACEBOOK_PROFILE_V4]);
 /** The definition (agent id and version) each Meta profile pins. */
 const SALES_META_AGENTS: Readonly<Record<string, { readonly agentId: string; readonly version: number }>> = Object.freeze({
   'sales-instagram@1': { agentId: SALES_INSTAGRAM_AGENT_ID, version: 1 },
@@ -65,6 +74,8 @@ const SALES_META_AGENTS: Readonly<Record<string, { readonly agentId: string; rea
   'sales-facebook@2': { agentId: SALES_FACEBOOK_AGENT_ID, version: 2 },
   'sales-instagram@3': { agentId: SALES_INSTAGRAM_AGENT_ID, version: 3 },
   'sales-facebook@3': { agentId: SALES_FACEBOOK_AGENT_ID, version: 3 },
+  'sales-instagram@4': { agentId: SALES_INSTAGRAM_AGENT_ID, version: 4 },
+  'sales-facebook@4': { agentId: SALES_FACEBOOK_AGENT_ID, version: 4 },
 });
 
 export function salesMetaProfile(label: string): ProductionProfile | null {

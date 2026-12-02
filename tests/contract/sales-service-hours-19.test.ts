@@ -138,6 +138,6 @@ describe('sales-production@30: the lane successor of @28 (not of @29)', () => {
   it('lane only, never a production profile; first in the cohort lanes', () => {
     expect(() => selectedSalesProductionProfile(env('sales-production@30').config)).toThrow(/not a Sales production profile/);
     expect(selectedSalesProductionProfile(env('sales-production@30').config, { lane: true })).toBe(SALES_PRODUCTION_PROFILE_V30);
-    expect(SALES_COHORT_LANE_PROFILES[0]).toBe('sales-production@30');
+    expect(SALES_COHORT_LANE_PROFILES.slice(0, 2)).toEqual(['sales-production@31', 'sales-production@30']);
   });
 });

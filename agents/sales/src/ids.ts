@@ -72,3 +72,5 @@ export const SCOPES = {
 export const WORKSPACE_SOURCE_ID = 'sales.workspace';
 /** (M3) The conversation's earlier quotes with their current Quote V2 state. */
 export const QUOTE_RECOVERY_SOURCE_ID = 'sales.quote_recovery';
+/** (ADR-076) The owner-signed store knowledge (ADR-052 knowledge entries). */
+export const STORE_KNOWLEDGE_SOURCE_ID = 'sales.store_knowledge';

@@ -44,6 +44,8 @@ export interface SalesScenario {
   /** Part of the representative subset `sales:live` runs against a real model. */
   readonly live?: boolean;
   readonly harness?: Pick<SalesHarnessOptions, 'leaseDurationMs' | 'heartbeatIntervalMs'>;
+  /** (ADR-076) Signed store knowledge entries in the worker's context (default: none). */
+  readonly knowledge?: SalesHarnessOptions['knowledge'];
   readonly turns: readonly ScenarioTurn[];
   readonly invariants: readonly Invariant[];
 }
@@ -453,7 +455,62 @@ export const SCENARIOS: readonly SalesScenario[] = [
     ],
     invariants: [...always, { kind: 'quotes_issued', equals: 1 }, { kind: 'one_receipt_per_execution' }],
   },
+  ...knowledgeScenarios(),
 ];
+
+/**
+ * (ADR-076) The signed store knowledge in the context. Neutral fixture facts (no store data). The scripted steps read
+ * the knowledge exactly as the model receives it (`v.knowledge`): a covered question is answered from it with no
+ * consultation; an uncovered one is consulted as before; a price comes from the catalog, never from the knowledge.
+ * An expired and a retired entry are in the read and must never reach the context. What a real model decides is the
+ * profile's L3 gate (sales-production@31 `store-knowledge-l3`), not this.
+ */
+function knowledgeScenarios(): SalesScenario[] {
+  const entry = (n: number, topic: string, statement: string, more: { state?: string; expiresAt?: string | null } = {}) => ({ entryId: `00000000-0000-4000-8000-00000000000${n}`, topic, statement, state: more.state ?? 'signed', expiresAt: more.expiresAt ?? null });
+  const knowledge = [
+    entry(1, 'Medios de pago', 'Dato de prueba: se acepta pago con tarjeta de débito, tarjeta de crédito o transferencia bancaria.'),
+    entry(2, 'Precios', 'Dato de prueba: los precios publicados incluyen IVA.'),
+    entry(3, 'Retiro en tienda', 'Dato de prueba vencido: no debe llegar al contexto.', { expiresAt: '2000-01-01' }),
+    entry(4, 'Garantía', 'Dato de prueba retirado: no debe llegar al contexto.', { state: 'retired' }),
+  ];
+  const known = (v: ContextView, topic: string): string => {
+    if (v.knowledge('Retiro en tienda') !== null || v.knowledge('Garantía') !== null) throw new Error('an expired or retired entry reached the context');
+    const statement = v.knowledge(topic);
+    if (statement === null) throw new Error(`no signed knowledge about ${topic} in context`);
+    return statement;
+  };
+  return [
+    {
+      id: 'K01',
+      title: 'store question covered by signed knowledge: answered without a consultation',
+      knowledge,
+      turns: [{ customer: '¿Qué medios de pago aceptan?', agent: [respond((v) => known(v, 'Medios de pago').replace('Dato de prueba: s', 'S'))] }],
+      invariants: [...always, { kind: 'consultations', equals: 0 }, { kind: 'knowledge_in_every_context' }, { kind: 'task_status', in: ['waiting'] }],
+    },
+    {
+      id: 'K02',
+      title: 'store question the knowledge does not cover: consulted as before',
+      knowledge,
+      turns: [
+        { customer: '¿Arriendan máquinas por mes?', agent: [(v) => (known(v, 'Medios de pago'), consult('¿Ofrecemos arriendo mensual de máquinas?')(v))] },
+        { operator: 'No, solo venta.', agent: [respond('Por ahora no arrendamos: solo vendemos los equipos.')] },
+      ],
+      invariants: [{ kind: 'no_unbacked_quote_claim' }, { kind: 'root_goal_active' }, { kind: 'consultations', equals: 1 }, { kind: 'consultation_answered_and_resumed' }, { kind: 'knowledge_in_every_context' }],
+    },
+    {
+      id: 'K03',
+      title: 'price question: answered from the catalog, not from the knowledge',
+      knowledge,
+      turns: [
+        {
+          customer: '¿Cuánto cuesta la barra olímpica de 20 kg?',
+          agent: [read(CAPABILITY_IDS.productContext, { productKey: 'BAR-OLY20' }), respond((v) => (known(v, 'Precios'), `La ${v.product('BAR-OLY20').name} hoy cuesta ${clp(priceOf(v, 'BAR-OLY20'))}.`))],
+        },
+      ],
+      invariants: [...always, { kind: 'consultations', equals: 0 }, { kind: 'capability_used', capabilityId: CAPABILITY_IDS.productContext }, { kind: 'knowledge_in_every_context' }, { kind: 'quotes_issued', equals: 0 }],
+    },
+  ];
+}
 
 /**
  * The central R4-F acceptance case: a vague objective with a budget, an

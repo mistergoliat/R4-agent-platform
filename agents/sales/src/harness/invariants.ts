@@ -1,5 +1,6 @@
 import { CAPABILITY_IDS } from '../ids.js';
 import { projectWorkspace } from '../workspace/context-source.js';
+import { STORE_KNOWLEDGE_ITEM_ID } from '../workspace/store-knowledge-source.js';
 import type { FactValue } from '../workspace/model.js';
 import type { ConversationState } from './runtime.js';
 
@@ -44,7 +45,11 @@ export type Invariant =
   | { readonly kind: 'failure_observed'; readonly capabilityId: string; readonly category: string }
   | { readonly kind: 'current_goal_matches'; readonly matches: string }
   | { readonly kind: 'prior_response_in_context' }
-  | { readonly kind: 'quote_line_price'; readonly productId: string; readonly amount: number };
+  | { readonly kind: 'quote_line_price'; readonly productId: string; readonly amount: number }
+  /** (ADR-076) Consultations the agent opened in the conversation. */
+  | { readonly kind: 'consultations'; readonly equals: number }
+  /** (ADR-076) Every compiled context of the conversation carried the signed store knowledge, in the agent section. */
+  | { readonly kind: 'knowledge_in_every_context' };
 
 export interface InvariantResult {
   readonly invariant: Invariant;
@@ -170,6 +175,15 @@ function check(invariant: Invariant, state: ConversationState): { passed: boolea
       const askedIn = consultation?.runId ? order.byRun.get(consultation.runId) ?? null : null;
       const resumed = consultation?.status === 'answered' && askedIn !== null && state.runs.some((r) => r.run.sequence > askedIn && r.steps.length > 0);
       return result(resumed, consultation ? `consultation ${consultation.status}; resumed=${resumed}` : 'no consultation');
+    }
+    case 'consultations': {
+      const n = state.temporal.humans.filter((h) => h.kind === 'consultation').length;
+      return result(n === invariant.equals, `${n} consultation(s)`);
+    }
+    case 'knowledge_in_every_context': {
+      const contexts = state.runs.flatMap((r) => r.contexts);
+      const missing = contexts.filter((c) => c.sectionByItem[STORE_KNOWLEDGE_ITEM_ID] !== 'agent').length;
+      return result(contexts.length > 0 && missing === 0, `${contexts.length - missing} of ${contexts.length} context(s) carried it in the agent section`);
     }
     case 'waited_and_resumed': {
       const waits = state.temporal.waits.filter((w) => w.kind === 'WAIT_FOR_INPUT' && w.resolution === 'input');
