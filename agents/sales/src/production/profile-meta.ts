@@ -47,13 +47,24 @@ const withDesk = (v1: ProductionProfile, description: string): ProductionProfile
 export const SALES_INSTAGRAM_PROFILE_V2 = withDesk(SALES_INSTAGRAM_PROFILE_V1, 'sales-instagram@1 that records each sales opportunity in the sales desk (consultation, or buying intent at the end), classified from closed lists; never shown to the contact; its only write.');
 export const SALES_FACEBOOK_PROFILE_V2 = withDesk(SALES_FACEBOOK_PROFILE_V1, 'sales-facebook@1 that records each sales opportunity in the sales desk (consultation, or buying intent at the end), classified from closed lists; never shown to the contact; its only write.');
 
-export const SALES_META_PROFILES: readonly ProductionProfile[] = Object.freeze([SALES_INSTAGRAM_PROFILE_V1, SALES_FACEBOOK_PROFILE_V1, SALES_INSTAGRAM_PROFILE_V2, SALES_FACEBOOK_PROFILE_V2]);
+/**
+ * (Owner decision 2026-12-02, every channel) v2 pinned to definition v3 = v2 with the team's service hours changed from
+ * 10:00–17:00 to 10:00–19:00 (Monday to Friday). Everything else is v2's; v2 stays the rollback.
+ */
+const withHours19 = (v2: ProductionProfile, description: string): ProductionProfile => Object.freeze({ ...v2, version: 3, description } satisfies ProductionProfile);
+
+export const SALES_INSTAGRAM_PROFILE_V3 = withHours19(SALES_INSTAGRAM_PROFILE_V2, 'sales-instagram@2 pinned to definition v3: the team attends Monday to Friday from 10:00 to 19:00 (owner decision 2026-12-02); everything else is v2\'s.');
+export const SALES_FACEBOOK_PROFILE_V3 = withHours19(SALES_FACEBOOK_PROFILE_V2, 'sales-facebook@2 pinned to definition v3: the team attends Monday to Friday from 10:00 to 19:00 (owner decision 2026-12-02); everything else is v2\'s.');
+
+export const SALES_META_PROFILES: readonly ProductionProfile[] = Object.freeze([SALES_INSTAGRAM_PROFILE_V1, SALES_FACEBOOK_PROFILE_V1, SALES_INSTAGRAM_PROFILE_V2, SALES_FACEBOOK_PROFILE_V2, SALES_INSTAGRAM_PROFILE_V3, SALES_FACEBOOK_PROFILE_V3]);
 /** The definition (agent id and version) each Meta profile pins. */
 const SALES_META_AGENTS: Readonly<Record<string, { readonly agentId: string; readonly version: number }>> = Object.freeze({
   'sales-instagram@1': { agentId: SALES_INSTAGRAM_AGENT_ID, version: 1 },
   'sales-facebook@1': { agentId: SALES_FACEBOOK_AGENT_ID, version: 1 },
   'sales-instagram@2': { agentId: SALES_INSTAGRAM_AGENT_ID, version: 2 },
   'sales-facebook@2': { agentId: SALES_FACEBOOK_AGENT_ID, version: 2 },
+  'sales-instagram@3': { agentId: SALES_INSTAGRAM_AGENT_ID, version: 3 },
+  'sales-facebook@3': { agentId: SALES_FACEBOOK_AGENT_ID, version: 3 },
 });
 
 export function salesMetaProfile(label: string): ProductionProfile | null {

@@ -301,7 +301,7 @@ describe('sales-web@17 (ADR-056 K4): the web Don Pesín consults the team withou
     expect(text()).toContain('Lo estoy consultando con un asesor');
     at = new Date('2026-01-10T15:00:00.000Z'); // Saturday: closed
     expect(text()).toBe(salesHumanRequestNotice(at));
-    expect(text()).toContain('entre las 10:00 y las 17:00');
+    expect(text()).toContain('entre las 10:00 y las 19:00');
     expect(text()).not.toContain('[[nueva-conversacion]]');
   });
 });
