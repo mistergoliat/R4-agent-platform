@@ -17,6 +17,7 @@ import { salesWebProfile } from './profile-web.js';
 import { salesMetaProfile } from './profile-meta.js';
 import { salesAgentOf } from './composition.js';
 import { APPROVAL_DECISION_BLOCKER, type ApprovalInspection, type OpenApprovalInspection } from './approvals.js';
+import { SALES_RETENTION } from './retention.js';
 
 /**
  * `npm run production:sales:control -- <command>` — production
@@ -50,6 +51,9 @@ export const CONTROL_USAGE = [
   '  approvals list                           (open approval requests; read-only)',
   '  approvals show --request <request-id>    (exact validated arguments and hash; read-only)',
   '  approvals approve|reject --request <request-id> --reason "<reason>"   (REFUSED: needs a trusted human identity)',
+  '  retention export --task <task-id>         (ADR-070 D5 access request: the whole conversation of the task, as JSON; read-only)',
+  '  retention preview --task <task-id>        (what a deletion request would anonymize, counted per table; changes nothing)',
+  '  retention redact --task <task-id>         (ADR-070 D5 deletion request: anonymizes the whole conversation now; the case must be closed)',
 ].join('\n');
 
 export type ControlCommand =
@@ -61,7 +65,9 @@ export type ControlCommand =
   | { readonly kind: 'conversations-migrate'; readonly channel: string; readonly to: string; readonly reason: string; readonly preview: boolean }
   | { readonly kind: 'approvals-list' }
   | { readonly kind: 'approvals-show'; readonly requestId: string }
-  | { readonly kind: 'approvals-decide'; readonly decision: 'approve' | 'reject'; readonly requestId: string };
+  | { readonly kind: 'approvals-decide'; readonly decision: 'approve' | 'reject'; readonly requestId: string }
+  | { readonly kind: 'retention-export'; readonly taskId: string }
+  | { readonly kind: 'retention-redact'; readonly taskId: string; readonly dryRun: boolean };
 
 type ApprovalReadCommand = Extract<ControlCommand, { kind: 'approvals-list' | 'approvals-show' }>;
 
@@ -117,6 +123,8 @@ export function parseControlCommand(argv: readonly string[]): ControlCommand {
     reasonOf(o.reason!);
     return { kind: 'approvals-decide', decision: verb, requestId: o.request! };
   }
+  if (group === 'retention' && verb === 'export') return { kind: 'retention-export', taskId: options(rest, ['task']).task! };
+  if (group === 'retention' && (verb === 'preview' || verb === 'redact')) return { kind: 'retention-redact', taskId: options(rest, ['task']).task!, dryRun: verb === 'preview' };
   throw new ControlUsageError(`unknown command: ${argv.join(' ') || '(none)'}`);
 }
 
@@ -187,14 +195,15 @@ export async function runProductionControl(
       }
     }
     // Refuses a database whose schema (Core + Sales) is not current before anything is read or changed.
-    const { admin, close } = await openProductionAdministration({
+    const { admin, retention, close } = await openProductionAdministration({
       databaseUrl,
       migrationDirectories: [SALES_MIGRATIONS_DIR],
+      retentionPacks: [SALES_RETENTION],
       logger,
       correlationId: `production-control:${hostname().replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 48) || 'host'}:${process.pid}:${randomBytes(4).toString('hex')}`,
     });
     try {
-      io.out(JSON.stringify(await execute(admin, command), null, 2));
+      io.out(JSON.stringify(await execute(admin, retention, command), null, 2));
       return 0;
     } finally {
       await close();
@@ -219,8 +228,14 @@ export async function inspectApprovals(inspection: ApprovalInspection, command: 
   };
 }
 
-async function execute(admin: ProductionAdministration, command: Exclude<ControlCommand, ApprovalReadCommand | { kind: 'approvals-decide' }>): Promise<unknown> {
+async function execute(admin: ProductionAdministration, retention: Awaited<ReturnType<typeof openProductionAdministration>>['retention'], command: Exclude<ControlCommand, ApprovalReadCommand | { kind: 'approvals-decide' }>): Promise<unknown> {
   switch (command.kind) {
+    case 'retention-export':
+      return retention.exportConversationOf(command.taskId);
+    case 'retention-redact': {
+      const r = await retention.redactConversationOf(command.taskId, { dryRun: command.dryRun });
+      return { taskId: command.taskId, channel: r.channel, applied: r.applied, rows: r.rows };
+    }
     case 'autonomy-status': {
       const s = await admin.autonomyStatus();
       return {

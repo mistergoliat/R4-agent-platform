@@ -1,6 +1,6 @@
 import { PlatformError, systemClock, uuidV7Generator } from '@r4/contracts';
 import type { StructuredLogger } from '@r4/observability';
-import { PostgresExecutionStore, PostgresProductionStore, createPool, migrationStatus } from '@r4/persistence-postgres';
+import { PostgresExecutionStore, PostgresProductionStore, PostgresRetention, createPool, migrationStatus, type RetentionPack } from '@r4/persistence-postgres';
 import { AutonomyControls, ProductionAdministration } from '@r4/live-ops';
 import { ExecutionRuntime, TemporalRuntime } from '@r4/task-runtime';
 
@@ -17,7 +17,9 @@ export async function openProductionAdministration(options: {
   readonly migrationDirectories: readonly string[];
   readonly logger: StructuredLogger;
   readonly correlationId: string;
-}): Promise<{ readonly admin: ProductionAdministration; readonly close: () => Promise<void> }> {
+  /** (ADR-070 D5) The pack's own tables for holder requests (absent: Core tables only). */
+  readonly retentionPacks?: readonly RetentionPack[];
+}): Promise<{ readonly admin: ProductionAdministration; readonly retention: PostgresRetention; readonly close: () => Promise<void> }> {
   const pool = createPool({ connectionString: options.databaseUrl, logger: options.logger, applicationName: 'r4-production-control', max: 2 });
   try {
     for (const directory of [undefined, ...options.migrationDirectories]) {
@@ -40,5 +42,5 @@ export async function openProductionAdministration(options: {
     controls: new AutonomyControls({ store, logger: options.logger }),
     correlationId: options.correlationId,
   });
-  return { admin, close: () => pool.end().catch(() => undefined) };
+  return { admin, retention: new PostgresRetention(pool, options.retentionPacks ?? []), close: () => pool.end().catch(() => undefined) };
 }
