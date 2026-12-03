@@ -149,12 +149,19 @@ export interface ContactSweepResult {
  * `observe` decides and records, never enqueues. `active` enqueues free text as a platform notice (idempotent by its
  * key, before the decision, so a crash in between is a replay, never a second message); a template is always only observed
  * until the channel adapter sends templates (C2b). A waiting candidate is decided again on the next sweep, and dropped
- * (with the rule that held it) once past its deadline.
+ * (with the rule that held it) once past its deadline. (ADR-077) The `observed` sources go through the same gate after
+ * the main one, always in `observe`.
  */
 export interface ContactSweepOptions {
   readonly store: Pick<ProductionStore, 'taskState' | 'createPlatformNotice'>;
   readonly contacts: ContactStore;
-  readonly source: ContactSource;
+  /** The source `mode` applies to. Absent: only the observed ones are decided. */
+  readonly source?: ContactSource;
+  /**
+   * (ADR-077) Sources that are only ever observed, whatever `mode` is: their candidates are decided and recorded, never
+   * enqueued. How a pack measures a new kind of message in production before anything of it is sent.
+   */
+  readonly observed?: readonly ContactSource[];
   readonly rules: ContactRules;
   readonly mode: ContactMode;
   readonly logger: StructuredLogger;
@@ -168,12 +175,18 @@ export class ContactSweep {
   }
 
   async sweep(limit = 50): Promise<ContactSweepResult> {
-    const { store, contacts, source, rules, logger } = this.#o;
     const tally = { sent: 0, observed: 0, stopped: 0, dropped: 0, failed: 0 };
+    if (this.#o.source) await this.#decide(this.#o.source, this.#o.mode, limit, tally);
+    for (const source of this.#o.observed ?? []) await this.#decide(source, 'observe', limit, tally);
+    return tally;
+  }
+
+  async #decide(source: ContactSource, sourceMode: ContactMode, limit: number, tally: { sent: number; observed: number; stopped: number; dropped: number; failed: number }): Promise<void> {
+    const { store, contacts, rules, logger } = this.#o;
     const { now, candidates } = await source.due(limit);
     for (const c of candidates) {
       try {
-        const mode: ContactMode = c.template ? 'observe' : this.#o.mode;
+        const mode: ContactMode = c.template ? 'observe' : sourceMode;
         const gate = decideContact({
           now,
           optedOut: await contacts.optedOut(c.channel, c.conversationKey),
@@ -200,6 +213,5 @@ export class ContactSweep {
         emitTelemetry(logger, 'contact.failed', { channel: c.channel, taskId: c.taskId, sourceRef: c.sourceRef, error: error instanceof PlatformError ? error.code : 'infrastructure' });
       }
     }
-    return tally;
   }
 }

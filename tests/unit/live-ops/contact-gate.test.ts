@@ -84,6 +84,28 @@ describe('contact sweep', () => {
     return { decisions, notices, sweep };
   }
 
+  it('(ADR-077) an observed source is decided and recorded in observe whatever the mode, and never enqueued', async () => {
+    const h = harness([candidate()]);
+    const other = candidate({ sourceRef: 'sales.interest-followup:t2', noticeKey: 'sales.interest-followup:t2', taskId: 't2', conversationKey: 'b'.repeat(64) });
+    const sweep = new ContactSweep({
+      store: { taskState: () => Promise.resolve({ humanOwned: false } as never), createPlatformNotice: (n: { noticeKey: string }) => { h.notices.push(n.noticeKey); return Promise.resolve({ record: { outboundId: '00000000-0000-7000-8000-000000000002' } as never, replayed: false }); } },
+      contacts: { optedOut: () => Promise.resolve(false), recordOptOut: () => Promise.resolve(true), sentSince: () => Promise.resolve([]), recordDecision: (d) => { h.decisions.push(d); return Promise.resolve(true); } },
+      source: { due: () => Promise.resolve({ now: NOON, candidates: [candidate()] }) }, observed: [{ due: () => Promise.resolve({ now: NOON, candidates: [other] }) }],
+      rules: RULES, mode: 'active', logger: createSilentLogger(),
+    });
+    expect(await sweep.sweep()).toEqual({ sent: 1, observed: 1, stopped: 0, dropped: 0, failed: 0 });
+    expect(h.notices).toEqual(['sales.followup-1:q1']);
+    expect(h.decisions.map((d) => [d.sourceRef, d.mode, d.outcome, d.outboundId === null])).toEqual([['sales.quote-followup:q1:1', 'active', 'send', false], ['sales.interest-followup:t2', 'observe', 'send', true]]);
+    // Without a main source (a gateway that composes only observed ones): the same, and still nothing enqueued.
+    const alone = harness([]);
+    const only = new ContactSweep({
+      store: { taskState: () => Promise.resolve({ humanOwned: false } as never), createPlatformNotice: () => Promise.reject(new Error('an observed source never enqueues')) },
+      contacts: { optedOut: () => Promise.resolve(false), recordOptOut: () => Promise.resolve(true), sentSince: () => Promise.resolve([]), recordDecision: (d) => { alone.decisions.push(d); return Promise.resolve(true); } },
+      observed: [{ due: () => Promise.resolve({ now: NOON, candidates: [other] }) }], rules: RULES, mode: 'active', logger: createSilentLogger(),
+    });
+    expect(await only.sweep()).toEqual({ sent: 0, observed: 1, stopped: 0, dropped: 0, failed: 0 });
+    expect(alone.decisions.map((d) => [d.mode, d.outcome, d.outboundId])).toEqual([['observe', 'send', null]]);
+  });
   it('observe decides and records, never enqueues; a second sweep does not decide twice', async () => {
     const h = harness([candidate()]);
     expect(await h.sweep('observe').sweep()).toMatchObject({ observed: 1, sent: 0 });

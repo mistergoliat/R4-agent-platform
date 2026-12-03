@@ -54,6 +54,11 @@ export interface GatewayBindings {
   /** (ADR-055) The pack's contact rules, opt-out words and sources; used only when R4_PROD_CONTACT_MODE is observe or active. */
   readonly contact?: { readonly rules: ContactRules; readonly optOut: ContactOptOut; readonly source: ContactSource };
   /**
+   * (ADR-077) Sources the gate only observes: decided and recorded, never sent. They run whenever composed, with or
+   * without R4_PROD_CONTACT_MODE, and turn nothing else on (no opt-out handling, no main source).
+   */
+  readonly contactObserved?: { readonly rules: ContactRules; readonly sources: readonly ContactSource[] };
+  /**
    * (ADR-053 F2) Bridge codes between channels: present = this channel records the codes its adapter reports; with
    * `pattern` (the pack's wording, first group = the code), its texts redeem codes given in another channel. Absent: as before.
    */
@@ -166,16 +171,23 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
     });
     const workingSignals = config.workingSignal ? new WorkingSignals({ adapters: bindings.outbound, store, logger }) : null;
     const idleClose = production.caseIdleCloseHours ? new CaseIdleCloser({ store, temporal, channel: profile.channel.id, idleForMs: production.caseIdleCloseHours * 3_600_000, logger }) : null;
-    const contacts = production.contactMode && bindings.contact ? new PostgresContactStore(pool) : null;
-    const contact = contacts && bindings.contact && production.contactMode
-      ? new ContactSweep({ store, contacts, source: bindings.contact.source, rules: bindings.contact.rules, mode: production.contactMode, logger })
+    // The pack's own contact (opt-out words and its source) needs R4_PROD_CONTACT_MODE; observed sources do not.
+    const mainContact = production.contactMode && bindings.contact ? { ...bindings.contact, mode: production.contactMode } : null;
+    const contacts = mainContact || bindings.contactObserved ? new PostgresContactStore(pool) : null;
+    const contact = contacts
+      ? new ContactSweep({
+          store, contacts, logger,
+          ...(mainContact ? { source: mainContact.source } : {}),
+          ...(bindings.contactObserved ? { observed: bindings.contactObserved.sources } : {}),
+          rules: (mainContact ?? bindings.contactObserved!).rules, mode: mainContact?.mode ?? 'observe',
+        })
       : null;
     const ingress = new ChannelIngress({
       store, tasks, temporal, controls, adapters: bindings.inbound, delivery, config: production, secrets: bindings.production.secrets, profile, taskFactory: bindings.taskFactory, ids, logger,
       ...(inspection ? { inspector: inspection.inspector } : {}),
       ...(bindings.lane ? { lane: bindings.lane } : {}),
       ...(bindings.media ? { media: bindings.media } : {}),
-      ...(contacts && bindings.contact ? { contact: { store: contacts, optOut: bindings.contact.optOut } } : {}),
+      ...(contacts && mainContact ? { contact: { store: contacts, optOut: mainContact.optOut } } : {}),
       ...(bindings.bridge ? { bridge: { store: new PostgresContactLinks(pool), ...(bindings.bridge.pattern ? { pattern: bindings.bridge.pattern } : {}) } } : {}),
       ...(workingSignals ? { onAutonomousInput: (input: Parameters<WorkingSignals['started']>[0]) => workingSignals.started(input) } : {}),
     });
@@ -210,7 +222,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
           dispatcher: config.dispatch,
           workingSignal: workingSignals !== null,
           caseIdleCloseHours: production.caseIdleCloseHours ?? null,
-          contact: contact ? production.contactMode : null,
+          contact: mainContact ? mainContact.mode : null,
           inspection: inspection ? { id: inspection.inspector.id, version: inspection.inspector.version, mode: inspection.mode, degradedReason: inspection.degradedReason } : null,
         },
       };
