@@ -16,7 +16,7 @@ import {
 import type { AgentRegistry } from '@r4/agent-registry';
 import type { TaskRuntime, TemporalRuntime } from '@r4/task-runtime';
 import type { ProductionOperator } from '@r4/live-ops';
-import { ARTIFACT_PROPOSAL_STATES, INCIDENT_SIGNATURE, type PostgresAgentDrafts, type PostgresArtifactFacts, type PostgresArtifacts, type PostgresConsoleReads, type PostgresContactLinks, type PostgresFeedback, type PostgresIncidents, type PostgresTranscripts, type PostgresInsights, type PostgresKnowledge } from '@r4/persistence-postgres';
+import { ARTIFACT_PROPOSAL_STATES, INCIDENT_SIGNATURE, type PostgresAgentDrafts, type PostgresArtifactFacts, type PostgresArtifacts, type PostgresConsoleReads, type PostgresContactLinks, type PostgresContactStore, type PostgresFeedback, type PostgresIncidents, type PostgresTranscripts, type PostgresInsights, type PostgresKnowledge } from '@r4/persistence-postgres';
 import { resolveCorrelationId, runWithCorrelation } from '@r4/observability';
 import { toErrorResponse } from './errors.js';
 import { unauthenticatedPrincipalResolver, type PrincipalResolver } from './principal.js';
@@ -52,6 +52,8 @@ export interface AppDependencies {
   readonly incidents?: PostgresIncidents;
   /** (ADR-067) Contact satisfaction ratings (read). */
   readonly feedback?: PostgresFeedback;
+  /** (ADR-055) What the contact gate decided: every message on the platform's own initiative (read). */
+  readonly contact?: Pick<PostgresContactStore, 'decisions'>;
   /** (ADR-053 F2) Links between contacts (the person) and the seller's or console's link/revoke. */
   readonly contactLinks?: PostgresContactLinks;
   /** (ADR-069) Session (call) transcripts (read). */
@@ -387,6 +389,19 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
         inContext(request, async () => {
           reader(request);
           return feedback.summary(parse(feedbackQuery, request.query, 'query').days);
+        }),
+      );
+    }
+
+    if (deps.contact) {
+      // ADR-055: the contact gate's decisions (service reader or operator). No contact key or address; the text is the
+      // platform's or the pack's own message, returned as data.
+      const contact = deps.contact;
+      const decisionsQuery = z.strictObject({ days: z.coerce.number().int().min(1).max(31).default(7) });
+      app.get('/v1/contact/decisions', (request) =>
+        inContext(request, async () => {
+          reader(request);
+          return contact.decisions(parse(decisionsQuery, request.query, 'query').days);
         }),
       );
     }
