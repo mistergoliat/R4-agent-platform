@@ -270,7 +270,7 @@ export async function withPromotionQuotability(view: ProductContextView, catalog
   const q = promotionQuotability(item.pricing.promotion, promotions.eligibility, promotions.now());
   const store = view.derived.publicUrl ? ` (${view.derived.publicUrl})` : '';
   const promotion = q.quotable
-    ? { endsAt: q.endsAt, formalQuote: 'available' as const, note: `A formal quote at this promotional price can be issued: the promotion ends ${q.endsAt}, after the quote's 60-minute validity (checked again when the quote is issued). A quote never reserves stock.` }
+    ? { endsAt: q.endsAt, formalQuote: 'available' as const, note: q.endsAt === null ? `A formal quote at this promotional price can be issued: the promotion has no end date in the store, so it holds for the quote's 60-minute validity (checked again when the quote is issued). A quote never reserves stock.` : `A formal quote at this promotional price can be issued: the promotion ends ${q.endsAt}, after the quote's 60-minute validity (checked again when the quote is issued). A quote never reserves stock.` }
     : { endsAt: q.endsAt, formalQuote: 'not_available' as const, note: `A formal quote at this promotional price cannot be issued: ${q.reason}. Do not offer it as quotable; say so plainly and offer what is possible: buying it at that price in the online store${store}, or a person from the team.` };
   return { ...view, derived: { ...view.derived, promotion } };
 }

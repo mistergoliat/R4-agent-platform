@@ -96,10 +96,14 @@ describe('F1-COMMERCIAL-POLICY-v3: promotional prices with a verifiable end', ()
     expect((await build(promoEnding(minutes(24 * 60)), workspace(null), v3)).status).toBe('ready');
   });
 
-  it('refuses a promotion ending sooner, an open-ended or unknown end, and stays at v2 behaviour when not enabled', async () => {
+  it('refuses a promotion ending sooner or an unreadable end, and stays at v2 behaviour when not enabled', async () => {
     expect(codes(await build(promoEnding(minutes(74)), workspace(null), v3))).toEqual(['price_promotional_ending']);
     expect(codes(await build(promoEnding(minutes(-1)), workspace(null), v3))).toEqual(['price_promotional_ending']);
-    expect(codes(await build(promoEnding(null), workspace(null), v3))).toEqual(['price_promotional_unbounded']);
+    // (owner decision 2026-12-03) An open-ended promotion (no end date) is quotable for the quote's validity.
+    const open = await build(promoEnding(null), workspace(null), v3);
+    expect(open.status).toBe('ready');
+    if (open.status === 'ready') expect(open.evidence.lines[0]).toMatchObject({ itemKey: 'BAR-EZ', promotionEndsAt: null });
+    expect(promotionQuotability({ type: 'percentage', percentOff: 0.1, amountOffGross: null, validUntil: null }, v3, NOW)).toEqual({ quotable: true, endsAt: null });
     expect(codes(await build(promoEnding('not-a-date'), workspace(null), v3))).toEqual(['price_promotional_unbounded']);
     const v2 = { policyVersion: F1_COMMERCIAL_POLICY_V2_VERSION, shippingAllowed: true };
     expect(codes(await build(promoEnding(minutes(24 * 60)), workspace(null), v2))).toEqual(['price_promotional_excluded']);
