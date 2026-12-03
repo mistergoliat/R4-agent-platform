@@ -155,7 +155,8 @@ T1 no depende de nada nuevo. Los textos de referencia que T3 necesita quedaron a
 - **Lo que falta para T4:** retener el mensaje del agente antes de la entrega, revisarlo y reemplazarlo por el texto
   de referencia cuando no pasa. Hoy la respuesta de un turno sale directo al contacto.
 
-**Resultado de T2 al 2026-12-03** (construido, sin desplegar).
+**Resultado de T2 al 2026-12-03.** La mesa y la consola están en producción desde ese día. La lectura de la API de
+R4 está fusionada y sale con el próximo despliegue de R4; hasta entonces la pantalla de la consola dice «todavía no».
 - **La mesa** muestra la temperatura en cada oportunidad abierta y ordena «para contactar hoy»: primero las que
   están en riesgo, después las dormidas de caliente a fría. La calcula desde las señales guardadas, así que cubre
   también los registros anteriores. No hubo migración ni cambio en el registro.
