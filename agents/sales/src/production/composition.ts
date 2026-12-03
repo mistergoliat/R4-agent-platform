@@ -90,6 +90,7 @@ import { SALES_WEB_PROFILES, SALES_WEB_QUOTE_PROFILES, isSalesWebProfile, salesW
 import { LANE_CAPABILITY_IDS, SALES_WEB_AGENT_ID } from '../ids.js';
 import { MetaInboundAdapter, MetaOutboundAdapter, describeMetaChannelConfig, loadMetaChannelConfig, type MetaFetch, type MetaSurface } from '@r4-adapters/meta';
 import { SALES_META_PROFILES, isSalesMetaProfile, salesMetaAgentOf, salesMetaProfile } from './profile-meta.js';
+import { SALES_RETENTION } from './retention.js';
 
 /** (ADR-046) The agent (identity and pinned definition version) a Sales profile runs: `sales-web@N` for web profiles, `sales@vN` otherwise. */
 export function salesAgentOf(profile: ProductionProfile): { readonly agentId: string; readonly version: number } {
@@ -516,6 +517,7 @@ export function composeSalesGateway(options: SalesGatewayOptions): { bindings: G
       contactObserved: salesObservedContact(options.pool, WHATSAPP_CHANNEL_ID),
       // (ADR-053 F2) A web visitor who follows on WhatsApp brings the code the web chat gave them: both contacts link.
       bridge: { pattern: SALES_BRIDGE_CODE_PATTERN },
+      retention: SALES_RETENTION,
       // (R4-J4-R4) v8 never runs without the inbound inspector, requested in full (ADR-040).
       ...(isCustomerIdentityProfile(profile) ? { inspection: salesGatewayInspection(profile, options.env, { transport: options.identityFetch, allowedHosts: options.allowedHosts }) } : {}),
     },
@@ -558,6 +560,7 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
       contactObserved: salesObservedContact(options.pool, profile.channel.id),
       // (ADR-053 F2) The edge's bridge codes are recorded here; they are redeemed on WhatsApp.
       bridge: {},
+      retention: SALES_RETENTION,
       // (ADR-056 K4) A web profile that consults the team says so (no restart), worded by service hours like WhatsApp;
       // earlier ones keep «nobody can attend».
       humanRequestNotice: { text: SALES_NON_PAUSING_CONSULTATION_PROFILES.has(profileLabel(profile)) ? () => salesHumanRequestNotice(now()) : SALES_WEB_HUMAN_REQUEST_NOTICE_TEXT, profiles: [profileLabel(profile)] },
@@ -591,6 +594,7 @@ export function composeSalesMetaGateway(options: Omit<SalesGatewayOptions, 'fetc
       humanRequestNotice: { text: () => salesHumanRequestNotice(now()), profiles: [profileLabel(profile)] },
       // (ADR-077 T3) The follow-up without a quote of this channel, observed only: nothing is sent.
       contactObserved: salesObservedContact(options.pool, surface),
+      retention: SALES_RETENTION,
     },
   };
 }

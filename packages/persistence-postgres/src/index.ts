@@ -20,3 +20,4 @@ export * from './facts.js';
 export * from './agent-drafts.js';
 export * from './contact-store.js';
 export * from './contact-links.js';
+export * from './retention.js';
