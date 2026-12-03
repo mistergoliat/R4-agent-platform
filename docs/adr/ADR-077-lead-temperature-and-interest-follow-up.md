@@ -1,8 +1,9 @@
 # ADR-077 — Temperatura del contacto y seguimiento cuando hubo interés sin cotización
 
 - **Identificador:** `R4-SALES-LEAD-TEMPERATURE-01`
-- **Estado:** **Propuesto**, con dos fases autorizadas por el owner el 2026-12-02: T1, medir («dale con medir»), y T3,
-  el seguimiento en sombra («dale con la fase T3»). T2 y T4 necesitan su autorización explícita.
+- **Estado:** **Propuesto**, con tres fases autorizadas por el owner: T1, medir («dale con medir», 2026-12-02); T3,
+  el seguimiento en sombra («dale con la fase T3», 2026-12-02); y T2, mostrar («autorizo t2», 2026-12-03). T4 necesita
+  su autorización explícita.
 - **Fecha:** 2026-12-02.
 - **Mandato:** owner, 2026-12-02.
   - Sobre el seguimiento de las 23 horas: debe salir «cuando hay interés también», no solo cuando hubo cotización.
@@ -13,7 +14,7 @@
   mesa de ventas); ADR-047 (cierre por inactividad).
 - **Modifica:**
   - ADR-055, secuencia de seguimiento: agrega una segunda fuente, para conversaciones sin cotización.
-  - ADR-062, registro de la conversación en la mesa: agrega la temperatura.
+  - ADR-062, la mesa: muestra la temperatura de cada oportunidad, calculada desde las señales del registro.
 
 ## Contexto
 
@@ -45,10 +46,19 @@ Tres niveles. Se calculan con una regla fija sobre las señales y la intención.
   demás, desde observaciones registradas.
 - **Es una regla, no un puntaje.** Un puntaje entrenado necesita ventas confirmadas por contacto, que todavía no hay.
 
-## Decisión 2 — La calcula el paquete de ventas; Core no cambia
+## Decisión 2 — La regla se aplica donde está cada dato; Core no cambia
 
-- **Un solo dueño de la regla:** el paquete de ventas calcula la temperatura y la envía en el registro de la
-  conversación, junto a las señales. La mesa la guarda como llega y nunca la recalcula.
+- **El paquete de ventas** calcula la temperatura para su seguimiento, desde las señales registradas. No conoce la
+  intención de la conversación: por regla del paquete (ADR-062), nunca decide por esa etiqueta.
+- **La mesa** calcula la temperatura que muestra, con la misma regla, sobre las señales que ya recibe en cada
+  registro. Es la única que aplica la fila «sin temperatura» por intención, porque la intención es suya. El registro
+  no lleva un campo nuevo.
+- **Modificada el 2026-12-03, al construir T2.** Antes decía que el paquete enviaba la temperatura y la mesa la
+  guardaba sin recalcular. Cambió por dos razones:
+  - el paquete no puede aplicar la regla completa, porque no usa la intención;
+  - un campo nuevo en un registro de formato estricto obligaba a desplegar la mesa y el paquete en un orden fijo.
+    Con el orden equivocado, la mesa rechazaba todos los registros.
+- **El costo:** la regla está escrita dos veces. Las dos copias se prueban con la misma tabla de casos.
 - **R4 Core no conoce la temperatura.** Es un concepto de ventas, como cotización u oportunidad.
 - **La mesa** la muestra en la oportunidad y la usa para ordenar: primero «en riesgo», después calientes, tibias y
   dormidas.
@@ -110,7 +120,7 @@ Decisión del owner, 2026-12-02: «que no sean mensajes quemados»; «que el mis
 | Fase | Qué | Dónde |
 |---|---|---|
 | T1 | Un informe de solo lectura: la regla aplicada a las señales que la mesa ya guarda de cada conversación. No se envía ni se muestra nada | Mesa |
-| T2 | Las dos señales nuevas; la temperatura viaja en el registro; etiqueta y orden en la mesa; conversión por temperatura en la consola | Paquete, mesa y consola |
+| T2 | Etiqueta y orden en la mesa; en la consola, conversión por temperatura y el registro de cada decisión de contacto. Las dos señales nuevas, solo si los primeros números reales las piden | Mesa, consola y la API de R4 |
 | T3 | La segunda fuente de seguimiento, en sombra: decide, hace escribir al agente y registra el mensaje que habría salido. No envía | Paquete de ventas |
 | T4 | Seguimiento sin cotización activo | Paquete de ventas |
 
@@ -128,7 +138,9 @@ T1 no depende de nada nuevo. Los textos de referencia que T3 necesita quedaron a
 **Resultado de T3 al 2026-12-02** (construido, sin desplegar).
 - **En producción, solo registrar.** La compuerta de contacto acepta fuentes que nunca envían, cualquiera sea su modo.
   La fuente nueva decide una vez por conversación, en la ventana de las 18 a las 23 h 30, y deja registrado el texto de
-  referencia. Parte solo en WhatsApp, el único canal con seguimiento conectado.
+  referencia. Corre en el proceso de cada canal (owner, 2026-12-03: «hay que cubrir todos los canales»), con o sin el
+  seguimiento de cotizaciones encendido. En el chat web solo cuenta cuántos habría: no hay cómo escribirle al
+  visitante.
 - **La temperatura usa solo las señales registradas.** R4 no guarda la intención de la conversación: vive en la mesa.
   Mientras solo se registra, una conversación de postventa que vio un producto cuenta como fría. Hay que resolverlo
   antes de enviar.
@@ -142,6 +154,20 @@ T1 no depende de nada nuevo. Los textos de referencia que T3 necesita quedaron a
     para T4.
 - **Lo que falta para T4:** retener el mensaje del agente antes de la entrega, revisarlo y reemplazarlo por el texto
   de referencia cuando no pasa. Hoy la respuesta de un turno sale directo al contacto.
+
+**Resultado de T2 al 2026-12-03** (construido, sin desplegar).
+- **La mesa** muestra la temperatura en cada oportunidad abierta y ordena «para contactar hoy»: primero las que
+  están en riesgo, después las dormidas de caliente a fría. La calcula desde las señales guardadas, así que cubre
+  también los registros anteriores. No hubo migración ni cambio en el registro.
+- **La consola** tiene la pantalla «Contacto con clientes»: cada decisión de la compuerta (enviado, solo registrado,
+  frenado), por canal y tipo de mensaje, lo que frenó cada regla y los seguimientos por interés según la temperatura
+  que la mesa da a esa conversación. Los que la mesa tiene como postventa o servicio se muestran aparte. En
+  «Oportunidades» está la conversión por temperatura.
+- **La API de R4** tiene una lectura nueva de las decisiones de contacto, para el lector de servicio o un operador.
+  Es genérica: no devuelve la clave ni la dirección del contacto, y la referencia de la fuente es opaca para Core.
+- **Las dos señales nuevas no se construyeron.** Siguen esperando números reales que muestren que hacen falta.
+- **Sigue abierto para T4:** cómo se deja fuera del envío una conversación de postventa. La mesa ya la distingue al
+  mostrar; el paquete, que es quien enviaría, todavía no.
 
 ## Evaluación (va con la implementación)
 
