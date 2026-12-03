@@ -230,10 +230,10 @@ describe('promotional quotes (@19, F1-COMMERCIAL-POLICY-v3)', { timeout: 150_000
     expect(r.issued).toHaveLength(1);
   });
 
-  it('never reaches the Quote owner for a promotion ending within 75 minutes, an open-ended one, or when not enabled', async () => {
+  it('never reaches the Quote owner for a promotion ending within 75 minutes, one with an unreadable end, or when not enabled', async () => {
     for (const [catalog, env, code] of [
       [promotional(inMinutes(30)), ENABLED, 'price_promotional_ending'],
-      [promotional(null), ENABLED, 'price_promotional_unbounded'],
+      [promotional('not-a-date'), ENABLED, 'price_promotional_unbounded'],
       [promotional(inMinutes(180)), {}, 'price_promotional_excluded'],
     ] as const) {
       const r = await issueOnce('sales-production@19', new FixtureQuoteV2Service(), 'dale', NOT_PRESENTED, 'Quiero 2 barras Z, sin despacho', { catalog, env });

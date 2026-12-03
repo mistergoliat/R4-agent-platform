@@ -182,8 +182,19 @@ describe('promotional quotes: validity at the decision', () => {
     expect(JSON.stringify(promotion)).not.toMatch(/emítela|barras Z, sin/);
   });
 
-  it('ending within 75 minutes, open-ended, or with the switch off: blocked at the preview; nothing is decided or written', async () => {
-    for (const [endsAt, eligibility, code] of [[at(74), V3, 'price_promotional_ending'], [null, V3, 'price_promotional_unbounded'], [at(600), V2, 'price_promotional_excluded']] as const) {
+  it('(owner decision 2026-12-03) open-ended (no end date): issued once; the evidence records the promotion with no end', async () => {
+    const w = world();
+    w.promo.current = { endsAt: null };
+    const p = await w.offered();
+    expect(p).toMatchObject({ status: 'ready', issuable: true });
+    const key = newKey();
+    expect(await w.issue(p.previewId!, key)).toMatchObject({ status: 'applied', result: { quoteNumber: 'PC-000001' } });
+    expect(w.owner.createCalls).toBe(1);
+    expect((await w.decision(key))!.promotion).toMatchObject({ policyVersion: F1_COMMERCIAL_POLICY_V3_VERSION, lines: [{ itemKey: 'BAR-EZ', promotionEndsAt: null }] });
+  });
+
+  it('ending within 75 minutes, with an unreadable end, or with the switch off: blocked at the preview; nothing is decided or written', async () => {
+    for (const [endsAt, eligibility, code] of [[at(74), V3, 'price_promotional_ending'], ['not-a-date', V3, 'price_promotional_unbounded'], [at(600), V2, 'price_promotional_excluded']] as const) {
       const w = world({ eligibility });
       w.promo.current = { endsAt };
       expect(blockers(await w.offered())).toEqual([code]);
@@ -279,7 +290,7 @@ describe('promotional quotes: validation immediately before every send of the fr
   });
 
   it('held, then the promotion is cancelled, the price changes or stock runs short: the replay is refused before any send', async () => {
-    for (const [change, reason] of [[{}, 'offer_changed'], [{ endsAt: at(180), finalGross: 1 }, 'offer_changed'], [{ endsAt: at(180), available: 1 }, 'insufficient_stock'], [{ endsAt: null }, 'price_promotional_unbounded']] as const) {
+    for (const [change, reason] of [[{}, 'offer_changed'], [{ endsAt: at(180), finalGross: 1 }, 'offer_changed'], [{ endsAt: at(180), available: 1 }, 'insufficient_stock'], [{ endsAt: 'not-a-date' }, 'price_promotional_unbounded']] as const) {
       const w = world();
       const { p, key } = await heldAfterAuthorization(w);
       w.promo.current = change;

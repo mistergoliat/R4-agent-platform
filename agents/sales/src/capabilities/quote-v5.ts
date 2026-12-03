@@ -159,7 +159,7 @@ export function quoteCreateV5Capability(deps: QuoteV5CapabilityDeps): WriteCapab
 function promotionEvidenceOf(built: Extract<Awaited<ReturnType<typeof buildCommercialSnapshot>>, { status: 'ready' }>, policyVersion: string | null, validatedAt: Date): object | null {
   const lines = built.snapshot.lines.flatMap((line, index) => {
     const ev = built.evidence.lines[index];
-    if (!ev?.promotionEndsAt) return [];
+    if (ev?.promotionEndsAt === undefined) return [];
     return [{
       itemKey: line.itemKey,
       productRef: line.productRef,
