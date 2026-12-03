@@ -155,7 +155,8 @@ export interface ContactSweepResult {
 export interface ContactSweepOptions {
   readonly store: Pick<ProductionStore, 'taskState' | 'createPlatformNotice'>;
   readonly contacts: ContactStore;
-  readonly source: ContactSource;
+  /** The source `mode` applies to. Absent: only the observed ones are decided. */
+  readonly source?: ContactSource;
   /**
    * (ADR-077) Sources that are only ever observed, whatever `mode` is: their candidates are decided and recorded, never
    * enqueued. How a pack measures a new kind of message in production before anything of it is sent.
@@ -175,7 +176,7 @@ export class ContactSweep {
 
   async sweep(limit = 50): Promise<ContactSweepResult> {
     const tally = { sent: 0, observed: 0, stopped: 0, dropped: 0, failed: 0 };
-    await this.#decide(this.#o.source, this.#o.mode, limit, tally);
+    if (this.#o.source) await this.#decide(this.#o.source, this.#o.mode, limit, tally);
     for (const source of this.#o.observed ?? []) await this.#decide(source, 'observe', limit, tally);
     return tally;
   }

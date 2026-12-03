@@ -1,13 +1,12 @@
 import type pg from 'pg';
-import { WHATSAPP_CHANNEL_ID } from '@r4-adapters/whatsapp-cloud';
 import type { ContactCandidate, ContactSource } from '@r4/live-ops';
 import { deskSignalsOf, type DeskSignal } from '../capabilities/desk-opportunity.js';
-import { FOLLOW_UP_1_FROM_MS, FOLLOW_UP_1_UNTIL_MS, SALES_QUOTE_OPT_OUT_LINE } from './contact.js';
+import { FOLLOW_UP_1_FROM_MS, FOLLOW_UP_1_UNTIL_MS, SALES_CONTACT_RULES, SALES_QUOTE_OPT_OUT_LINE } from './contact.js';
 
 /**
  * (ADR-077) The follow-up of a conversation that showed interest and got no quote. Phase T3: this source is composed
- * as observed only (`GatewayBindings.contact.observed`), so the gate decides and records what would go out and nothing
- * is sent. The text recorded is the owner's reference text; the agent-written message (Decision 3) is sampled offline
+ * as observed only (`GatewayBindings.contactObserved`) in the gateway of every channel, so the gate decides and records
+ * what would go out and nothing is sent. The text recorded is the owner's reference text; the agent-written message (Decision 3) is sampled offline
  * with `interestFollowUpFrame` and checked with `followUpMessageProblem`, and is not delivered by anything here.
  */
 
@@ -18,8 +17,11 @@ export type LeadTemperature = 'caliente' | 'tibio' | 'frio';
  * caliente: a quote, or shipping quoted to a commune for a product seen; tibio: a product seen and a proposal;
  * frio: a product seen and nothing else; null: no product seen.
  * ponytail: the two signals the ADR adds (a stated budget, a second question about the same product) do not exist
- * yet, and the conversation's intent lives in the desk, not here: a postventa case that looked at a product is «frio».
- * Both are for phase T2, before anything is sent.
+ * yet; they are for phase T2.
+ * Not here on purpose: whether the conversation is post-sale. That is the classification the agent records for the
+ * desk, and the pack never keys behavior on it (ADR-062 O1, tests/contract/sales-boundaries.test.ts). A post-sale case
+ * that looked at a product is «frio» in this record; the desk, which owns that classification, tells them apart when
+ * it shows the record. Before anything is sent (T4) the owner decides how such a case is left out.
  */
 export function leadTemperature(signals: readonly DeskSignal[]): LeadTemperature | null {
   const has = (s: DeskSignal) => signals.includes(s);
@@ -144,6 +146,13 @@ export function planInterestFollowUps(rows: readonly InterestFollowUpRow[]): Con
   return out;
 }
 
+/**
+ * (owner 2026-12-03: «hay que cubrir todos los canales») What every Sales gateway composes: the follow-up without a
+ * quote of its own channel, observed only. On a channel that cannot be written to (the website chat) the record says
+ * how many follow-ups would be due; delivering them there is another decision.
+ */
+export const salesObservedContact = (pool: pg.Pool, channel: string) => ({ rules: SALES_CONTACT_RULES, sources: [salesInterestFollowUpSource(pool, channel)] });
+
 /** The reads `deskSignalsOf` and `seenProductName` look at. */
 const SIGNAL_CAPABILITIES = ['quote.preview', 'quote.create', 'sales.workspace.update', 'catalog.build_step', 'shipping.quote', 'catalog.get_product_context', 'catalog.get_products_context'];
 
@@ -151,7 +160,7 @@ const SIGNAL_CAPABILITIES = ['quote.preview', 'quote.create', 'sales.workspace.u
  * (ADR-077 T3) Conversations of the channel whose contact last wrote 18 to 24 hours ago, with no quote issued and no
  * decision yet, on the temporal clock (`r4_now()`), with the observations their temperature is computed from.
  */
-export function salesInterestFollowUpSource(pool: pg.Pool, channel: string = WHATSAPP_CHANNEL_ID): ContactSource {
+export function salesInterestFollowUpSource(pool: pg.Pool, channel: string): ContactSource {
   return {
     async due(limit) {
       const r = await pool.query<{

@@ -96,6 +96,15 @@ describe('contact sweep', () => {
     expect(await sweep.sweep()).toEqual({ sent: 1, observed: 1, stopped: 0, dropped: 0, failed: 0 });
     expect(h.notices).toEqual(['sales.followup-1:q1']);
     expect(h.decisions.map((d) => [d.sourceRef, d.mode, d.outcome, d.outboundId === null])).toEqual([['sales.quote-followup:q1:1', 'active', 'send', false], ['sales.interest-followup:t2', 'observe', 'send', true]]);
+    // Without a main source (a gateway that composes only observed ones): the same, and still nothing enqueued.
+    const alone = harness([]);
+    const only = new ContactSweep({
+      store: { taskState: () => Promise.resolve({ humanOwned: false } as never), createPlatformNotice: () => Promise.reject(new Error('an observed source never enqueues')) },
+      contacts: { optedOut: () => Promise.resolve(false), recordOptOut: () => Promise.resolve(true), sentSince: () => Promise.resolve([]), recordDecision: (d) => { alone.decisions.push(d); return Promise.resolve(true); } },
+      observed: [{ due: () => Promise.resolve({ now: NOON, candidates: [other] }) }], rules: RULES, mode: 'active', logger: createSilentLogger(),
+    });
+    expect(await only.sweep()).toEqual({ sent: 0, observed: 1, stopped: 0, dropped: 0, failed: 0 });
+    expect(alone.decisions.map((d) => [d.mode, d.outcome, d.outboundId])).toEqual([['observe', 'send', null]]);
   });
   it('observe decides and records, never enqueues; a second sweep does not decide twice', async () => {
     const h = harness([candidate()]);

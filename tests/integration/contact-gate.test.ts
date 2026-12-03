@@ -51,7 +51,8 @@ describe('opt-out at ingress', () => {
     expect(await b.rows('select 1 from contact_opt_outs')).toHaveLength(1);
     await b.close();
     const off = await start(null);
-    expect(off.gateway.contact).toBeNull();
+    // (ADR-077) With the mode off the pack's own contact is off (no opt-out words, no source); only observed sources are swept.
+    expect(await off.gateway.contact!.sweep()).toEqual({ sent: 0, observed: 0, stopped: 0, dropped: 0, failed: 0 });
     off.next(say('Hola.'));
     await off.customer(CUSTOMER, 'w1', 'BAJA');
     await off.runAgent();
@@ -145,6 +146,18 @@ describe('interest follow-up sweep (ADR-077 T3: observed only, even with the gat
     expect(await b.gateway.contact!.sweep()).toMatchObject({ observed: 0, sent: 0 });
     expect(await decisions(b)).toEqual([{ source_ref: 'sales.interest-followup:' + taskId, mode: 'observe', outcome: 'send', text: interestFollowUpText('frio', 'Rack Uno'), outbound_id: null }]);
     expect((await outbound(b)).length).toBe(before);
+  });
+
+  it('it needs no contact mode: with R4_PROD_CONTACT_MODE off the follow-up is still observed, and opt-out words stay off', async () => {
+    const b = await start(null);
+    const taskId = await conversation(b, [PRODUCT]);
+    await freezeTemporalClock(b.pool, new Date(LAST.getTime() + 19 * H));
+    expect(await b.gateway.contact!.sweep()).toMatchObject({ observed: 1, sent: 0, failed: 0 });
+    expect((await decisions(b)).map((d) => [d.source_ref, d.mode, d.outbound_id])).toEqual([['sales.interest-followup:' + taskId, 'observe', null]]);
+    b.next(say('¿Algo más?'));
+    await b.customer(CUSTOMER, 'w2', 'BAJA');
+    await b.runAgent();
+    expect(await b.rows('select 1 from contact_opt_outs')).toHaveLength(0);
   });
 
   it('no product seen: no decision; with a quote: only the quote sequence decides', async () => {

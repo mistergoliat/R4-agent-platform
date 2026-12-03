@@ -79,7 +79,7 @@ import { SALES_F1_SHIPPING_PROFILES, SALES_INTENT_ACCEPTANCE_PROFILES } from './
 import { SALES_QUOTE_LANE_V21_PROFILE_LABEL } from './profile-v21.js';
 import { quoteDocumentDelivery } from '../capabilities/quote-document.js';
 import { SALES_BRIDGE_CODE_PATTERN, SALES_CONTACT_RULES, SALES_OPT_OUT, SALES_QUOTE_OPT_OUT_LINE, salesQuoteFollowUpSource } from './contact.js';
-import { salesInterestFollowUpSource } from './interest-follow-up.js';
+import { salesObservedContact } from './interest-follow-up.js';
 import { catalogDiscoverCapability } from '../capabilities/catalog-discover.js';
 import { catalogSetComplementsCapability } from '../capabilities/catalog-set-complements.js';
 import { catalogBuildStepCapability, catalogReplacementsCapability, type GraphSource } from '../capabilities/catalog-build-step.js';
@@ -511,8 +511,9 @@ export function composeSalesGateway(options: SalesGatewayOptions): { bindings: G
       ...laneOf(lane),
       ...(media.perception ? { media: media.perception } : {}),
       // (ADR-055) Opt-out words and quote follow-ups; used only while R4_PROD_CONTACT_MODE is observe or active.
+      ...(config.contactMode ? { contact: { rules: SALES_CONTACT_RULES, optOut: SALES_OPT_OUT, source: salesQuoteFollowUpSource(options.pool, config.contactMode) } } : {}),
       // (ADR-077 T3) The follow-up without a quote is observed only: decided and recorded, nothing of it is sent.
-      ...(config.contactMode ? { contact: { rules: SALES_CONTACT_RULES, optOut: SALES_OPT_OUT, source: salesQuoteFollowUpSource(options.pool, config.contactMode), observed: [salesInterestFollowUpSource(options.pool)] } } : {}),
+      contactObserved: salesObservedContact(options.pool, WHATSAPP_CHANNEL_ID),
       // (ADR-053 F2) A web visitor who follows on WhatsApp brings the code the web chat gave them: both contacts link.
       bridge: { pattern: SALES_BRIDGE_CODE_PATTERN },
       // (R4-J4-R4) v8 never runs without the inbound inspector, requested in full (ADR-040).
@@ -553,6 +554,8 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
       outbound: [new WebOutboundAdapter(web, fetchOption)],
       taskFactory: salesConversationTaskFactory(options.pool, agent.version, agent.agentId),
       runFailureFallback: { text: SALES_WEB_RUN_FAILURE_FALLBACK_TEXT },
+      // (ADR-077 T3) Observed only: how many follow-ups would be due on the website chat. Nothing is sent.
+      contactObserved: salesObservedContact(options.pool, profile.channel.id),
       // (ADR-053 F2) The edge's bridge codes are recorded here; they are redeemed on WhatsApp.
       bridge: {},
       // (ADR-056 K4) A web profile that consults the team says so (no restart), worded by service hours like WhatsApp;
@@ -586,6 +589,8 @@ export function composeSalesMetaGateway(options: Omit<SalesGatewayOptions, 'fetc
       taskFactory: salesConversationTaskFactory(options.pool, agent.version, agent.agentId),
       runFailureFallback: { text: () => salesRunFailureNotice(now()) },
       humanRequestNotice: { text: () => salesHumanRequestNotice(now()), profiles: [profileLabel(profile)] },
+      // (ADR-077 T3) The follow-up without a quote of this channel, observed only: nothing is sent.
+      contactObserved: salesObservedContact(options.pool, surface),
     },
   };
 }

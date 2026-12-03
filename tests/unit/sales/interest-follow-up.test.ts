@@ -107,5 +107,7 @@ describe('interest follow-up plan', () => {
     expect(planInterestFollowUps([row(19, [product('Rack')], { idleWaiting: false })])).toEqual([]);
     expect(planInterestFollowUps([row(19, [product('Rack')], { bindingOpen: false })])).toEqual([]);
     expect(planInterestFollowUps([row(19, [product('Rack')], { lastInboundAt: null })])).toEqual([]);
+    // It is one channel's source: the candidate carries the row's channel.
+    expect(planInterestFollowUps([row(19, [product('Rack')], { channel: 'instagram' })])[0]).toMatchObject({ channel: 'instagram' });
   });
 });
