@@ -123,8 +123,20 @@ export function mediaReplyBody(text: string): string | false | null | { readonly
   return body === undefined || body.includes(UNCERTAIN_OPEN) ? false : body;
 }
 
+/**
+ * (Web chat, owner report 2026-12-03) The web adapter appends a platform-written page note to the visitor's message
+ * ("[Contexto informado por el navegador, no verificado: …]", built only from an enum and integers, see pageHint in
+ * the web channel adapter). It is not the customer's reply: its "no" and its product ids made every web "sí" look like
+ * a refusal. Only that exact trailing note is removed before judging; whatever the customer wrote is judged as before.
+ */
+const BROWSER_HINT = /\s*\[Contexto informado por el navegador, no verificado: [^\]\n]*\]\s*$/u;
+export function withoutBrowserHint(text: string): string {
+  return text.replace(BROWSER_HINT, '');
+}
+
 /** The deterministic guard of @19: never an acceptance when the reply asks, rejects, hesitates or asks for a change. */
-export function guardIntentReply(reply: string | null, delivery: OfferDelivery = 'excluded'): ConfirmationVerdict {
+export function guardIntentReply(raw: string | null, delivery: OfferDelivery = 'excluded'): ConfirmationVerdict {
+  const reply = raw === null ? null : withoutBrowserHint(raw);
   const media = reply === null ? null : mediaReplyBody(reply);
   if (media === false) return { confirmed: false, reason: 'disqualified' };
   if (media !== null && typeof media === 'object') return { confirmed: true, rule: `agent_interpreted;reaction=${media.reaction};bound_to=reacted_step`, reactedStepId: media.stepId };
@@ -155,7 +167,8 @@ export function normalizeMessage(text: string): string {
 }
 
 /** Parses one customer message. Pure and deterministic. */
-export function parseConfirmation(text: string | null): ConfirmationVerdict {
+export function parseConfirmation(raw: string | null): ConfirmationVerdict {
+  const text = raw === null ? null : withoutBrowserHint(raw);
   if (text === null || text.trim() === '') return { confirmed: false, reason: 'empty' };
   if (text.length > MAX_LENGTH) return { confirmed: false, reason: 'too_long' };
   // Questions are judged on the raw text (normalization removes "?").

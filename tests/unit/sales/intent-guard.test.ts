@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { frameImage, frameTranscript, frameUnavailable } from '@r4-sales/agent/production';
-import { guardIntentReply, parseConfirmation } from '@r4-sales/agent';
+import { guardIntentReply, parseConfirmation, withoutBrowserHint } from '@r4-sales/agent';
+import { pageHint } from '@r4-adapters/web';
 
 /**
  * (sales-production@19, owner decision 2026-11-10) The agent interprets the customer's acceptance in natural language;
@@ -81,5 +82,23 @@ describe('intent guard (r4-sales-intent-guard-es-v1)', () => {
   it('the closed grammar of @6–@18 is unchanged (it still refuses the natural replies of the first canary)', () => {
     for (const text of ['si', 'si emitela pls', 'sí, emítelas']) expect(parseConfirmation(text).confirmed).toBe(false);
     for (const text of ['Sí, emítela.', 'confirmo']) expect(parseConfirmation(text).confirmed).toBe(true);
+  });
+});
+
+describe('web page note (owner report 2026-12-03: every web «sí» was refused)', () => {
+  // The note the web adapter appends to the visitor's message (pageHint), with its "no" and product ids.
+  const note = (text: string): string => `${text}\n\n${pageHint({ page: 'product', productId: 1499, cart: [{ productId: 1499, productAttributeId: 0, quantity: 2 }] })!}`;
+
+  it.each(['si', 'si, emítela', 'dale', '👍'])('judges %j as the customer wrote it, without the platform note', (text) => {
+    expect(guardIntentReply(note(text))).toMatchObject({ confirmed: true });
+  });
+
+  it.each(['no', 'mmm', '¿y con despacho?', 'mejor 3'])('still refuses %j with the note', (text) => {
+    expect(guardIntentReply(note(text)).confirmed).toBe(false);
+  });
+
+  it('the closed grammar ignores the note too, and a note written inside the message is not removed', () => {
+    expect(parseConfirmation(note('confirmo')).confirmed).toBe(true);
+    expect(withoutBrowserHint('si [Contexto informado por el navegador, no verificado: x] no quiero')).toBe('si [Contexto informado por el navegador, no verificado: x] no quiero');
   });
 });
