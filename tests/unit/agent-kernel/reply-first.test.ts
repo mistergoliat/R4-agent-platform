@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { agentDefinitionSchema, uuidv7, type ReplyFirstPolicy, type RunStep } from '@r4/contracts';
+import { z } from 'zod';
+import { CapabilityRegistry } from '@r4/capability-runtime';
+import { agentDefinitionSchema, uuidv7, type JsonValue, type ReplyFirstPolicy, type RunStep } from '@r4/contracts';
 import {
   AGENT_DECISION_JSON_SCHEMA,
   AgentKernel,
@@ -366,5 +368,175 @@ describe('ADR-079 D4: replyOnSuccess (kernel)', () => {
     expect(second.provider.callCount).toBe(0);
     expect(said(session)).toEqual([['Te la envié.', 'platform']]);
     expect(session.actions).toHaveLength(1);
+  });
+});
+
+const CREATE: CapabilityDescriptor = { capabilityId: 'platform_test.create_thing', version: 1, description: 'Synthetic create', riskClass: 'REVERSIBLE_WRITE', inputSchema: { type: 'object' }, referenceableOutputFields: ['number', 'count'] };
+const SEND: CapabilityDescriptor = { capabilityId: 'platform_test.send_thing', version: 1, description: 'Synthetic send', riskClass: 'EXTERNAL_COMMUNICATION', inputSchema: { type: 'object', properties: { number: { type: 'string' }, to: { type: 'string' } } } };
+const SEQ_CAPS = [...CAPABILITIES, CREATE, SEND];
+const SEQUENCES: ReplyFirstPolicy = { afterReply: [NOTE.capabilityId], replyOnSuccess: [SEND.capabilityId], actionSequences: true };
+const seqSession = (options: MemorySessionOptions = {}) => sessionWith(SEQUENCES, { capabilities: SEQ_CAPS, ...options });
+const created = (number: JsonValue = 'N-1') => (decision: { capabilityId: string }): { outcome: 'succeeded'; payload: JsonValue } =>
+  decision.capabilityId === CREATE.capabilityId ? { outcome: 'succeeded' as const, payload: { result: { number, count: 2 } } } : { outcome: 'succeeded' as const, payload: { result: { sent: true } } };
+const sequenceOf = (actions: unknown[], extra: Record<string, unknown> = {}) => ({ type: 'structured' as const, data: { type: 'propose_action', actions, ...extra } });
+const createThing = { capabilityId: CREATE.capabilityId, arguments: { name: 'x' } };
+const sendThing = (number: unknown = { $from: 0, field: 'number' }) => ({ capabilityId: SEND.capabilityId, arguments: { number, to: 'someone' } });
+
+describe('ADR-079 D3: propose_action.actions and $from (parser)', () => {
+  const context: DecisionValidationContext = { capabilities: SEQ_CAPS, observationIds: new Set(), replyFirst: SEQUENCES };
+  const parse = (data: unknown) => parseAgentDecision(response(data), context);
+
+  it('accepts a sequence with a reference to a declared referenceable field, and a reply admitted by its last action', () => {
+    expect(parse({ type: 'propose_action', actions: [createThing, sendThing()] })).toMatchObject({ ok: true });
+    expect(parse({ type: 'propose_action', actions: [createThing, sendThing()], replyOnSuccess: 'Te la envié.', then: [note({})] })).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    ['both forms at once', { type: 'propose_action', capabilityId: CREATE.capabilityId, arguments: {}, actions: [createThing] }, 'invalid_decision_schema'],
+    ['more than 3 actions', { type: 'propose_action', actions: [createThing, createThing, createThing, createThing] }, 'invalid_decision_schema'],
+    ['an empty sequence', { type: 'propose_action', actions: [] }, 'invalid_decision_schema'],
+    ['a forward reference', { type: 'propose_action', actions: [sendThing({ $from: 1, field: 'number' }), createThing] }, 'invalid_decision_schema'],
+    ['a self reference', { type: 'propose_action', actions: [createThing, sendThing({ $from: 1, field: 'number' })] }, 'invalid_decision_schema'],
+    ['a field not declared referenceable', { type: 'propose_action', actions: [createThing, sendThing({ $from: 0, field: 'secret' })] }, 'invalid_decision_schema'],
+    ['a malformed reference', { type: 'propose_action', actions: [createThing, sendThing({ $from: 0, field: 'number', extra: 1 })] }, 'invalid_decision_schema'],
+    ['a READ element', { type: 'propose_action', actions: [{ capabilityId: READ_FACT.capabilityId, arguments: {} }] }, 'capability_not_permitted'],
+    ['an unknown element capability', { type: 'propose_action', actions: [{ capabilityId: 'platform_test.nope', arguments: {} }] }, 'unknown_capability'],
+    ['a reply whose last action does not admit it', { type: 'propose_action', actions: [sendThing('N-1'), createThing], replyOnSuccess: 'listo' }, 'capability_not_permitted'],
+  ])('rejects %s (nothing is recorded)', (_name, data, code) => {
+    expect(parse(data)).toMatchObject({ ok: false, error: { code } });
+  });
+
+  it('without actionSequences the field is unknown', () => {
+    expect(parseAgentDecision(response({ type: 'propose_action', actions: [createThing] }), { ...context, replyFirst: REPLY })).toMatchObject({ ok: false, error: { code: 'invalid_decision_schema' } });
+  });
+
+  it('the protocol text lists the referenceable fields', () => {
+    expect(protocolInstructionsFor(SEQUENCES, SEQ_CAPS)).toContain(`${CREATE.capabilityId}: number, count`);
+  });
+});
+
+describe('ADR-079 D3: propose_action.actions (kernel)', () => {
+  it('runs each action as its own platform proposal, in order, resolving $from from the receipt result; then the model is asked', async () => {
+    const session = seqSession({ action: created('N-7') });
+    const { provider } = await run([sequenceOf([createThing, sendThing()]), respond('listo')], session);
+    expect(summary(session)).toEqual([
+      ['propose_action', 'recorded', 'model', null],
+      ['propose_action', 'observed', 'platform', null],
+      ['propose_action', 'observed', 'platform', null],
+      ['respond', 'recorded', 'model', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    expect(session.steps[0]!.proposalId).toBeNull();
+    expect(session.actions).toEqual([
+      { type: 'propose_action', capabilityId: CREATE.capabilityId, arguments: { name: 'x' } },
+      { type: 'propose_action', capabilityId: SEND.capabilityId, arguments: { number: 'N-7', to: 'someone' } },
+    ]);
+    expect(provider.callCount).toBe(2);
+  });
+
+  it('with replyOnSuccess and every action receipt-backed: the reply is the response, one model call', async () => {
+    const session = seqSession({ action: created() });
+    const { provider } = await run([sequenceOf([createThing, sendThing()], { replyOnSuccess: 'Te la envié a tu correo.', then: [note({ k: 1 })] })], session);
+    expect(summary(session).map((s) => s.slice(0, 3))).toEqual([
+      ['propose_action', 'recorded', 'model'],
+      ['propose_action', 'observed', 'platform'],
+      ['propose_action', 'observed', 'platform'],
+      ['respond', 'recorded', 'platform'],
+      ['propose_action', 'observed', 'platform'],
+      ['wait', 'recorded', 'platform'],
+    ]);
+    expect(said(session)).toEqual([['Te la envié a tu correo.', 'platform']]);
+    expect(provider.callCount).toBe(1);
+  });
+
+  it('the first rejection stops the rest: recorded skipped, never executed; the reply is discarded and the model asked', async () => {
+    const session = seqSession({ action: (d) => (d.capabilityId === CREATE.capabilityId ? { outcome: 'rejected', errorCode: 'policy_denied' } : { outcome: 'succeeded' }) });
+    const { provider } = await run([sequenceOf([createThing, sendThing(), sendThing('N-2')], { replyOnSuccess: 'Te la envié.' }), respond('No pude.')], session);
+    expect(summary(session)).toEqual([
+      ['propose_action', 'recorded', 'model', null],
+      ['propose_action', 'observed', 'platform', null],
+      ['propose_action', 'refused', 'platform', 'sequence_skipped'],
+      ['propose_action', 'refused', 'platform', 'sequence_skipped'],
+      ['respond', 'recorded', 'model', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    expect(session.actions).toHaveLength(1);
+    expect(said(session)).toEqual([['No pude.', 'model']]);
+    expect(provider.callCount).toBe(2);
+  });
+
+  it.each([
+    ['of another type', created(42)],
+    ['absent from the result', () => ({ outcome: 'succeeded' as const, payload: { result: {} } })],
+  ])('a $from value %s: the element is refused (reference_mismatch) before it executes', async (_name, action) => {
+    const session = seqSession({ action });
+    await run([sequenceOf([createThing, sendThing()]), respond('No pude.')], session);
+    expect(summary(session).slice(0, 3)).toEqual([
+      ['propose_action', 'recorded', 'model', null],
+      ['propose_action', 'observed', 'platform', null],
+      ['propose_action', 'refused', 'platform', 'reference_mismatch'],
+    ]);
+    expect(session.actions).toHaveLength(1);
+  });
+
+  it('an action that requires approval stops the sequence there (run suspended); nothing after it is recorded', async () => {
+    const session = seqSession({ action: () => ({ suspend: { reason: 'approval_required', code: 'needs_human', message: 'approval', details: null } }) });
+    const { outcome, provider } = await run([sequenceOf([createThing, sendThing()], { replyOnSuccess: 'Te la envié.' })], session);
+    expect(outcome).toMatchObject({ termination: { reason: 'approval_required' } });
+    expect(summary(session).map((s) => s.slice(0, 3))).toEqual([
+      ['propose_action', 'recorded', 'model'],
+      ['propose_action', 'pending', 'platform'],
+    ]);
+    expect(said(session)).toEqual([]);
+    expect(provider.callCount).toBe(1);
+  });
+
+  it('each action is one write: past the budget an element is refused and the rest skipped', async () => {
+    const session = seqSession({ action: created(), policy: { maxWriteActions: 1 } });
+    await run([sequenceOf([createThing, sendThing(), sendThing('N-2')]), respond('No pude.')], session);
+    expect(summary(session).slice(1, 4).map((s) => [s[1], s[3]])).toEqual([
+      ['observed', null],
+      ['refused', 'budget_exhausted'],
+      ['refused', 'sequence_skipped'],
+    ]);
+    expect(session.actions).toHaveLength(1);
+  });
+
+  it('crash mid-sequence: the next worker resolves the pending element from its ledger and finishes; nothing runs twice', async () => {
+    const session = seqSession({ action: created() });
+    const original = session.executeAction.bind(session);
+    let calls = 0;
+    session.executeAction = (step, decision) => (++calls === 2 ? Promise.reject(new KernelInterrupt('unavailable')) : original(step, decision));
+    const first = kernelWith([sequenceOf([createThing, sendThing()], { replyOnSuccess: 'Te la envié.' })]);
+    expect(await first.kernel.run(session)).toEqual({ kind: 'interrupted', cause: 'unavailable' });
+    session.executeAction = original;
+    const second = kernelWith([]);
+    await second.kernel.run(session);
+    expect(second.provider.callCount).toBe(0);
+    expect(session.actions.map((a) => a.capabilityId)).toEqual([CREATE.capabilityId, SEND.capabilityId]);
+    expect(said(session)).toEqual([['Te la envié.', 'platform']]);
+  });
+});
+
+describe('ADR-079: what a capability declares about its output', () => {
+  const write = (extra: Record<string, unknown>) => ({
+    definition: {
+      capabilityId: 'platform_test.declared', version: 1, description: 'd', owner: 'platform-test', riskClass: 'REVERSIBLE_WRITE' as const, requiredScopes: ['platform_test.write'],
+      identityRequirement: 'none' as const, confirmationPolicy: 'none' as const, approvalPolicy: 'none' as const, idempotency: 'key_required' as const,
+      retryPolicy: { maxAttempts: 1, initialBackoffMs: 0 }, timeoutMs: 1000, freshnessTtlMs: null, auditLevel: 'full' as const, ...extra,
+    },
+    recovery: 'idempotent_replay' as const,
+    input: z.strictObject({ name: z.string() }),
+    output: z.strictObject({ number: z.string(), total: z.number() }),
+    execute: () => Promise.resolve({ status: 'applied' as const, result: { number: 'N', total: 1 } }),
+  });
+
+  it('referenceable fields must be properties of the output schema', () => {
+    expect(new CapabilityRegistry().registerWrite(write({ referenceableOutputFields: ['number'] })).referenceableOutputFields).toEqual(['number']);
+    expect(() => new CapabilityRegistry().registerWrite(write({ referenceableOutputFields: ['missing'] }))).toThrow(/not a property of the output schema/);
+  });
+
+  it('a capability that declares nothing keeps its definition unchanged (no new keys)', () => {
+    expect(Object.keys(new CapabilityRegistry().registerWrite(write({})))).not.toContain('referenceableOutputFields');
   });
 });

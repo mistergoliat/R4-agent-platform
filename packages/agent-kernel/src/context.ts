@@ -1,5 +1,10 @@
 import {
+  isOutputReferenceLike,
   isSingleActionDecision,
+  outputReferenceSchema,
+  schemaPropertyOf,
+  type JsonValue,
+  type ProposeActionSequenceDecision,
   type ActionElement,
   type AgentDefinition,
   type AgentRun,
@@ -20,6 +25,8 @@ export interface CapabilityDescriptor {
   readonly description: string;
   readonly riskClass: RiskClass;
   readonly inputSchema: Readonly<Record<string, unknown>>;
+  /** (ADR-079 D3) Output fields a later action of a sequence may reference (`$from`), as the owner declared them. */
+  readonly referenceableOutputFields?: readonly string[];
 }
 
 /**
@@ -91,7 +98,8 @@ export interface ExecutionState {
 
 /** Why the platform records an action it runs for a recorded decision as rejected, without executing it. */
 export interface PlatformRejection {
-  readonly code: 'budget_exhausted';
+  /** budget_exhausted: no write left · sequence_skipped: an earlier action of the sequence did not succeed · reference_mismatch: a `$from` value is absent or does not fit. */
+  readonly code: 'budget_exhausted' | 'sequence_skipped' | 'reference_mismatch';
   readonly message: string;
 }
 
@@ -142,7 +150,7 @@ export function buildExecutionState(input: ExecutionStateInput): ExecutionState 
     last && last.outcome === 'pending' && last.decision?.type === 'read_capability' ? { step: last, decision: last.decision } : null;
   const pendingAction =
     last && last.outcome === 'pending' && isSingleActionDecision(last.decision) ? { step: last, decision: last.decision } : (input.carriedAction ?? null);
-  const owed = last && last.outcome !== 'pending' ? platformContinuation(steps, input.observations, { limits, usage }) : NOTHING_OWED;
+  const owed = last && last.outcome !== 'pending' ? platformContinuation(steps, input.observations, input.capabilities, { limits, usage }) : NOTHING_OWED;
 
   return {
     context: {
@@ -179,7 +187,7 @@ type PlanItem = { readonly kind: 'action'; readonly element: ActionElement } | {
  * response, the response that closes it. Every platform step has a fixed
  * place (anchor + position), so the walk is the idempotency rule.
  */
-function platformContinuation(steps: readonly RunStep[], observations: readonly Observation[], budget: { limits: ExecutionLimits; usage: ExecutionUsage }): Owed {
+function platformContinuation(steps: readonly RunStep[], observations: readonly Observation[], capabilities: readonly CapabilityDescriptor[], budget: { limits: ExecutionLimits; usage: ExecutionUsage }): Owed {
   const last = steps.at(-1)!;
   // Without an ADR-079 decision this is exactly R4-J1E-R2.2: a recorded respond as the last step closes the turn.
   const plain: Owed = last.outcome === 'recorded' && last.decision?.type === 'respond' ? { turnResponse: { step: last }, platformStep: null } : NOTHING_OWED;
@@ -199,6 +207,10 @@ function platformContinuation(steps: readonly RunStep[], observations: readonly 
   if (isSingleActionDecision(decision) && decision.replyOnSuccess !== undefined && anchor.outcome === 'observed') {
     if (!succeeded(anchor, observations)) return NOTHING_OWED;
     return walk(anchor, tail, [{ kind: 'respond', content: decision.replyOnSuccess }, ...(decision.then ?? []).map((element) => ({ kind: 'action', element }) as const)], null, budget);
+  }
+  // D3: a recorded sequence — each element its own proposal at its place, in order.
+  if (decision?.type === 'propose_action' && 'actions' in decision && anchor.outcome === 'recorded') {
+    return sequenceContinuation(anchor, decision, tail, observations, capabilities, budget);
   }
   // D4 (handoff, consultation): the Temporal Runtime records the reply atomically with the request; it closes as a respond.
   return plain;
@@ -244,4 +256,91 @@ export function visibleCapabilities(context: ExecutionContext): CapabilityDescri
 function succeeded(step: RunStep, observations: readonly Observation[]): boolean {
   const observation = step.outcome === 'observed' ? observations.find((o) => o.observationId === step.observationId) : undefined;
   return observation?.outcome === 'succeeded' && observation.source.kind === 'action' && observation.source.receiptId !== null;
+}
+
+/**
+ * (ADR-079 D3) The element owed next, or what follows the sequence. The first
+ * element that does not succeed (rejected, failed, refused) stops the rest:
+ * each is still recorded, refused `sequence_skipped`, never executed. `$from`
+ * arguments are resolved from the validated output (receipt result) of the
+ * element they name; an absent field or a value whose JSON type the target's
+ * input schema does not admit refuses the element before it executes. When
+ * every action succeeded, the sequence's reply (and its `then`) follows.
+ */
+function sequenceContinuation(
+  anchor: RunStep,
+  decision: ProposeActionSequenceDecision,
+  tail: readonly RunStep[],
+  observations: readonly Observation[],
+  capabilities: readonly CapabilityDescriptor[],
+  budget: { limits: ExecutionLimits; usage: ExecutionUsage },
+): Owed {
+  let stopped: number | null = null;
+  for (const [index, element] of decision.actions.entries()) {
+    const done = tail[index];
+    if (done) {
+      if (stopped === null && !succeeded(done, observations)) stopped = index;
+      continue;
+    }
+    const owed = (rejection: PlatformRejection | null, proposal = proposalOf(element)): Owed => ({ turnResponse: null, platformStep: { kind: 'action', source: anchor, decision: proposal, rejection } });
+    if (stopped !== null) return owed({ code: 'sequence_skipped', message: `actions[${stopped}] did not succeed; actions[${index}] was not executed` });
+    const exhausted = checkBeforeWrite(budget.limits, budget.usage);
+    if (exhausted) return owed({ code: 'budget_exhausted', message: `${exhausted.dimension} reached (${exhausted.used}/${exhausted.limit}); the action was not executed` });
+    const resolved = resolveReferences(element, index, tail, observations, capabilities);
+    return 'rejection' in resolved ? owed(resolved.rejection) : owed(null, resolved.proposal);
+  }
+  if (stopped !== null || decision.replyOnSuccess === undefined) return NOTHING_OWED;
+  const items: PlanItem[] = [{ kind: 'respond', content: decision.replyOnSuccess }, ...(decision.then ?? []).map((element) => ({ kind: 'action', element }) as const)];
+  return walk(anchor, tail.slice(decision.actions.length), items, null, budget);
+}
+
+function resolveReferences(
+  element: ActionElement,
+  index: number,
+  tail: readonly RunStep[],
+  observations: readonly Observation[],
+  capabilities: readonly CapabilityDescriptor[],
+): { readonly proposal: ProposeActionDecision } | { readonly rejection: PlatformRejection } {
+  const target = capabilities.find((c) => c.capabilityId === element.capabilityId);
+  const resolved: Record<string, JsonValue> = {};
+  for (const [name, value] of Object.entries(element.arguments)) {
+    if (!isOutputReferenceLike(value)) {
+      resolved[name] = value;
+      continue;
+    }
+    const reference = outputReferenceSchema.safeParse(value);
+    const source = reference.success && reference.data.$from < index ? tail[reference.data.$from] : undefined;
+    const observation = source ? observations.find((o) => o.observationId === source.observationId) : undefined;
+    const field = reference.success ? resultFieldOf(observation, reference.data.field) : undefined;
+    if (field === undefined) return { rejection: { code: 'reference_mismatch', message: `actions[${index}].arguments.${name}: the referenced output field is absent` } };
+    const expected = target ? schemaPropertyOf(target.inputSchema, name)?.type : undefined;
+    if (!jsonTypeAdmits(expected, field)) return { rejection: { code: 'reference_mismatch', message: `actions[${index}].arguments.${name}: the referenced value is not of the type the capability expects` } };
+    resolved[name] = field;
+  }
+  return { proposal: proposalOf({ ...element, arguments: resolved }) };
+}
+
+/** A top-level field of an action's validated output (its receipt result), as recorded in the observation. */
+function resultFieldOf(observation: Observation | undefined, field: string): JsonValue | undefined {
+  const payload = observation?.payload;
+  if (payload === null || payload === undefined || typeof payload !== 'object' || Array.isArray(payload)) return undefined;
+  const result = payload.result;
+  if (result === null || result === undefined || typeof result !== 'object' || Array.isArray(result) || !Object.hasOwn(result, field)) return undefined;
+  return result[field];
+}
+
+/** Whether a JSON value is of a JSON Schema `type` (string or list); no declared type admits anything. */
+function jsonTypeAdmits(type: unknown, value: JsonValue): boolean {
+  if (type === undefined) return true;
+  const types = Array.isArray(type) ? type : [type];
+  return types.some((t) =>
+    t === 'string' ? typeof value === 'string'
+      : t === 'number' ? typeof value === 'number'
+        : t === 'integer' ? Number.isInteger(value)
+          : t === 'boolean' ? typeof value === 'boolean'
+            : t === 'null' ? value === null
+              : t === 'array' ? Array.isArray(value)
+                : t === 'object' ? value !== null && typeof value === 'object' && !Array.isArray(value)
+                  : false,
+  );
 }

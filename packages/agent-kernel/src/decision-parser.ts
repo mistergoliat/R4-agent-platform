@@ -4,10 +4,12 @@ import {
   decisionFeaturesOf,
   decisionMemberSchema,
   isOutputReferenceLike,
+  outputReferenceSchema,
   type ActionElement,
   type AgentDecision,
   type AgentDecisionType,
   type DecisionErrorCode,
+  type ProposeActionSequenceDecision,
   type ReplyFirstPolicy,
 } from '@r4/contracts';
 import type { ModelResponse } from '@r4/model-gateway';
@@ -89,7 +91,7 @@ function semanticError(decision: AgentDecision, context: DecisionValidationConte
       return null;
     }
     case 'propose_action': {
-      if (!('capabilityId' in decision)) return error('invalid_decision_schema', 'action sequences are not enabled for this agent');
+      if (!('capabilityId' in decision)) return sequenceError(decision, context);
       // Structure only: whether the action may execute is the Policy Engine's decision, not the kernel's.
       return writeError(decision, context, 'the proposed capability is not available to this run') ?? replyError(decision, decision.capabilityId, context) ?? thenError(decision.then, context);
     }
@@ -128,6 +130,33 @@ function writeError(element: ActionElement, context: DecisionValidationContext, 
   return null;
 }
 
+
+
+/**
+ * (ADR-079 D3) A sequence: every element a proposable write; a `$from`
+ * argument names an EARLIER element and an output field that element's
+ * capability declares referenceable; a reply only if the last element admits
+ * one. Whether a resolved value fits is checked when the platform reaches
+ * the element (before it executes).
+ */
+function sequenceError(decision: ProposeActionSequenceDecision, context: DecisionValidationContext): DecisionError | null {
+  for (const [index, element] of decision.actions.entries()) {
+    const failed = writeError(element, context, 'a proposed capability is not available to this run');
+    if (failed) return failed;
+    for (const [name, value] of Object.entries(element.arguments)) {
+      if (!isOutputReferenceLike(value)) continue;
+      const reference = outputReferenceSchema.safeParse(value);
+      if (!reference.success) return error('invalid_decision_schema', `actions[${index}].arguments.${name}: a reference is exactly {"$from": <earlier index>, "field": "<name>"}`);
+      const { $from, field } = reference.data;
+      if ($from >= index) return error('invalid_decision_schema', `actions[${index}].arguments.${name}: "$from" must name an earlier action`);
+      const source = context.capabilities.find((c) => c.capabilityId === decision.actions[$from]!.capabilityId);
+      if (!source?.referenceableOutputFields?.includes(field)) {
+        return error('invalid_decision_schema', `actions[${index}].arguments.${name}: ${field} is not a referenceable output of ${decision.actions[$from]!.capabilityId}`);
+      }
+    }
+  }
+  return replyError(decision, decision.actions.at(-1)!.capabilityId, context) ?? thenError(decision.then, context);
+}
 
 /**
  * (ADR-079 D4) A proposal's `replyOnSuccess` only for a capability the

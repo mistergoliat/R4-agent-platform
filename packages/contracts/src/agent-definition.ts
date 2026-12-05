@@ -67,17 +67,23 @@ export const evaluationProfileSchema = z.strictObject({
  *   brings. Declaring it (even empty) also lets `request_handoff` and
  *   `request_consultation` carry one. A proposal with a reply may carry
  *   `then` too (with `afterReply`).
+ * - actionSequences (D3): `propose_action` may carry `actions` (at most 3, in
+ *   order, each its own governed proposal and one write); an argument may be
+ *   `{"$from": i, "field": "…"}`, an output field capability i declares
+ *   referenceable. The first rejection or failure stops the rest (recorded
+ *   skipped); an approval stops the sequence there.
  */
 export const replyFirstPolicySchema = z.strictObject({
   afterReply: uniqueArray(capabilityIdSchema).min(1).max(32).optional(),
   replyOnSuccess: uniqueArray(capabilityIdSchema).max(32).optional(),
+  actionSequences: z.literal(true).optional(),
 });
 export type ReplyFirstPolicy = z.infer<typeof replyFirstPolicySchema>;
 
 /** The decision-protocol features a definition's `replyFirst` enables (none without it). */
 export function decisionFeaturesOf(policy: ReplyFirstPolicy | undefined): DecisionProtocolFeatures {
   if (!policy) return NO_DECISION_FEATURES;
-  return { then: policy.afterReply !== undefined, replyOnSuccess: policy.replyOnSuccess !== undefined, actions: false, replyWith: false };
+  return { then: policy.afterReply !== undefined, replyOnSuccess: policy.replyOnSuccess !== undefined, actions: policy.actionSequences === true, replyWith: false };
 }
 
 /**

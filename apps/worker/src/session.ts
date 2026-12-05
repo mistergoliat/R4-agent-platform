@@ -1,6 +1,7 @@
 import {
   PlatformError,
   type AgentTask,
+  type CapabilityDefinition,
   type ContextComposition,
   type Clock,
   type IdGenerator,
@@ -357,13 +358,15 @@ function compileCompleted(base: Record<string, unknown>, snapshotId: string, reu
   };
 }
 
-function toDescriptor(definition: { capabilityId: string; version: number; description: string; riskClass: CapabilityDescriptor['riskClass']; inputSchema: Record<string, unknown> }): CapabilityDescriptor {
+function toDescriptor(definition: CapabilityDefinition): CapabilityDescriptor {
   return {
     capabilityId: definition.capabilityId,
     version: definition.version,
     description: definition.description,
     riskClass: definition.riskClass,
     inputSchema: definition.inputSchema,
+    // ADR-079: what the owner declared about its output, only when it declared it.
+    ...(definition.referenceableOutputFields ? { referenceableOutputFields: definition.referenceableOutputFields } : {}),
   };
 }
 

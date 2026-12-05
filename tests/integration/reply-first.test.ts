@@ -90,7 +90,7 @@ class AnswerLostActions extends ActionRuntime {
 }
 
 /** Worker A: real runtimes; it may die at an injected point (a session call or an attempt's answer). */
-async function dyingWorker(options: { script: FakeModelScript; wrap?: (session: KernelSession) => KernelSession; loseAnswer?: boolean }) {
+async function dyingWorker(options: { script: FakeModelScript; wrap?: (session: KernelSession) => KernelSession; loseAnswer?: boolean; capabilities?: CapabilityRegistry }) {
   const pool: Pool = openPool(db.url);
   const logger = createSilentLogger();
   const ids = uuidV7Generator();
@@ -106,7 +106,7 @@ async function dyingWorker(options: { script: FakeModelScript; wrap?: (session: 
   const durable = new DurableKernelSession({
     lease: claim.lease, execution, temporal, actions,
     agents: new AgentRegistry({ store: new PostgresAgentDefinitionStore(pool), clock: systemClock, logger }),
-    capabilities: actionCapabilities(pool), observations: new PostgresObservationStore(pool), policy: { ...TEST_POLICY, ...WRITES }, ids, clock: systemClock, logger,
+    capabilities: options.capabilities ?? actionCapabilities(pool), observations: new PostgresObservationStore(pool), policy: { ...TEST_POLICY, ...WRITES }, ids, clock: systemClock, logger,
   });
   const outcome: KernelOutcome = await kernel.run(options.wrap ? options.wrap(durable) : durable, { workerId: 'worker-a' });
   await pool.end();
@@ -277,3 +277,89 @@ describe('ADR-079 D4: replyOnSuccess against PostgreSQL', () => {
     expect((await platform.pool.query('select 1 from human_requests where task_id = $1', [taskId])).rowCount).toBe(0);
   });
 });
+
+describe('ADR-079 D3: propose_action.actions against PostgreSQL', () => {
+  const referenceable = (pool: Pool) => actionCapabilities(pool, { referenceableOutputFields: ['value', 'version'] });
+  const sequence = (actions: unknown[], extra: JsonObject = {}): FakeModelStep => ({ type: 'structured', data: { type: 'propose_action', actions, ...extra } });
+
+  it('each action its own governed proposal, in order; $from filled from the first receipt; then the model', async () => {
+    const taskId = await createTask('d3-happy');
+    const w = await worker({ capabilities: referenceable(platform.pool), script: [sequence([set('d3-a', 'v-1'), { capabilityId: SET_TEST_RECORD_ID, arguments: { recordKey: 'd3-b', value: { $from: 0, field: 'value' } } }]), respond('listo')] });
+    await runToEnd(w);
+    expect(w.provider.callCount).toBe(2);
+    expect(await stepSummary(taskId)).toEqual([
+      ['propose_action', 'recorded', 'model', null],
+      ['propose_action', 'observed', 'platform', null],
+      ['propose_action', 'observed', 'platform', null],
+      ['respond', 'recorded', 'model', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    expect(await testRecord(platform.pool, 'd3-b')).toMatchObject({ value: 'v-1', writeCount: 1 });
+    const ledger = await ledgerOf(platform.pool, taskId);
+    expect(ledger.proposals.map((p) => p.arguments)).toEqual([{ recordKey: 'd3-a', value: 'v-1' }, { recordKey: 'd3-b', value: 'v-1' }]);
+  });
+
+  it('with a reply: every action receipt-backed → the reply is the response; one model call', async () => {
+    const taskId = await createTask('d3-reply');
+    const w = await worker({ capabilities: referenceable(platform.pool), script: [sequence([set('d3-c', 'x'), set('d3-d', 'y')], { replyOnSuccess: 'Quedaron los dos.' }), respond('never asked')] });
+    await runToEnd(w);
+    expect(w.provider.callCount).toBe(1);
+    expect((await stepSummary(taskId)).map((s) => s.slice(0, 3))).toEqual([
+      ['propose_action', 'recorded', 'model'],
+      ['propose_action', 'observed', 'platform'],
+      ['propose_action', 'observed', 'platform'],
+      ['respond', 'recorded', 'platform'],
+      ['wait', 'recorded', 'platform'],
+    ]);
+  });
+
+  it('a type mismatch refuses the element before it executes; a rejection stops the rest (skipped)', async () => {
+    const taskId = await createTask('d3-stop');
+    const w = await worker({
+      capabilities: referenceable(platform.pool),
+      script: [sequence([set('d3-e', 'x'), { capabilityId: SET_TEST_RECORD_ID, arguments: { recordKey: 'd3-f', value: { $from: 0, field: 'version' } } }, set('d3-g', 'z')], { replyOnSuccess: 'Listo.' }), respond('No se pudo.')],
+    });
+    await runToEnd(w);
+    expect(await stepSummary(taskId)).toEqual([
+      ['propose_action', 'recorded', 'model', null],
+      ['propose_action', 'observed', 'platform', null],
+      ['propose_action', 'refused', 'platform', 'reference_mismatch'],
+      ['propose_action', 'refused', 'platform', 'sequence_skipped'],
+      ['respond', 'recorded', 'model', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    expect(await testRecord(platform.pool, 'd3-f')).toBeNull();
+    expect(await testRecord(platform.pool, 'd3-g')).toBeNull();
+    expect((await ledgerOf(platform.pool, taskId)).proposals).toHaveLength(1);
+  });
+
+  it('crash after the first action took effect: the next owner recovers it from the ledger (once) and finishes the sequence', async () => {
+    const taskId = await createTask('d3-crash');
+    const a = await dyingWorker({
+      loseAnswer: true,
+      capabilities: referenceable(openPoolFor()),
+      script: [sequence([set('d3-h', 'v-9'), { capabilityId: SET_TEST_RECORD_ID, arguments: { recordKey: 'd3-i', value: { $from: 0, field: 'value' } } }], { replyOnSuccess: 'Quedaron.' })],
+    });
+    expect(a.outcome).toEqual({ kind: 'interrupted', cause: 'lease_lost' });
+    await expireLease(platform.pool, taskId);
+    const b = await worker({ capabilities: referenceable(platform.pool), script: [] });
+    await runToEnd(b);
+    expect(b.provider.callCount).toBe(0);
+    expect(await testRecord(platform.pool, 'd3-h')).toMatchObject({ value: 'v-9', writeCount: 1 });
+    expect(await testRecord(platform.pool, 'd3-i')).toMatchObject({ value: 'v-9', writeCount: 1 });
+    expect((await stepSummary(taskId)).map((s) => s.slice(0, 3))).toEqual([
+      ['propose_action', 'recorded', 'model'],
+      ['propose_action', 'observed', 'platform'],
+      ['propose_action', 'observed', 'platform'],
+      ['respond', 'recorded', 'platform'],
+      ['wait', 'recorded', 'platform'],
+    ]);
+  });
+});
+
+/** A pool for capability handlers of a dying worker (closed with the test). */
+function openPoolFor(): Pool {
+  const pool = openPool(db.url);
+  cleanups.push(() => pool.end());
+  return pool;
+}

@@ -47,6 +47,9 @@ export type WriteRecoveryStrategy = z.infer<typeof writeRecoveryStrategySchema>;
 /** A JSON Schema document, as exposed to models and external consumers. */
 export const jsonSchemaDocumentSchema = z.record(z.string(), z.unknown());
 
+/** A top-level output field name (ADR-079). */
+const OUTPUT_FIELD = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
 export const capabilityDefinitionSchema = z
   .strictObject({
     capabilityId: capabilityIdSchema,
@@ -78,6 +81,12 @@ export const capabilityDefinitionSchema = z
     outputSchema: jsonSchemaDocumentSchema,
     /** (R4-D) Declared only by write capabilities registered with write handlers. */
     writeRecovery: writeRecoveryStrategySchema.optional(),
+    /**
+     * (ADR-079 D3) Top-level output fields a later action of the same
+     * `propose_action` sequence may take as an argument (`$from`). Declared by
+     * the owner; each must be a property of `outputSchema`.
+     */
+    referenceableOutputFields: uniqueArray(z.string().regex(OUTPUT_FIELD)).min(1).max(16).optional(),
   })
   .superRefine((definition, ctx) => {
     // Blind retries of writes are forbidden: a retried non-read must be keyed.
@@ -104,6 +113,9 @@ export const capabilityDefinitionSchema = z
     }
     if (definition.writeRecovery !== undefined && definition.idempotency !== 'key_required') {
       ctx.addIssue({ code: 'custom', path: ['writeRecovery'], message: 'a write recovery strategy requires idempotency "key_required" (execution keys)' });
+    }
+    for (const field of definition.referenceableOutputFields ?? []) {
+      if (schemaPropertyOf(definition.outputSchema, field) === undefined) ctx.addIssue({ code: 'custom', path: ['referenceableOutputFields'], message: `${field} is not a property of the output schema` });
     }
   });
 export type CapabilityDefinition = z.infer<typeof capabilityDefinitionSchema>;
@@ -180,3 +192,11 @@ export const CAPABILITY_FAILURE_CODES = [
 ] as const;
 export type CapabilityRejectionCode = (typeof CAPABILITY_REJECTION_CODES)[number];
 export type CapabilityFailureCode = (typeof CAPABILITY_FAILURE_CODES)[number];
+
+/** (ADR-079) The JSON Schema of one top-level property of an object schema (input or output), if it declares it. */
+export function schemaPropertyOf(schema: Readonly<Record<string, unknown>>, field: string): Readonly<Record<string, unknown>> | undefined {
+  const properties = schema.properties;
+  if (properties === null || typeof properties !== 'object' || !Object.hasOwn(properties, field)) return undefined;
+  const property = (properties as Record<string, unknown>)[field];
+  return property !== null && typeof property === 'object' ? (property as Record<string, unknown>) : undefined;
+}

@@ -10,7 +10,7 @@ import {
   type ReplyFirstPolicy,
 } from '@r4/contracts';
 import type { ModelRequest } from '@r4/model-gateway';
-import type { ExecutionContext } from './context.js';
+import type { CapabilityDescriptor, ExecutionContext } from './context.js';
 
 /**
  * Name/version of the decision protocol the model is asked to follow.
@@ -68,12 +68,17 @@ export function agentDecisionJsonSchemaFor(features: DecisionProtocolFeatures): 
  * declares, naming exactly what it admits. Without `replyFirst` it IS
  * `PROTOCOL_INSTRUCTIONS`, unchanged.
  */
-export function protocolInstructionsFor(policy: ReplyFirstPolicy | undefined): string {
+export function protocolInstructionsFor(policy: ReplyFirstPolicy | undefined, capabilities: readonly CapabilityDescriptor[] = []): string {
   if (!policy) return PROTOCOL_INSTRUCTIONS;
   const lines = [PROTOCOL_INSTRUCTIONS];
   if (policy.afterReply) {
     lines.push(
       `- respond may carry "then": [{"capabilityId":"<id>","arguments":{...},"evidenceRefs":[]}] (at most ${MAX_DECISION_ACTIONS}; literal arguments). After the text is sent the platform performs each one as a governed proposal, in order, and then ends the turn: their outcomes arrive as observations in your next turn, never in this reply, so the text must not depend on them. Only these capabilities may go in "then": ${policy.afterReply.join(', ')}.`,
+    );
+  }
+  if (policy.actionSequences) {
+    lines.push(
+      `- propose_action may carry "actions": [{"capabilityId":"<id>","arguments":{...},"evidenceRefs":[]}] (at most ${MAX_DECISION_ACTIONS}) instead of "capabilityId"/"arguments": the platform proposes them in order, each governed on its own and counted as one write. The first one denied, rejected or failed stops the rest (they are not executed); one that needs approval stops the sequence there. An argument may be {"$from": <index of an earlier action>, "field": "<output field>"}: the platform fills it from that action's result, only for the output fields listed as referenceable below; never write a value the result will bring.${referenceableList(capabilities)}`,
     );
   }
   if (policy.replyOnSuccess) {
@@ -95,9 +100,15 @@ export function renderModelRequest(context: ExecutionContext, compiled: Compiled
   return {
     correlation: { correlationId: task.correlationId, taskId: task.taskId, runId: run.runId, agentId: agent.agentId },
     requirements: agent.modelRequirements,
-    messages: [{ role: 'system', content: protocolInstructionsFor(agent.replyFirst) }],
+    messages: [{ role: 'system', content: protocolInstructionsFor(agent.replyFirst, context.capabilities) }],
     context: compiled,
     outputContract: { kind: 'json', name: 'agent_decision', schema: agentDecisionJsonSchemaFor(decisionFeaturesOf(agent.replyFirst)) },
     limits: { timeoutMs },
   };
+}
+
+/** (ADR-079 D3) The referenceable output fields the agent's capabilities declare, as one sentence. */
+function referenceableList(capabilities: readonly CapabilityDescriptor[]): string {
+  const declared = capabilities.filter((c) => c.referenceableOutputFields?.length).map((c) => `${c.capabilityId}: ${c.referenceableOutputFields!.join(', ')}`);
+  return declared.length > 0 ? ` Referenceable output fields: ${declared.join('; ')}.` : ' No capability declares referenceable output fields.';
 }
