@@ -468,5 +468,29 @@ describe('ADR-079 D2: prepared read from the input context against PostgreSQL', 
   it('an input context the contract refuses (nested value) is rejected at submission', async () => {
     const taskId = await createTask('d2-invalid');
     await expect(say(taskId, 'm-1', { nested: { a: 1 } })).rejects.toThrow();
+    // Leave nothing runnable behind for the next test's worker.
+    await runToEnd(await worker({ script: [respond('x')] }));
+  });
+});
+
+describe('ADR-079: a refused action reaches the agent in its next turn', () => {
+  it('a then element refused for budget is an episode of the next compiled context (capability, code, reason; no arguments)', async () => {
+    const taskId = await createTask('refused-visible', { maxWrites: 1 });
+    let episodes: unknown[] = [];
+    const w = await worker({
+      script: sequence([
+        respondThen('listo', [set('rv-a', 'x'), set('rv-b', 'secret-value')]),
+        (request) => {
+          episodes = Object.values(request.context?.sections ?? {}).flat().map((i) => i.content);
+          return respond('ok');
+        },
+      ]),
+    });
+    await runToEnd(w);
+    await platform.temporal.submitInput(taskId, { externalKey: 'rv-2', content: '¿quedó?', sourceRef: 'test-channel', occurredAt: new Date().toISOString() }, { kind: 'user', ref: 'participant-one' }, 'rv-it');
+    await runToEnd(w);
+    expect(w.provider.callCount).toBe(2);
+    expect(episodes).toContainEqual({ event: 'action.not_executed', capabilityId: SET_TEST_RECORD_ID, code: 'budget_exhausted', text: expect.stringContaining('not executed') });
+    expect(JSON.stringify(episodes)).not.toContain('secret-value');
   });
 });
