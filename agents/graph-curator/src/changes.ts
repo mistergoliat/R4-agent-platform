@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MUSCLE_GROUPS } from './classify.js';
-import { productGraphSchema, type ProductGraph } from './graph.js';
+import { RELATION_LABELS, UPGRADE_AREA, productGraphSchema, type ProductGraph } from './graph.js';
 import type { Finding } from './rules.js';
 
 /**
@@ -65,6 +65,8 @@ export function changeOf(f: Finding): { change: GraphChange | null; effect: stri
       const rel = f.evidence.relations as [string, string, string][];
       return { change: { op: 'add_relations', relations: rel }, effect: `Al aprobar: se agregan ${rel.length} relaciones de calce declarado.` };
     }
+    case 'UPGRADE_CANDIDATE':
+      return { change: { op: 'add_relations', relations: [[UPGRADE_AREA, f.productKey, f.relatedKey!]] }, effect: 'Al aprobar y firmar: queda como su «Modelo superior».' };
     case 'FIT_CONTRADICTED':
       return { change: { op: 'remove_relation', area: String(f.evidence.area), a: f.productKey, b: f.relatedKey! }, effect: 'Al aprobar: se quita la relación que los datos declarados contradicen.' };
     case 'SET_MUSCLES':
@@ -90,6 +92,8 @@ export function applyChanges(graph: ProductGraph, changes: readonly GraphChange[
   const link = (area: string, a: string, b: string) => {
     if (!g.products[a] || !g.products[b] || a === b) return;
     for (const [from, to, side] of [[a, b, 'a'], [b, a, 'b']] as const) {
+      const text = RELATION_LABELS[`${area}:${side}`];
+      if (text) g.labels[`${area}:${side}`] ??= text;
       const list = ((g.view[from] ??= {})[`${area}:${side}`] ??= []);
       if (!list.includes(to)) list.push(to);
     }

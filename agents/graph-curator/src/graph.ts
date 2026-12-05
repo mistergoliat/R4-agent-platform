@@ -9,6 +9,13 @@ import { MUSCLE_GROUPS } from './classify.js';
  */
 export const PRODUCT_GRAPH_KIND = 'product-graph';
 
+/**
+ * ADR-078 Decision 2, «Modelo superior»: `[up, a, b]` = b is the higher model of a (view[a]['up:a'] ∋ b). Labels of the
+ * areas the curator introduces itself: the first version that links one gets them.
+ */
+export const UPGRADE_AREA = 'up';
+export const RELATION_LABELS: Readonly<Record<string, string>> = { 'up:a': 'Modelo superior', 'up:b': 'Modelo anterior' };
+
 const productKey = z.string().regex(/^P[1-9]\d{0,8}$/u);
 const area = z.string().regex(/^[a-z]{1,8}$/u);
 const directedArea = z.string().regex(/^[a-z]{1,8}:[ab]$/u);

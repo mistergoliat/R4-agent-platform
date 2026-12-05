@@ -1,6 +1,6 @@
 import type { ArtifactProposal, NewArtifactProposal, PostgresArtifacts } from '@r4/persistence-postgres';
 import { graphChangeSchema, type GraphChange } from './changes.js';
-import { PRODUCT_GRAPH_KIND, type ProductGraph } from './graph.js';
+import { PRODUCT_GRAPH_KIND, RELATION_LABELS, UPGRADE_AREA, type ProductGraph } from './graph.js';
 import { readSignedGraph } from './signed.js';
 
 /**
@@ -31,7 +31,7 @@ export interface Presentation {
 
 const name = (g: ProductGraph, key: string) => (g.products[key]?.n ?? key).split('|')[0]!.trim();
 const q = (g: ProductGraph, key: string) => `«${name(g, key)}»`;
-const label = (g: ProductGraph, area: string) => g.labels[`${area}:a`] ?? area;
+const label = (g: ProductGraph, area: string) => g.labels[`${area}:a`] ?? RELATION_LABELS[`${area}:a`] ?? area;
 const list = (g: ProductGraph, keys: readonly string[], max = 4) => keys.slice(0, max).map((k) => q(g, k)).join(', ') + (keys.length > max ? ` y ${keys.length - max} más` : '');
 /** Up to two other products of the same kind: a kind is named by its examples, not by its code. */
 const peers = (g: ProductGraph, kind: string | null | undefined, except: string) =>
@@ -53,6 +53,10 @@ function questionOf(g: ProductGraph, change: GraphChange): Pick<Presentation, 'g
     case 'add_relations': {
       const [area, a] = change.relations[0]!;
       const bs = change.relations.filter((r) => r[0] === area && r[1] === a).map((r) => r[2]);
+      if (area === UPGRADE_AREA && bs.length === 1) {
+        return { group: 'changes', keys: [a, bs[0]!], yes: 'approve', question: `¿${q(g, bs[0]!)} es el modelo superior de ${q(g, a)}?`,
+          ifYes: `Pesín puede ofrecer ${q(g, bs[0]!)} una vez cuando el cliente elige ${q(g, a)}.`, ifNo: 'No se agrega, y el curador no vuelve a proponer este par.' };
+      }
       return { group: 'changes', keys: [a, ...bs], yes: 'approve', question: `Para ${q(g, a)}, ¿${bs.length === 1 ? 'va' : 'van'} ${list(g, bs)} en «${label(g, area)}»?`,
         ifYes: `Pesín ${bs.length === 1 ? 'lo' : 'los'} puede proponer en «${label(g, area)}» de ${q(g, a)}.`, ifNo: 'No se agrega nada.' };
     }
