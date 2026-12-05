@@ -1,6 +1,6 @@
 import { additionFor, missingMuscles, musclesOf } from './additions.js';
 import { physicalFit } from './fit.js';
-import type { ProductGraph } from './graph.js';
+import { UPGRADE_AREA, type ProductGraph } from './graph.js';
 
 /**
  * ADR-058 G2: the curator's deterministic rules, no model. They compare the signed graph with the live catalog and
@@ -92,6 +92,7 @@ export function curate(g: ProductGraph, catalog: CatalogView): Finding[] {
     if (p.act === false && seen.active) add('new_or_changed', 'REACTIVATED', key, null, `${name} volvió a estar activo`, { relations, sellable: seen.sellable });
     if (p.n !== null && shortName(seen.name).toLowerCase() !== shortName(p.n).toLowerCase()) add('new_or_changed', 'RENAMED', key, null, `Cambió de nombre: «${shortName(p.n)}» → «${shortName(seen.name)}»`, { before: p.n, after: seen.name });
   }
+  out.push(...upgradeCandidates(g, catalog));
 
   // 2. Missing data on the sheets (active products of the kinds that need it): sellable first, then what it would unblock
   // (G2b-2: the physical-fit pairs it alone keeps undecided).
@@ -131,6 +132,34 @@ export function curate(g: ProductGraph, catalog: CatalogView): Finding[] {
       if (p.kind && other?.kind && p.kind !== other.kind && !shared) add('inconsistency', 'SUBSTITUTE_KIND_MISMATCH', key, s.key, `«Lo reemplaza» entre tipos distintos: ${name} (${p.kind}) y ${other.n ?? s.key} (${other.kind})`, { kinds: [p.kind, other.kind] });
       const alsoComplement = rel.find((r) => r.key === s.key && COMPLEMENT_AREAS.has(r.area));
       if (alsoComplement) add('inconsistency', 'SUBSTITUTE_AND_COMPLEMENT', key, s.key, `${name} y ${other?.n ?? s.key} son a la vez reemplazo y complemento («${alsoComplement.area}»)`, { area: alsoComplement.area });
+    }
+  }
+  return out;
+}
+
+/**
+ * ADR-078 Decision 2, «Modelo superior» (owner 2026-12-03): for each sellable graph product A without one yet, the
+ * sellable graph product B of the same (deepest) category with the nearest higher price; no cap on the jump, at most one
+ * per product (equal prices: the lowest key). A proposal like any other: a person approves and signs it, and a rejected
+ * pair keeps its decision (same fingerprint: `artifacts.propose` never reopens it).
+ */
+export function upgradeCandidates(g: ProductGraph, catalog: CatalogView): Finding[] {
+  const byCategory = new Map<string, { key: string; f: CatalogFact; price: number }[]>();
+  for (const [key, p] of Object.entries(g.products)) {
+    const f = catalog.get(key);
+    if (p.act === false || !f || f === 'not_found' || f === 'failed' || !f.active || !f.sellable || !f.category || !f.price || f.price <= 0) continue;
+    (byCategory.get(f.category) ?? byCategory.set(f.category, []).get(f.category)!).push({ key, f, price: f.price });
+  }
+  const out: Finding[] = [];
+  for (const products of byCategory.values()) {
+    products.sort((x, y) => x.price - y.price || Number(x.key.slice(1)) - Number(y.key.slice(1)));
+    for (const a of products) {
+      if (g.view[a.key]?.[`${UPGRADE_AREA}:a`]?.length) continue; // it has one signed already
+      const b = products.find((x) => x.price > a.price);
+      if (!b) continue;
+      out.push({ task: 'new_or_changed', rule: 'UPGRADE_CANDIDATE', productKey: a.key, relatedKey: b.key,
+        summary: `Modelo superior de ${shortName(a.f.name)}: ${shortName(b.f.name)} (misma categoría, el precio mayor más cercano)`.slice(0, 500),
+        evidence: { category: a.f.category, price: a.price, upgradePrice: b.price } });
     }
   }
   return out;
