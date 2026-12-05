@@ -5,6 +5,7 @@ import {
   actionExecutionSchema,
   actionReceiptSchema,
   identityAssuranceOf,
+  isSingleActionDecision,
   observationSchema,
   policyDecisionSchema,
   runStatusForTermination,
@@ -172,7 +173,7 @@ export class ActionRuntime {
       const proposalId = await uow.temporal?.pendingApprovalProposal(owned.task.taskId);
       if (!proposalId) return null;
       const { step } = await loadState(uow, owned, proposalId);
-      return step.decision?.type === 'propose_action' ? { step, decision: step.decision } : null;
+      return isSingleActionDecision(step.decision) ? { step, decision: step.decision } : null;
     });
   }
 

@@ -1,0 +1,218 @@
+import { fileURLToPath } from 'node:url';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { PlatformError, systemClock, uuidV7Generator, type ActionAttemptReport, type JsonObject, type LeaseToken } from '@r4/contracts';
+import { AgentKernel, KernelInterrupt, type KernelOutcome, type KernelSession } from '@r4/agent-kernel';
+import { AgentRegistry } from '@r4/agent-registry';
+import type { CapabilityRegistry } from '@r4/capability-runtime';
+import { DefaultModelGateway, FakeModelProvider, type FakeModelScript, type FakeModelStep } from '@r4/model-gateway';
+import { createSilentLogger } from '@r4/observability';
+import { PostgresAgentDefinitionStore, PostgresExecutionStore, PostgresObservationStore, type Pool } from '@r4/persistence-postgres';
+import { ActionPolicyEngine, DEFAULT_ACTION_POLICY } from '@r4/policy-engine';
+import { ActionRuntime, ExecutionRuntime, TemporalRuntime, type ActionProgress } from '@r4/task-runtime';
+import { DurableKernelSession } from '@r4/worker';
+import type { Platform } from '@r4/api';
+import { SET_TEST_RECORD_ID, ensureTestLedger, handlerCalls, testRecord } from '../fixtures/capabilities/test-ledger.js';
+import { WRITES, actionCapabilities, ledgerOf } from '../support/actions.js';
+import { createMigratedTestDatabase, openPool, type TestDatabase } from '../support/database.js';
+import { respond } from '../support/decisions.js';
+import { startTestPlatform } from '../support/platform.js';
+import { TEST_POLICY, expireLease, startTestWorker, stepsOf, waitFor, type TestWorker } from '../support/worker.js';
+
+/**
+ * ADR-079 F1 against real PostgreSQL: the platform steps a recorded decision
+ * owes (actions of `then`, …) are durable, governed, token-free and
+ * recovered by whichever worker owns the run next — never executed twice,
+ * never followed by a model call.
+ */
+
+const AGENTS_DIR = fileURLToPath(new URL('../fixtures/reply-first-agents', import.meta.url));
+const AGENT = 'reply-first-probe';
+
+let db: TestDatabase;
+let platform: Platform;
+const cleanups: (() => Promise<unknown>)[] = [];
+
+beforeAll(async () => {
+  db = await createMigratedTestDatabase();
+  platform = await startTestPlatform(db.url, { agentDefinitionsDir: AGENTS_DIR });
+  await ensureTestLedger(platform.pool);
+});
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+afterAll(async () => {
+  await platform?.close();
+  await db?.drop();
+});
+
+async function createTask(correlationId: string, budget?: Record<string, number>): Promise<string> {
+  const { view } = await platform.tasks.createTask({
+    request: { taskType: 'probe.record_update', agentId: AGENT, goal: { description: 'Answer, then record what was agreed' }, input: { recordKey: 'alpha', value: 'one' }, ...(budget ? { budget } : {}) },
+    requestedBy: { kind: 'service', ref: 'reply-first-it' },
+    correlationId,
+  });
+  return view.task.taskId;
+}
+
+async function worker(options: { script: FakeModelScript; workerId?: string; capabilities?: CapabilityRegistry }): Promise<TestWorker> {
+  const started = await startTestWorker(db.url, { workerId: options.workerId ?? 'worker-b', policy: WRITES, capabilities: options.capabilities ?? actionCapabilities(platform.pool), script: options.script });
+  cleanups.push(() => started.platform.close());
+  return started;
+}
+
+async function runToEnd(w: TestWorker) {
+  return waitFor(async () => {
+    const cycle = await w.platform.worker.runOnce();
+    return cycle.kind === 'executed' ? cycle : null;
+  });
+}
+
+const set = (recordKey: string, value: string) => ({ capabilityId: SET_TEST_RECORD_ID, arguments: { recordKey, value } as JsonObject });
+const respondThen = (content: string, then: unknown[]): FakeModelStep => ({ type: 'structured', data: { type: 'respond', content, then } });
+
+async function stepSummary(taskId: string) {
+  const [run] = (await platform.tasks.getTask(taskId)).runs;
+  return (await stepsOf(platform.pool, run!.runId)).map((s) => [s.decision?.type ?? null, s.outcome, s.origin, s.error?.code ?? null]);
+}
+
+/** The action runtime of a worker that loses its lease when an attempt's answer comes back (the effect happened). */
+class AnswerLostActions extends ActionRuntime {
+  #armed = true;
+  override recordAttempt(token: LeaseToken, proposalId: string, attemptId: string, report: ActionAttemptReport): Promise<ActionProgress> {
+    if (this.#armed) {
+      this.#armed = false;
+      return Promise.reject(new PlatformError('conflict', 'lease_lost', `injected death of ${token.owner}`));
+    }
+    return super.recordAttempt(token, proposalId, attemptId, report);
+  }
+}
+
+/** Worker A: real runtimes; it may die at an injected point (a session call or an attempt's answer). */
+async function dyingWorker(options: { script: FakeModelScript; wrap?: (session: KernelSession) => KernelSession; loseAnswer?: boolean }) {
+  const pool: Pool = openPool(db.url);
+  const logger = createSilentLogger();
+  const ids = uuidV7Generator();
+  const store = new PostgresExecutionStore(pool);
+  const execution = new ExecutionRuntime({ store, ids, clock: systemClock, logger, maxRunRecoveries: 3 });
+  const temporal = new TemporalRuntime({ store, execution, ids, logger });
+  const actionOptions = { store, authorizer: new ActionPolicyEngine(DEFAULT_ACTION_POLICY), ids, clock: systemClock, logger, temporal };
+  const actions = options.loseAnswer ? new AnswerLostActions(actionOptions) : new ActionRuntime(actionOptions);
+  const claim = await execution.claimNext({ workerId: 'worker-a', leaseDurationMs: 60_000 });
+  if (!claim || claim.kind === 'abandoned') throw new Error('worker A could not claim');
+  const provider = new FakeModelProvider(options.script);
+  const kernel = new AgentKernel({ gateway: new DefaultModelGateway({ provider, logger }), logger });
+  const durable = new DurableKernelSession({
+    lease: claim.lease, execution, temporal, actions,
+    agents: new AgentRegistry({ store: new PostgresAgentDefinitionStore(pool), clock: systemClock, logger }),
+    capabilities: actionCapabilities(pool), observations: new PostgresObservationStore(pool), policy: { ...TEST_POLICY, ...WRITES }, ids, clock: systemClock, logger,
+  });
+  const outcome: KernelOutcome = await kernel.run(options.wrap ? options.wrap(durable) : durable, { workerId: 'worker-a' });
+  await pool.end();
+  return { outcome, provider };
+}
+
+/** A session whose N-th recordStep never reaches the database (the process died just before it). */
+function dieAtRecord(n: number): (session: KernelSession) => KernelSession {
+  return (durable) => {
+    let calls = 0;
+    return {
+      load: () => durable.load(),
+      prepareContext: (c) => durable.prepareContext(c),
+      recordStep: (s) => (++calls === n ? Promise.reject(new KernelInterrupt('unavailable')) : durable.recordStep(s)),
+      executeRead: (s, d) => durable.executeRead(s, d),
+      executeAction: (s, d) => durable.executeAction(s, d),
+      executeTemporal: (s, d) => durable.executeTemporal(s, d),
+      finish: (e) => durable.finish(e),
+    };
+  };
+}
+
+describe('ADR-079 D1: respond.then against PostgreSQL', () => {
+  it('response → each element governed (proposal, policy, receipt, observation) → turn closed; one model call', async () => {
+    const calls = handlerCalls();
+    const taskId = await createTask('d1-happy');
+    const w = await worker({ script: [respondThen('listo, quedó anotado', [set('d1-a', 'x'), set('d1-b', 'y')]), respond('never asked')], capabilities: actionCapabilities(platform.pool, { calls }) });
+    const cycle = await runToEnd(w);
+    expect(cycle.outcome).toMatchObject({ kind: 'terminated', termination: { reason: 'waiting' } });
+    expect(w.provider.callCount).toBe(1);
+    expect(await stepSummary(taskId)).toEqual([
+      ['respond', 'recorded', 'model', null],
+      ['propose_action', 'observed', 'platform', null],
+      ['propose_action', 'observed', 'platform', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    const ledger = await ledgerOf(platform.pool, taskId);
+    expect(ledger.proposals.map((p) => p.capabilityId)).toEqual([SET_TEST_RECORD_ID, SET_TEST_RECORD_ID]);
+    expect(ledger.receipts).toHaveLength(2);
+    expect(calls.execute).toBe(2);
+    expect(await testRecord(platform.pool, 'd1-a')).toMatchObject({ value: 'x', writeCount: 1 });
+    expect(await testRecord(platform.pool, 'd1-b')).toMatchObject({ value: 'y', writeCount: 1 });
+    // The element steps carry the snapshot of the call that drafted them.
+    const [run] = (await platform.tasks.getTask(taskId)).runs;
+    const steps = await stepsOf(platform.pool, run!.runId);
+    expect(steps[1]!.contextSnapshotId).toBe(steps[0]!.contextSnapshotId);
+    expect((await platform.tasks.getTask(taskId)).task.status).toBe('waiting');
+  });
+
+  it('no write budget left: the element is recorded refused (budget_exhausted); the turn still closes', async () => {
+    const taskId = await createTask('d1-budget', { maxWrites: 1 });
+    const w = await worker({ script: [respondThen('listo', [set('d1-c', 'x'), set('d1-d', 'y')])] });
+    await runToEnd(w);
+    expect(await stepSummary(taskId)).toEqual([
+      ['respond', 'recorded', 'model', null],
+      ['propose_action', 'observed', 'platform', null],
+      ['propose_action', 'refused', 'platform', 'budget_exhausted'],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    expect(await testRecord(platform.pool, 'd1-d')).toBeNull();
+    expect((await ledgerOf(platform.pool, taskId)).proposals).toHaveLength(1);
+  });
+
+  it('crash between the response and its elements: the next owner runs them once and closes, without the model', async () => {
+    const taskId = await createTask('d1-crash-response');
+    const a = await dyingWorker({ script: [respondThen('listo', [set('d1-e', 'x'), set('d1-f', 'y')])], wrap: dieAtRecord(2) });
+    expect(a.outcome).toEqual({ kind: 'interrupted', cause: 'unavailable' });
+    expect(await stepSummary(taskId)).toEqual([['respond', 'recorded', 'model', null]]);
+
+    await expireLease(platform.pool, taskId);
+    const b = await worker({ script: [respond('a second reply must never be asked for')] });
+    await runToEnd(b);
+    expect(b.provider.callCount).toBe(0);
+    expect(await stepSummary(taskId)).toEqual([
+      ['respond', 'recorded', 'model', null],
+      ['propose_action', 'observed', 'platform', null],
+      ['propose_action', 'observed', 'platform', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    expect(await testRecord(platform.pool, 'd1-e')).toMatchObject({ writeCount: 1 });
+    expect(await testRecord(platform.pool, 'd1-f')).toMatchObject({ writeCount: 1 });
+  });
+
+  it('crash after an element took effect but before its answer: recovered from the ledger, never applied twice', async () => {
+    const taskId = await createTask('d1-crash-element');
+    const a = await dyingWorker({ script: [respondThen('listo', [set('d1-g', 'x'), set('d1-h', 'y')])], loseAnswer: true });
+    expect(a.outcome).toEqual({ kind: 'interrupted', cause: 'lease_lost' });
+    expect(await testRecord(platform.pool, 'd1-g')).toMatchObject({ writeCount: 1 });
+
+    await expireLease(platform.pool, taskId);
+    const b = await worker({ script: [] });
+    await runToEnd(b);
+    expect(b.provider.callCount).toBe(0);
+    expect((await stepSummary(taskId)).map((s) => s.slice(0, 3))).toEqual([
+      ['respond', 'recorded', 'model'],
+      ['propose_action', 'observed', 'platform'],
+      ['propose_action', 'observed', 'platform'],
+      ['wait', 'recorded', 'platform'],
+    ]);
+    expect(await testRecord(platform.pool, 'd1-g')).toMatchObject({ value: 'x', writeCount: 1 });
+    expect(await testRecord(platform.pool, 'd1-h')).toMatchObject({ value: 'y', writeCount: 1 });
+    expect((await ledgerOf(platform.pool, taskId)).receipts).toHaveLength(2);
+  });
+
+  it('the definition keeps its replyFirst through registration (durable column)', async () => {
+    const stored = await new PostgresAgentDefinitionStore(platform.pool).get(AGENT, 1);
+    expect(stored?.replyFirst).toEqual({ afterReply: [SET_TEST_RECORD_ID] });
+  });
+});

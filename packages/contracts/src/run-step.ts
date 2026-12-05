@@ -42,6 +42,14 @@ import {
  * degraded responses and their WAIT_UNTIL, and `respond` steps recorded
  * `refused` with `response_authority_*` codes: they remain readable, and
  * nothing produces them any more.
+ *
+ * ADR-079 adds platform steps that perform what a recorded model decision
+ * asks for, in the decision's order, after it: the single actions of a
+ * `respond.then` or a `propose_action` sequence (each its own proposal, or
+ * `refused` when the platform cannot run it) and a reply the model wrote in
+ * advance or the owner's message a read returned. They carry the snapshot of
+ * the model call that drafted them. A `propose_action` carrying `actions` is
+ * itself `recorded` (the plan), never a proposal.
  */
 export const RUN_STEP_ORIGINS = ['model', 'platform'] as const;
 export const runStepOriginSchema = z.enum(RUN_STEP_ORIGINS);
@@ -86,12 +94,16 @@ export const runStepSchema = z
     if ((step.error !== null) !== ERRORED.includes(step.outcome)) issue('error', 'error is present exactly for refused/invalid/model_failed');
     const executesRead = step.decision?.type === 'read_capability' && (step.outcome === 'pending' || step.outcome === 'observed');
     if ((step.invocationId !== null) !== executesRead) issue('invocationId', 'invocationId is present exactly for accepted READ decisions');
-    const proposesAction = step.decision?.type === 'propose_action' && (step.outcome === 'pending' || step.outcome === 'observed');
+    // ADR-079: a propose_action carrying `actions` is a plan, recorded as such; each element becomes its own (platform) proposal step.
+    const sequence = step.decision?.type === 'propose_action' && 'actions' in step.decision;
+    if (sequence && step.outcome !== 'recorded') issue('outcome', 'an action sequence is recorded; its elements are the proposals');
+    const proposesAction = step.decision?.type === 'propose_action' && !sequence && (step.outcome === 'pending' || step.outcome === 'observed');
     if ((step.proposalId !== null) !== proposesAction) issue('proposalId', 'proposalId is present exactly for accepted propose_action decisions');
     if ((step.observationId !== null) !== (step.outcome === 'observed')) issue('observationId', 'observationId is present exactly when observed');
     if ((step.completedAt === null) !== (step.outcome === 'pending')) issue('completedAt', 'only pending steps are incomplete');
-    const platformDecision = step.decision?.type === 'read_capability' || step.decision?.type === 'respond' || step.decision?.type === 'wait';
-    if (step.origin === 'platform' && (!platformDecision || step.usage.inputTokens + step.usage.outputTokens !== 0)) issue('origin', 'platform steps are token-free READs, responses or waits');
+    // ADR-079: also the single actions the platform runs for a model decision (elements of `then` and `actions`).
+    const platformDecision = step.decision?.type === 'read_capability' || step.decision?.type === 'respond' || step.decision?.type === 'wait' || (step.decision?.type === 'propose_action' && !sequence);
+    if (step.origin === 'platform' && (!platformDecision || step.usage.inputTokens + step.usage.outputTokens !== 0)) issue('origin', 'platform steps are token-free READs, responses, waits or single actions');
     if (step.origin === 'platform' && step.modelCall !== null) issue('modelCall', 'platform steps make no model call');
   });
 export type RunStep = z.infer<typeof runStepSchema>;

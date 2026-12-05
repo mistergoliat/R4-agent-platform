@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "agentId": "reply-first-probe",
+  "version": 1,
+  "displayName": "Reply-first Probe",
+  "description": "Test-only, domain-free agent that exercises the ADR-079 decision extensions over the generic test ledger. It has no business purpose.",
+  "instructions": "You are an action probe. Propose effects only through granted capabilities. Never claim an effect that no receipt-backed observation confirms.",
+  "taskTypes": ["probe.record_update"],
+  "capabilityScopes": ["platform_test.read", "platform_test.write"],
+  "skills": [],
+  "modelRequirements": {
+    "reasoningLevel": "low",
+    "latencySensitivity": "medium",
+    "costSensitivity": "high",
+    "structuredOutput": true,
+    "toolUse": false
+  },
+  "contextPolicy": {},
+  "budgets": {
+    "maxDurationMs": 120000,
+    "maxModelCalls": 20,
+    "maxCapabilityCalls": 20,
+    "maxWrites": 5,
+    "maxDelegations": 0
+  },
+  "delegationPolicy": {
+    "mode": "none",
+    "allowedAgentIds": []
+  },
+  "evaluationProfile": null,
+  "replyFirst": {
+    "afterReply": ["platform_test.set_test_record"]
+  }
+}

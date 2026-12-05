@@ -1,15 +1,17 @@
-import type {
-  AgentDefinition,
-  AgentRun,
-  AgentTask,
-  Goal,
-  Observation,
-  ProposeActionDecision,
-  ReadCapabilityDecision,
-  RiskClass,
-  RunStep,
+import {
+  isSingleActionDecision,
+  type ActionElement,
+  type AgentDefinition,
+  type AgentRun,
+  type AgentTask,
+  type Goal,
+  type Observation,
+  type ProposeActionDecision,
+  type ReadCapabilityDecision,
+  type RiskClass,
+  type RunStep,
 } from '@r4/contracts';
-import { resolveExecutionLimits, type ExecutionLimits, type ExecutionPolicy, type ExecutionUsage } from './budget.js';
+import { checkBeforeWrite, resolveExecutionLimits, type ExecutionLimits, type ExecutionPolicy, type ExecutionUsage } from './budget.js';
 
 /** What the kernel knows about a capability. Execution stays behind the session port. */
 export interface CapabilityDescriptor {
@@ -68,12 +70,36 @@ export interface ExecutionState {
    */
   readonly pendingAction: { readonly step: RunStep; readonly decision: ProposeActionDecision } | null;
   /**
-   * (R4-J1E-R2.2) The run's last step is a recorded `respond`: the turn is
-   * over. The platform closes it (WAIT_FOR_INPUT) before anything else —
-   * also after a crash between the response and its wait. Never a model call.
+   * (R4-J1E-R2.2) The turn's response is recorded and nothing the platform
+   * owes for it is left: the turn is over. The platform closes it
+   * (WAIT_FOR_INPUT) before anything else — also after a crash between the
+   * response and its wait. Never a model call. (ADR-079) The response may be
+   * followed by the actions of its `then`, and may be a platform step that
+   * records a reply the model wrote in advance (`replyOnSuccess`) or the
+   * owner's message a read returned (`replyWith`).
    */
   readonly turnResponse: { readonly step: RunStep } | null;
+  /**
+   * (ADR-079) The next step the platform performs for a recorded decision,
+   * without a model call: an action of a `then` or an `actions` sequence, or
+   * a reply. Derived from the step log only, so a worker that resumes the run
+   * after a crash performs exactly the steps still missing (each has its
+   * place in the log: anchor step + position), never one twice.
+   */
+  readonly platformStep: PlatformStep | null;
 }
+
+/** Why the platform records an action it runs for a recorded decision as rejected, without executing it. */
+export interface PlatformRejection {
+  readonly code: 'budget_exhausted';
+  readonly message: string;
+}
+
+export type PlatformStep =
+  /** One element, as its own governed proposal (origin `platform`); `rejection` set = recorded and rejected, never executed. */
+  | { readonly kind: 'action'; readonly source: RunStep; readonly decision: ProposeActionDecision; readonly rejection: PlatformRejection | null }
+  /** The turn's response, recorded verbatim (origin `platform`). */
+  | { readonly kind: 'respond'; readonly source: RunStep; readonly content: string };
 
 export interface ExecutionStateInput {
   readonly agent: AgentDefinition;
@@ -98,7 +124,7 @@ export interface ExecutionStateInput {
 /** Pure: the same durable state always yields the same context. */
 export function buildExecutionState(input: ExecutionStateInput): ExecutionState {
   const { steps } = input;
-  // Platform steps (the turn-closing wait; R4-J1E-R2 history) call no model.
+  // Platform steps (the turn-closing wait; R4-J1E-R2 history; ADR-079 actions and replies) call no model.
   const modelSteps = steps.filter((s) => s.origin !== 'platform');
   const usage: ExecutionUsage = {
     iterations: modelSteps.length,
@@ -109,13 +135,14 @@ export function buildExecutionState(input: ExecutionStateInput): ExecutionState 
     elapsedMs: Math.max(0, input.now.getTime() - Date.parse(input.run.startedAt)),
     writeActions: input.writeActions ?? 0,
   };
+  const limits = resolveExecutionLimits(input.policy, input.task.budget);
   const responses = steps.flatMap((s) => (s.decision?.type === 'respond' && s.outcome === 'recorded' ? [{ iteration: s.iteration, content: s.decision.content }] : []));
   const last = steps.at(-1);
   const pendingRead =
     last && last.outcome === 'pending' && last.decision?.type === 'read_capability' ? { step: last, decision: last.decision } : null;
   const pendingAction =
-    last && last.outcome === 'pending' && last.decision?.type === 'propose_action' ? { step: last, decision: last.decision } : (input.carriedAction ?? null);
-  const turnResponse = last && last.outcome === 'recorded' && last.decision?.type === 'respond' ? { step: last } : null;
+    last && last.outcome === 'pending' && isSingleActionDecision(last.decision) ? { step: last, decision: last.decision } : (input.carriedAction ?? null);
+  const owed = last && last.outcome !== 'pending' ? platformContinuation(steps, { limits, usage }) : NOTHING_OWED;
 
   return {
     context: {
@@ -127,12 +154,66 @@ export function buildExecutionState(input: ExecutionStateInput): ExecutionState 
       observations: input.observations,
       responses,
       capabilities: input.capabilities,
-      budget: { limits: resolveExecutionLimits(input.policy, input.task.budget), usage },
+      budget: { limits, usage },
     },
     pendingRead,
     pendingAction,
-    turnResponse,
+    turnResponse: owed.turnResponse,
+    platformStep: owed.platformStep,
   };
+}
+
+interface Owed {
+  readonly turnResponse: { readonly step: RunStep } | null;
+  readonly platformStep: PlatformStep | null;
+}
+const NOTHING_OWED: Owed = { turnResponse: null, platformStep: null };
+
+/** What the platform still owes for the run's last model decision (its anchor), in order. */
+type PlanItem = { readonly kind: 'action'; readonly element: ActionElement } | { readonly kind: 'respond'; readonly content: string };
+
+/**
+ * (ADR-079) Walks the platform steps recorded after the run's last model
+ * step against what that decision asks the platform to do, and returns the
+ * first one missing — or, when nothing is missing and the turn has its
+ * response, the response that closes it. Every platform step has a fixed
+ * place (anchor + position), so the walk is the idempotency rule.
+ */
+function platformContinuation(steps: readonly RunStep[], budget: { limits: ExecutionLimits; usage: ExecutionUsage }): Owed {
+  const last = steps.at(-1)!;
+  // Without an ADR-079 decision this is exactly R4-J1E-R2.2: a recorded respond as the last step closes the turn.
+  const plain: Owed = last.outcome === 'recorded' && last.decision?.type === 'respond' ? { turnResponse: { step: last }, platformStep: null } : NOTHING_OWED;
+  let anchorIndex = steps.length - 1;
+  while (anchorIndex >= 0 && steps[anchorIndex]!.origin === 'platform') anchorIndex -= 1;
+  if (anchorIndex < 0) return plain;
+  const anchor = steps[anchorIndex]!;
+  const tail = steps.slice(anchorIndex + 1);
+  const decision = anchor.decision;
+
+  // D1: a respond carrying `then` — the response is the anchor; its actions follow it.
+  if (decision?.type === 'respond' && anchor.outcome === 'recorded' && decision.then) {
+    return walk(anchor, tail, decision.then.map((element) => ({ kind: 'action', element }) as const), anchor, budget);
+  }
+  return plain;
+}
+
+function walk(anchor: RunStep, tail: readonly RunStep[], items: readonly PlanItem[], response: RunStep | null, budget: { limits: ExecutionLimits; usage: ExecutionUsage }): Owed {
+  let responseStep = response;
+  for (const [position, item] of items.entries()) {
+    const done = tail[position];
+    if (!done) {
+      if (item.kind === 'respond') return { turnResponse: null, platformStep: { kind: 'respond', source: anchor, content: item.content } };
+      const exhausted = checkBeforeWrite(budget.limits, budget.usage);
+      const rejection: PlatformRejection | null = exhausted ? { code: 'budget_exhausted', message: `${exhausted.dimension} reached (${exhausted.used}/${exhausted.limit}); the action was not executed` } : null;
+      return { turnResponse: null, platformStep: { kind: 'action', source: anchor, decision: proposalOf(item.element), rejection } };
+    }
+    if (item.kind === 'respond') responseStep = done;
+  }
+  return { turnResponse: responseStep ? { step: responseStep } : null, platformStep: null };
+}
+
+function proposalOf(element: ActionElement): ProposeActionDecision {
+  return { type: 'propose_action', capabilityId: element.capabilityId, arguments: element.arguments, ...(element.evidenceRefs ? { evidenceRefs: element.evidenceRefs } : {}) };
 }
 
 export function readableCapabilities(context: ExecutionContext): CapabilityDescriptor[] {

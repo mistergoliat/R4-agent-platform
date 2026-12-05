@@ -12,6 +12,7 @@ import {
   runFailureRecoveryOf,
   runStatusForTermination,
   runStepSchema,
+  isSingleActionDecision,
   type RunStepOrigin,
   type JsonValue,
   type RunFailureRecovery,
@@ -466,7 +467,9 @@ export class ExecutionRuntime {
    * this task.
    */
   async recordStep(token: LeaseToken, command: RecordStepCommand): Promise<RunStep> {
-    if (command.outcome !== 'pending' && command.outcome !== 'recorded') {
+    // ADR-079: the platform may refuse an action it runs for a recorded decision (no budget, …) without ending the run.
+    const platformRefusal = command.outcome === 'refused' && command.origin === 'platform' && command.decision?.type === 'propose_action';
+    if (command.outcome !== 'pending' && command.outcome !== 'recorded' && !platformRefusal) {
       throw new PlatformError('validation', 'terminal_step_requires_finish', `a "${command.outcome}" step ends the run: record it with finishExecution`);
     }
     if (command.decision?.type === 'complete') {
@@ -744,7 +747,7 @@ export class ExecutionRuntime {
       throw new PlatformError('conflict', 'iteration_conflict', `expected iteration ${steps.length + 1}, got ${command.iteration}`);
     }
     const executesRead = command.decision?.type === 'read_capability' && command.outcome === 'pending';
-    const proposal = command.decision?.type === 'propose_action' && command.outcome === 'pending' ? command.decision : null;
+    const proposal = isSingleActionDecision(command.decision) && command.outcome === 'pending' ? command.decision : null;
     const step = parseOrThrow(runStepSchema, {
       stepId: this.#ids.next(),
       runId: run.runId,

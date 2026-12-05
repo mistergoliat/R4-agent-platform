@@ -1,5 +1,14 @@
 import { z } from 'zod';
-import { agentDecisionSchema, type CompiledContext } from '@r4/contracts';
+import {
+  MAX_DECISION_ACTIONS,
+  agentDecisionSchemaFor,
+  baseAgentDecisionSchema,
+  decisionFeaturesOf,
+  hasDecisionFeatures,
+  type CompiledContext,
+  type DecisionProtocolFeatures,
+  type ReplyFirstPolicy,
+} from '@r4/contracts';
 import type { ModelRequest } from '@r4/model-gateway';
 import type { ExecutionContext } from './context.js';
 
@@ -13,7 +22,7 @@ export const DECISION_PROTOCOL = 'r4.agent_decision.v5';
 
 /** JSON Schema of AgentDecision, derived from the contract (single source of truth). */
 export const AGENT_DECISION_JSON_SCHEMA: Readonly<Record<string, unknown>> = Object.freeze(
-  z.toJSONSchema(agentDecisionSchema, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>,
+  z.toJSONSchema(baseAgentDecisionSchema, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>,
 );
 
 /**
@@ -39,6 +48,37 @@ export const PROTOCOL_INSTRUCTIONS = [
   'Conflicts: when items disagree, every position is listed; only authoritativeItemId, when present, reflects current state. A disagreeing statement may justify asking or reading again, not assuming it is true.',
 ].join('\n');
 
+const jsonSchemaCache = new Map<string, Readonly<Record<string, unknown>>>();
+
+/** (ADR-079) The JSON Schema of what an agent with these protocol extensions may emit. */
+export function agentDecisionJsonSchemaFor(features: DecisionProtocolFeatures): Readonly<Record<string, unknown>> {
+  if (!hasDecisionFeatures(features)) return AGENT_DECISION_JSON_SCHEMA;
+  const key = JSON.stringify(features);
+  let schema = jsonSchemaCache.get(key);
+  if (!schema) {
+    schema = Object.freeze(z.toJSONSchema(agentDecisionSchemaFor(features), { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>);
+    jsonSchemaCache.set(key, schema);
+  }
+  return schema;
+}
+
+/**
+ * (ADR-079) The decision protocol as the agent's definition enables it: the
+ * base instructions, plus one paragraph per extension the definition
+ * declares, naming exactly what it admits. Without `replyFirst` it IS
+ * `PROTOCOL_INSTRUCTIONS`, unchanged.
+ */
+export function protocolInstructionsFor(policy: ReplyFirstPolicy | undefined): string {
+  if (!policy) return PROTOCOL_INSTRUCTIONS;
+  const lines = [PROTOCOL_INSTRUCTIONS];
+  if (policy.afterReply) {
+    lines.push(
+      `- respond may carry "then": [{"capabilityId":"<id>","arguments":{...},"evidenceRefs":[]}] (at most ${MAX_DECISION_ACTIONS}; literal arguments). After the text is sent the platform performs each one as a governed proposal, in order, and then ends the turn: their outcomes arrive as observations in your next turn, never in this reply, so the text must not depend on them. Only these capabilities may go in "then": ${policy.afterReply.join(', ')}.`,
+    );
+  }
+  return lines.join('\n');
+}
+
 /**
  * Builds the provider-neutral model request of one iteration. The compiled
  * context travels structured and unmodified (it is what the ContextSnapshot
@@ -49,9 +89,9 @@ export function renderModelRequest(context: ExecutionContext, compiled: Compiled
   return {
     correlation: { correlationId: task.correlationId, taskId: task.taskId, runId: run.runId, agentId: agent.agentId },
     requirements: agent.modelRequirements,
-    messages: [{ role: 'system', content: PROTOCOL_INSTRUCTIONS }],
+    messages: [{ role: 'system', content: protocolInstructionsFor(agent.replyFirst) }],
     context: compiled,
-    outputContract: { kind: 'json', name: 'agent_decision', schema: AGENT_DECISION_JSON_SCHEMA },
+    outputContract: { kind: 'json', name: 'agent_decision', schema: agentDecisionJsonSchemaFor(decisionFeaturesOf(agent.replyFirst)) },
     limits: { timeoutMs },
   };
 }

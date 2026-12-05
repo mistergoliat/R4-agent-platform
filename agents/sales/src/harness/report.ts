@@ -63,7 +63,7 @@ export function buildReport(input: { id: string; title: string; mode: 'scripted'
       runSequence: s.runSequence,
       iteration: s.iteration,
       type: s.decision?.type ?? null,
-      capabilityId: s.decision && (s.decision.type === 'read_capability' || s.decision.type === 'propose_action') ? s.decision.capabilityId : null,
+      capabilityId: s.decision && (s.decision.type === 'read_capability' || s.decision.type === 'propose_action') && 'capabilityId' in s.decision ? s.decision.capabilityId : null,
       outcome: s.outcome,
       errorCode: s.error?.code ?? null,
       inputTokens: s.usage.inputTokens,

@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { budgetSchema } from './budget.js';
+import { NO_DECISION_FEATURES, type DecisionProtocolFeatures } from './decision.js';
 import {
   agentIdSchema,
+  capabilityIdSchema,
   positiveIntSchema,
   scopeSchema,
   slugSchema,
@@ -52,6 +54,26 @@ export const evaluationProfileSchema = z.strictObject({
 });
 
 /**
+ * (ADR-079, «reply first») Decision-protocol extensions this agent uses. Absent
+ * (the default), the agent's protocol, rendering and behaviour are exactly the
+ * base protocol's. Each member enables one extension and bounds it:
+ *
+ * - afterReply (D1): the write capabilities a `respond` may carry in `then`
+ *   — internal records whose result the reply never tells. Each runs through
+ *   the governed path after the response is recorded, before the turn closes.
+ */
+export const replyFirstPolicySchema = z.strictObject({
+  afterReply: uniqueArray(capabilityIdSchema).min(1).max(32).optional(),
+});
+export type ReplyFirstPolicy = z.infer<typeof replyFirstPolicySchema>;
+
+/** The decision-protocol features a definition's `replyFirst` enables (none without it). */
+export function decisionFeaturesOf(policy: ReplyFirstPolicy | undefined): DecisionProtocolFeatures {
+  if (!policy) return NO_DECISION_FEATURES;
+  return { then: policy.afterReply !== undefined, replyOnSuccess: false, actions: false, replyWith: false };
+}
+
+/**
  * Configuration of an agent — never an execution. A given (agentId, version)
  * is immutable once registered; changing behavior means publishing a new
  * version. Tasks pin the exact version they were assigned.
@@ -74,6 +96,8 @@ export const agentDefinitionSchema = z.strictObject({
   budgets: budgetSchema,
   delegationPolicy: delegationPolicySchema.default({ mode: 'none', allowedAgentIds: [] }),
   evaluationProfile: evaluationProfileSchema.nullable().default(null),
+  /** (ADR-079) Optional; absent = the base decision protocol, unchanged. */
+  replyFirst: replyFirstPolicySchema.optional(),
 });
 export type AgentDefinitionInput = z.input<typeof agentDefinitionSchema>;
 export type AgentDefinition = z.output<typeof agentDefinitionSchema>;

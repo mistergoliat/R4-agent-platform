@@ -267,8 +267,9 @@ export class MemorySession implements KernelSession {
 
   recordStep(record: StepRecord): Promise<RunStep> {
     this.#inject('recordStep');
-    // Mirrors agent_run_steps_context_snapshot_fk: a step references only a snapshot of its own iteration.
-    if (record.contextSnapshotId && !this.snapshots.some((s) => s.snapshotId === record.contextSnapshotId && s.iteration === record.iteration)) {
+    // Mirrors agent_run_steps_context_snapshot_fk: a model step references the snapshot of its own call; (ADR-079) a platform
+    // step the snapshot of the model call that drafted it (same run, earlier iteration).
+    if (record.contextSnapshotId && !this.snapshots.some((s) => s.snapshotId === record.contextSnapshotId && (record.origin === 'platform' ? s.iteration < record.iteration : s.iteration === record.iteration))) {
       return Promise.reject(new Error('referenced record does not exist (agent_run_steps_context_snapshot_fk)'));
     }
     const step = this.#toStep(record);

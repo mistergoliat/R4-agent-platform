@@ -5,13 +5,14 @@ import {
   type JsonObject,
   type ProposeActionDecision,
   type ReadCapabilityDecision,
+  type RespondDecision,
   type RunStep,
   type WaitDecision,
 } from '@r4/contracts';
 import type { ModelError, ModelFinishReason, ModelGateway, ModelUsage } from '@r4/model-gateway';
 import { emitTelemetry, type StructuredLogger } from '@r4/observability';
 import { budgetTerminationCode, checkBeforeModelCall, checkBeforeRead, checkBeforeWrite, modelCallTimeout, type BudgetExhaustion } from './budget.js';
-import type { ExecutionContext } from './context.js';
+import type { ExecutionContext, PlatformStep } from './context.js';
 import { parseAgentDecision, type DecisionError } from './decision-parser.js';
 import { renderModelRequest } from './request.js';
 import {
@@ -95,6 +96,7 @@ export class AgentKernel {
     const parsed = parseAgentDecision(result.response, {
       capabilities: context.capabilities,
       observationIds: new Set(context.observations.map((o) => o.observationId)),
+      ...(context.agent.replyFirst ? { replyFirst: context.agent.replyFirst } : {}),
     });
     const modelCall: ModelCallTelemetry = { latencyMs: result.response.latencyMs, cachedInputTokens: result.response.cachedInputTokens ?? null };
     return parsed.ok
@@ -109,7 +111,7 @@ export class AgentKernel {
 
       const loaded = await this.#call(session, () => session.load());
       if (!loaded.ok) return loaded.outcome;
-      const { context, pendingRead, pendingAction, turnResponse } = loaded.value;
+      const { context, pendingRead, pendingAction, turnResponse, platformStep } = loaded.value;
       const telemetry = {
         taskId: context.task.taskId,
         runId: context.run.runId,
@@ -135,6 +137,13 @@ export class AgentKernel {
 
       // R4-J1E-R2.2: a recorded response ends the turn. The platform closes it before the model is
       // asked anything — right after the response, or on resume after a crash between the two.
+      // ADR-079: what a recorded decision still asks of the platform (an action of its `then` or `actions`, or its
+      // reply) is performed before anything else — also on resume after a crash. Never a model call.
+      if (platformStep) {
+        const performed = await this.#performPlatformStep(session, context, platformStep);
+        if (performed) return performed;
+        continue;
+      }
       if (turnResponse) return this.#endTurn(session, context, turnResponse.step);
 
       const exhausted = checkBeforeModelCall(context.budget.limits, context.budget.usage);
@@ -187,7 +196,7 @@ export class AgentKernel {
         ...telemetry,
         outcome: 'accepted',
         decisionType: decision.type,
-        capabilityId: decision.type === 'read_capability' || decision.type === 'propose_action' ? decision.capabilityId : null,
+        capabilityId: (decision.type === 'read_capability' || decision.type === 'propose_action') && 'capabilityId' in decision ? decision.capabilityId : null,
       });
 
       switch (decision.type) {
@@ -217,6 +226,12 @@ export class AgentKernel {
           if (writeExhausted) {
             return this.#exhausted(session, writeExhausted, step({ decision, outcome: 'refused', error: { code: 'budget_exhausted', message: `${writeExhausted.dimension} reached` }, usage }), telemetry);
           }
+          if (!('capabilityId' in decision)) {
+            // ADR-079 D3: a sequence is recorded as the plan; each element is then its own platform proposal (next passes).
+            const recorded = await this.#call(session, () => session.recordStep(step({ decision, outcome: 'recorded', error: null, usage })));
+            if (!recorded.ok) return recorded.outcome;
+            continue;
+          }
           const recorded = await this.#call(session, () => session.recordStep(step({ decision, outcome: 'pending', error: null, usage })));
           if (!recorded.ok) return recorded.outcome;
           const action = await this.#executeAction(session, recorded.value, decision);
@@ -224,7 +239,8 @@ export class AgentKernel {
           continue;
         }
         case 'respond': {
-          // Recorded exactly as decided (protocol-valid): it becomes outbound. The next loop pass ends the turn.
+          // Recorded exactly as decided (protocol-valid): it becomes outbound. The next loop pass ends the turn
+          // (ADR-079 D1: after the platform has run the actions of its `then`).
           const recorded = await this.#call(session, () => session.recordStep(step({ decision, outcome: 'recorded', error: null, usage })));
           if (!recorded.ok) return recorded.outcome;
           continue;
@@ -237,6 +253,38 @@ export class AgentKernel {
           });
       }
     }
+  }
+
+  /**
+   * ADR-079: one step the platform owes a recorded decision, token-free and
+   * without a model call (origin `platform`). It is recorded under the next
+   * iteration, which is its idempotency key (anchor step + position): a
+   * worker that resumes the run finds it recorded and moves on.
+   *
+   * - action: recorded as its own pending proposal, then governed exactly
+   *   like a model proposal (policy, platform execution key, receipt,
+   *   observation) — or, when the platform refuses it beforehand (no write
+   *   budget, …), recorded `refused` with the reason: nothing executed.
+   * - respond: the reply text, recorded verbatim; it goes to delivery like
+   *   any response.
+   *
+   * Each carries the snapshot of the model call that drafted it.
+   */
+  async #performPlatformStep(session: KernelSession, context: ExecutionContext, owed: PlatformStep): Promise<KernelOutcome | null> {
+    const base = { runId: context.run.runId, iteration: context.iteration, error: null, usage: NO_USAGE, origin: 'platform' as const, contextSnapshotId: owed.source.contextSnapshotId };
+    if (owed.kind === 'respond') {
+      const decision: RespondDecision = { type: 'respond', content: owed.content };
+      const recorded = await this.#call(session, () => session.recordStep({ ...base, decision, outcome: 'recorded' }));
+      return recorded.ok ? null : recorded.outcome;
+    }
+    if (owed.rejection) {
+      // Refused by the platform before anything exists for it: one atomic record, nothing executed, nothing to recover.
+      const refused = await this.#call(session, () => session.recordStep({ ...base, decision: owed.decision, outcome: 'refused', error: owed.rejection }));
+      return refused.ok ? null : refused.outcome;
+    }
+    const recorded = await this.#call(session, () => session.recordStep({ ...base, decision: owed.decision, outcome: 'pending' }));
+    if (!recorded.ok) return recorded.outcome;
+    return this.#executeAction(session, recorded.value, owed.decision);
   }
 
   /**

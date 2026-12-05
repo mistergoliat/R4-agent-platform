@@ -147,6 +147,8 @@ export function agentDefinitionFromRow(row: Row): RegisteredAgentDefinition {
     evaluationProfile: (row.evaluation_profile as RegisteredAgentDefinition['evaluationProfile']) ?? null,
     contentHash: row.content_hash as string,
     registeredAt: iso(row.registered_at),
+    // ADR-079: present only for a definition that declares it.
+    ...(row.reply_first ? { replyFirst: row.reply_first } : {}),
   };
 }
 
