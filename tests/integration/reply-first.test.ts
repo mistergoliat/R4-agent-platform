@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { PlatformError, systemClock, uuidV7Generator, type ActionAttemptReport, type JsonObject, type LeaseToken } from '@r4/contracts';
 import { AgentKernel, KernelInterrupt, type KernelOutcome, type KernelSession } from '@r4/agent-kernel';
 import { AgentRegistry } from '@r4/agent-registry';
@@ -363,3 +364,51 @@ function openPoolFor(): Pool {
   cleanups.push(() => pool.end());
   return pool;
 }
+
+describe('ADR-079 D5: read_capability.replyWith against PostgreSQL', () => {
+  const MESSAGE_ID = 'platform_test.get_test_message';
+  /** A READ whose owner writes the requester-facing message (or withholds it). */
+  function withMessage(pool: Pool, message: string | null): CapabilityRegistry {
+    const registry = actionCapabilities(pool);
+    registry.register({
+      definition: {
+        capabilityId: MESSAGE_ID, version: 1, description: 'Returns an owner-written message for a synthetic offer. Test-only.', owner: 'platform-test', riskClass: 'READ',
+        requiredScopes: ['platform_test.read'], identityRequirement: 'none', confirmationPolicy: 'none', approvalPolicy: 'none', idempotency: 'inherent',
+        retryPolicy: { maxAttempts: 1, initialBackoffMs: 0 }, timeoutMs: 1000, freshnessTtlMs: 60_000, auditLevel: 'minimal', messageOutputFields: ['message'],
+      },
+      input: z.strictObject({ offerKey: z.string() }),
+      output: z.strictObject({ offerKey: z.string(), message: z.string().optional() }),
+      handler: (input) => Promise.resolve({ offerKey: input.offerKey, ...(message === null ? {} : { message }) }),
+    });
+    return registry;
+  }
+  const readWith: FakeModelStep = { type: 'structured', data: { type: 'read_capability', capabilityId: MESSAGE_ID, arguments: { offerKey: 'o-1' }, replyWith: 'message' } };
+
+  it('the owner message is the response, unchanged; one model call; the turn closes', async () => {
+    const message = 'Oferta o-1: 2 × Artículo — total $20.000.\n¿Te la confirmo?';
+    const taskId = await createTask('d5-message');
+    const w = await worker({ capabilities: withMessage(platform.pool, message), script: [readWith, respond('never asked')] });
+    await runToEnd(w);
+    expect(w.provider.callCount).toBe(1);
+    expect(await stepSummary(taskId)).toEqual([
+      ['read_capability', 'observed', 'model', null],
+      ['respond', 'recorded', 'platform', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    const [run] = (await platform.tasks.getTask(taskId)).runs;
+    const reply = (await stepsOf(platform.pool, run!.runId))[1]!;
+    expect(reply.decision).toEqual({ type: 'respond', content: message });
+  });
+
+  it('the owner withholds the message: nothing is sent; the model decides with the observation', async () => {
+    const taskId = await createTask('d5-withheld');
+    const w = await worker({ capabilities: withMessage(platform.pool, null), script: [readWith, respond('La oferta no está disponible.')] });
+    await runToEnd(w);
+    expect(w.provider.callCount).toBe(2);
+    expect((await stepSummary(taskId)).map((s) => s.slice(0, 3))).toEqual([
+      ['read_capability', 'observed', 'model'],
+      ['respond', 'recorded', 'model'],
+      ['wait', 'recorded', 'platform'],
+    ]);
+  });
+});

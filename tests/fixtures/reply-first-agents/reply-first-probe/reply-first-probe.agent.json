@@ -31,6 +31,7 @@
   "replyFirst": {
     "afterReply": ["platform_test.set_test_record"],
     "replyOnSuccess": ["platform_test.set_test_record"],
-    "actionSequences": true
+    "actionSequences": true,
+    "replyWith": true
   }
 }

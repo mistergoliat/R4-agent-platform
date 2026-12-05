@@ -72,18 +72,23 @@ export const evaluationProfileSchema = z.strictObject({
  *   `{"$from": i, "field": "…"}`, an output field capability i declares
  *   referenceable. The first rejection or failure stops the rest (recorded
  *   skipped); an approval stops the sequence there.
+ * - replyWith (D5): `read_capability` may carry `replyWith`, an output field
+ *   its capability declares as a message for the requester; if the read
+ *   succeeds with that field, its value is recorded verbatim as the turn's
+ *   response and the turn closes; otherwise nothing is sent.
  */
 export const replyFirstPolicySchema = z.strictObject({
   afterReply: uniqueArray(capabilityIdSchema).min(1).max(32).optional(),
   replyOnSuccess: uniqueArray(capabilityIdSchema).max(32).optional(),
   actionSequences: z.literal(true).optional(),
+  replyWith: z.literal(true).optional(),
 });
 export type ReplyFirstPolicy = z.infer<typeof replyFirstPolicySchema>;
 
 /** The decision-protocol features a definition's `replyFirst` enables (none without it). */
 export function decisionFeaturesOf(policy: ReplyFirstPolicy | undefined): DecisionProtocolFeatures {
   if (!policy) return NO_DECISION_FEATURES;
-  return { then: policy.afterReply !== undefined, replyOnSuccess: policy.replyOnSuccess !== undefined, actions: policy.actionSequences === true, replyWith: false };
+  return { then: policy.afterReply !== undefined, replyOnSuccess: policy.replyOnSuccess !== undefined, actions: policy.actionSequences === true, replyWith: policy.replyWith === true };
 }
 
 /**

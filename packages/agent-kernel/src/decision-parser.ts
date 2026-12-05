@@ -88,6 +88,10 @@ function semanticError(decision: AgentDecision, context: DecisionValidationConte
       if (capability.riskClass !== 'READ') {
         return error('capability_not_permitted', `${capability.capabilityId} is ${capability.riskClass}; only READ capabilities are invoked (writes are proposed)`);
       }
+      // ADR-079 D5: only a field the capability's owner declares as a message for the requester.
+      if (decision.replyWith !== undefined && !capability.messageOutputFields?.includes(decision.replyWith)) {
+        return error('capability_not_permitted', `${decision.replyWith} is not declared by ${capability.capabilityId} as a message for the requester`);
+      }
       return null;
     }
     case 'propose_action': {

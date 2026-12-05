@@ -540,3 +540,74 @@ describe('ADR-079: what a capability declares about its output', () => {
     expect(Object.keys(new CapabilityRegistry().registerWrite(write({})))).not.toContain('referenceableOutputFields');
   });
 });
+
+const OFFER: CapabilityDescriptor = { capabilityId: 'platform_test.get_offer', version: 1, description: 'Synthetic read with an owner message', riskClass: 'READ', inputSchema: { type: 'object' }, messageOutputFields: ['message'] };
+const REPLY_WITH: ReplyFirstPolicy = { replyWith: true };
+const offerSession = (read: MemorySessionOptions['read']) => sessionWith(REPLY_WITH, { capabilities: [...CAPABILITIES, OFFER], ...(read ? { read } : {}) });
+const readWith = (replyWith = 'message') => ({ type: 'structured' as const, data: { type: 'read_capability', capabilityId: OFFER.capabilityId, arguments: { id: 1 }, replyWith } });
+
+describe('ADR-079 D5: read_capability.replyWith', () => {
+  const context: DecisionValidationContext = { capabilities: [...CAPABILITIES, OFFER], observationIds: new Set(), replyFirst: REPLY_WITH };
+
+  it('parser: only a field the capability declares as a message', () => {
+    expect(parseAgentDecision(response(readWith().data), context)).toMatchObject({ ok: true });
+    expect(parseAgentDecision(response(readWith('total').data), context)).toMatchObject({ ok: false, error: { code: 'capability_not_permitted' } });
+    expect(parseAgentDecision(response({ type: 'read_capability', capabilityId: READ_FACT.capabilityId, arguments: {}, replyWith: 'message' }), context)).toMatchObject({ ok: false, error: { code: 'capability_not_permitted' } });
+    expect(protocolInstructionsFor(REPLY_WITH, [OFFER])).toContain(`${OFFER.capabilityId}: message`);
+  });
+
+  it('the read returns the field: it is the response, byte for byte (platform), and the turn closes; one model call', async () => {
+    const message = 'Oferta: 1 × Artículo — $10.000\n¿La confirmo?  ';
+    const trimmedOwner = message.trim();
+    const session = offerSession(() => ({ outcome: 'succeeded', payload: { message: trimmedOwner, total: 10 } }));
+    const { provider } = await run([readWith(), respond('never asked')], session);
+    expect(summary(session)).toEqual([
+      ['read_capability', 'observed', 'model', null],
+      ['respond', 'recorded', 'platform', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    expect(said(session)).toEqual([[trimmedOwner, 'platform']]);
+    expect(provider.callCount).toBe(1);
+  });
+
+  it.each([
+    ['the field is absent (e.g. the offer is blocked)', () => ({ outcome: 'succeeded' as const, payload: { total: 10 } })],
+    ['the read failed', () => ({ outcome: 'failed' as const, payload: null })],
+    ['the field is not a string', () => ({ outcome: 'succeeded' as const, payload: { message: 42 } })],
+    ['the field would be altered by recording (surrounding spaces)', () => ({ outcome: 'succeeded' as const, payload: { message: ' hola ' } })],
+  ])('%s: nothing is sent; the model is asked with the observation', async (_name, read) => {
+    const session = offerSession(read);
+    const { provider } = await run([readWith(), respond('Te cuento otra cosa.')], session);
+    expect(said(session)).toEqual([['Te cuento otra cosa.', 'model']]);
+    expect(provider.callCount).toBe(2);
+  });
+
+  it('crash after the read is observed, before the reply: the next worker records it once, without the model', async () => {
+    const session = offerSession(() => ({ outcome: 'succeeded', payload: { message: 'Oferta lista.' } }));
+    const original = session.recordStep.bind(session);
+    let recorded = 0;
+    session.recordStep = (record) => (++recorded === 2 ? Promise.reject(new KernelInterrupt('unavailable')) : original(record));
+    expect(await kernelWith([readWith()]).kernel.run(session)).toEqual({ kind: 'interrupted', cause: 'unavailable' });
+    session.recordStep = original;
+    const second = kernelWith([]);
+    await second.kernel.run(session);
+    expect(second.provider.callCount).toBe(0);
+    expect(said(session)).toEqual([['Oferta lista.', 'platform']]);
+    expect(session.reads).toHaveLength(1);
+  });
+
+  it('capability contract: a message field must be a string output property', () => {
+    const read = (messageOutputFields: string[]) => ({
+      definition: {
+        capabilityId: 'platform_test.offer', version: 1, description: 'd', owner: 'platform-test', riskClass: 'READ' as const, requiredScopes: ['platform_test.read'],
+        identityRequirement: 'none' as const, confirmationPolicy: 'none' as const, approvalPolicy: 'none' as const, idempotency: 'inherent' as const,
+        retryPolicy: { maxAttempts: 1, initialBackoffMs: 0 }, timeoutMs: 1000, freshnessTtlMs: null, auditLevel: 'minimal' as const, messageOutputFields,
+      },
+      input: z.strictObject({}),
+      output: z.strictObject({ message: z.string().optional(), total: z.number() }),
+      handler: () => Promise.resolve({ total: 1 }),
+    });
+    expect(new CapabilityRegistry().register(read(['message'])).messageOutputFields).toEqual(['message']);
+    expect(() => new CapabilityRegistry().register(read(['total']))).toThrow(/not a string property/);
+  });
+});

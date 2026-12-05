@@ -2,6 +2,7 @@ import {
   isOutputReferenceLike,
   isSingleActionDecision,
   outputReferenceSchema,
+  respondDecisionSchema,
   schemaPropertyOf,
   type JsonValue,
   type ProposeActionSequenceDecision,
@@ -27,6 +28,8 @@ export interface CapabilityDescriptor {
   readonly inputSchema: Readonly<Record<string, unknown>>;
   /** (ADR-079 D3) Output fields a later action of a sequence may reference (`$from`), as the owner declared them. */
   readonly referenceableOutputFields?: readonly string[];
+  /** (ADR-079 D5) String output fields the owner declares as a message for the requester (`replyWith`). */
+  readonly messageOutputFields?: readonly string[];
 }
 
 /**
@@ -212,6 +215,11 @@ function platformContinuation(steps: readonly RunStep[], observations: readonly 
   if (decision?.type === 'propose_action' && 'actions' in decision && anchor.outcome === 'recorded') {
     return sequenceContinuation(anchor, decision, tail, observations, capabilities, budget);
   }
+  // D5: a read carrying `replyWith` — the owner's message, byte for byte, when the read succeeded and returned it.
+  if (decision?.type === 'read_capability' && decision.replyWith !== undefined && anchor.outcome === 'observed') {
+    const message = ownerMessageOf(observations.find((o) => o.observationId === anchor.observationId), decision.replyWith);
+    return message === null ? NOTHING_OWED : walk(anchor, tail, [{ kind: 'respond', content: message }], null, budget);
+  }
   // D4 (handoff, consultation): the Temporal Runtime records the reply atomically with the request; it closes as a respond.
   return plain;
 }
@@ -343,4 +351,19 @@ function jsonTypeAdmits(type: unknown, value: JsonValue): boolean {
                 : t === 'object' ? value !== null && typeof value === 'object' && !Array.isArray(value)
                   : false,
   );
+}
+
+/**
+ * (ADR-079 D5) The message field of a successful read, only if it can be the
+ * response exactly as the owner wrote it (a valid response that recording
+ * would not alter); anything else — failed read, absent or empty field — is
+ * no message, and the model is asked as for any read.
+ */
+function ownerMessageOf(observation: Observation | undefined, field: string): string | null {
+  const payload = observation?.outcome === 'succeeded' ? observation.payload : null;
+  if (payload === null || payload === undefined || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const message = payload[field];
+  if (typeof message !== 'string') return null;
+  const asResponse = respondDecisionSchema.safeParse({ type: 'respond', content: message });
+  return asResponse.success && asResponse.data.content === message ? message : null;
 }

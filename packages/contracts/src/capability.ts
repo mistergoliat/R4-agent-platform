@@ -87,6 +87,12 @@ export const capabilityDefinitionSchema = z
      * the owner; each must be a property of `outputSchema`.
      */
     referenceableOutputFields: uniqueArray(z.string().regex(OUTPUT_FIELD)).min(1).max(16).optional(),
+    /**
+     * (ADR-079 D5) Top-level string output fields that are a message for the
+     * requester, written by the capability's owner: a `read_capability` may ask
+     * (`replyWith`) that it be sent, verbatim, as the turn's response.
+     */
+    messageOutputFields: uniqueArray(z.string().regex(OUTPUT_FIELD)).min(1).max(16).optional(),
   })
   .superRefine((definition, ctx) => {
     // Blind retries of writes are forbidden: a retried non-read must be keyed.
@@ -116,6 +122,9 @@ export const capabilityDefinitionSchema = z
     }
     for (const field of definition.referenceableOutputFields ?? []) {
       if (schemaPropertyOf(definition.outputSchema, field) === undefined) ctx.addIssue({ code: 'custom', path: ['referenceableOutputFields'], message: `${field} is not a property of the output schema` });
+    }
+    for (const field of definition.messageOutputFields ?? []) {
+      if (schemaPropertyOf(definition.outputSchema, field)?.type !== 'string') ctx.addIssue({ code: 'custom', path: ['messageOutputFields'], message: `${field} is not a string property of the output schema` });
     }
   });
 export type CapabilityDefinition = z.infer<typeof capabilityDefinitionSchema>;

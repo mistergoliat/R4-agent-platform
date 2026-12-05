@@ -87,6 +87,12 @@ export function protocolInstructionsFor(policy: ReplyFirstPolicy | undefined, ca
       `- propose_action, request_handoff and request_consultation may carry "replyOnSuccess":"<text>": the platform sends exactly that text as your reply and ends the turn only if everything succeeded (every action backed by a receipt, or the request registered); if anything is denied, rejected, fails or awaits approval the text is discarded unsent and you decide again with the observations. Write it as "it was done", using only data you already have from observations, never data the result itself brings. Proposals admit it only for: ${admitted}.${policy.afterReply ? ' A proposal carrying "replyOnSuccess" may also carry "then", performed after the reply.' : ''}`,
     );
   }
+  if (policy.replyWith) {
+    const declared = capabilities.filter((c) => c.messageOutputFields?.length).map((c) => `${c.capabilityId}: ${c.messageOutputFields!.join(', ')}`);
+    lines.push(
+      `- read_capability may carry "replyWith":"<output field>": if the read succeeds and returns that field, the platform sends its value, unchanged, as your reply and ends the turn; otherwise nothing is sent and you decide again with the observation. Only fields the capability declares as a message for the requester: ${declared.length > 0 ? declared.join('; ') : 'none'}.`,
+    );
+  }
   return lines.join('\n');
 }
 

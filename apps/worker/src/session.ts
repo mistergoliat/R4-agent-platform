@@ -367,6 +367,7 @@ function toDescriptor(definition: CapabilityDefinition): CapabilityDescriptor {
     inputSchema: definition.inputSchema,
     // ADR-079: what the owner declared about its output, only when it declared it.
     ...(definition.referenceableOutputFields ? { referenceableOutputFields: definition.referenceableOutputFields } : {}),
+    ...(definition.messageOutputFields ? { messageOutputFields: definition.messageOutputFields } : {}),
   };
 }
 
