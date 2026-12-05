@@ -26,7 +26,7 @@ import {
 } from '@r4/persistence-postgres';
 import { TaskRuntime, ExecutionRuntime, TemporalRuntime } from '@r4/task-runtime';
 import { AutonomyControls, ProductionOperator } from '@r4/live-ops';
-import { buildApp, type ReadinessReport, type AppDependencies } from './app.js';
+import { buildApp, type ReadinessReport, type AppDependencies, type QaReads } from './app.js';
 import type { ApiConfig } from './config.js';
 import type { PrincipalResolver } from './principal.js';
 import { createServiceReader } from './service-reader.js';
@@ -65,6 +65,8 @@ export async function createPlatform(config: ApiConfig, overrides: PlatformOverr
   // ADR-050: built before connecting, so a malformed key or operators file fails the boot.
   const humanContext = overrides.humanContext ?? createConsoleOperatorContext({ key: config.consoleOperatorKey, operatorsFile: config.consoleOperatorsFile, deskKey: config.deskOperatorKey, deskOperatorsFile: config.deskOperatorsFile, clock });
   const pool = createPool({ connectionString: config.databaseUrl, logger, applicationName: 'r4-api', max: config.dbPoolMax });
+  // ADR-080 D1: a small second pool on the QA database, opened with a SELECT-only role. Nothing of the Core runs on it.
+  const qaPool = config.qaDatabaseUrl ? createPool({ connectionString: config.qaDatabaseUrl, logger, applicationName: 'r4-api-qa', max: 2 }) : null;
 
   try {
     // Schema changes are explicit (`npm run db:migrate`); the API never migrates implicitly.
@@ -84,6 +86,15 @@ export async function createPlatform(config: ApiConfig, overrides: PlatformOverr
     const productionStore = new PostgresProductionStore(pool);
     const production = new ProductionOperator({ store: productionStore, temporal, controls: new AutonomyControls({ store: productionStore, logger }), ids, logger });
 
+    // ADR-080 D4: QA never decides readiness; it is reported apart, and a slow QA (the pool waits 5 s to connect) is
+    // cut at 1 s so /ready stays fast for probes with short timeouts.
+    const qaState = async (): Promise<'absent' | 'ok' | 'unreachable'> => {
+      if (!qaPool) return 'absent';
+      let timer: NodeJS.Timeout | undefined;
+      const slow = new Promise<'unreachable'>((resolve) => { timer = setTimeout(() => resolve('unreachable'), 1_000); });
+      const probe = qaPool.query('select 1').then(() => 'ok' as const, () => 'unreachable' as const);
+      return Promise.race([probe, slow]).finally(() => clearTimeout(timer));
+    };
     const readiness = async (): Promise<ReadinessReport> => {
       const database = await checkDatabaseReadiness(pool);
       return {
@@ -91,6 +102,7 @@ export async function createPlatform(config: ApiConfig, overrides: PlatformOverr
         checks: {
           database: { ok: database.ok, reachable: database.reachable, pendingMigrations: database.pendingMigrations, modifiedMigrations: database.modifiedMigrations },
           agentDefinitions: { ok: true, loaded: loaded.length },
+          qa: await qaState(),
         },
       };
     };
@@ -99,6 +111,7 @@ export async function createPlatform(config: ApiConfig, overrides: PlatformOverr
     const incidents = new PostgresIncidents(pool, clock);
     const app = buildApp({ logger, tasks, agents, readiness, temporal, production, consoleReads: new PostgresConsoleReads(pool, clock), incidents, feedback: new PostgresFeedback(pool, clock), contactLinks: new PostgresContactLinks(pool), contact: new PostgresContactStore(pool), transcripts: new PostgresTranscripts(pool),
       insights: new PostgresInsights(pool, clock, incidents), knowledge: new PostgresKnowledge(pool), drafts: new PostgresAgentDrafts(pool), artifacts: new PostgresArtifacts(pool), facts: new PostgresArtifactFacts(pool),
+      ...(qaPool ? { qa: qaReads(qaPool, clock, logger) } : {}),
       ...(serviceReader ? { serviceReader } : {}),
       ...(humanContext ? { humanContext } : {}),
       ...(config.anonymousWrites ? { anonymousWrites: config.anonymousWrites } : {}),
@@ -116,10 +129,43 @@ export async function createPlatform(config: ApiConfig, overrides: PlatformOverr
       async close() {
         await app.close();
         await pool.end();
+        await qaPool?.end();
       },
     };
   } catch (error) {
     await pool.end().catch(() => undefined);
+    await qaPool?.end().catch(() => undefined);
     throw error;
   }
+}
+
+/**
+ * ADR-080 D2: the six conversation reads on the QA pool, with the same read classes production uses. A failure that is
+ * not the platform's own answer (not found, validation) means QA is unavailable: 503, production untouched.
+ */
+function qaReads(qaPool: Pool, clock: Clock, logger: Logger): QaReads {
+  const tasks = new PostgresTaskRuntimeStore(qaPool);
+  const production = new PostgresProductionStore(qaPool);
+  const reads = new PostgresConsoleReads(qaPool, clock);
+  const guard = <T>(read: Promise<T>): Promise<T> =>
+    read.catch((error: unknown) => {
+      if (error instanceof PlatformError) throw error;
+      logger.warn({ err: { message: (error as Error).message, code: (error as { code?: string }).code } }, 'qa read failed');
+      throw new PlatformError('unavailable', 'qa_unavailable', 'the QA database is not available');
+    });
+  const found = <T>(value: T | null | undefined, what: string, id: string): T => {
+    if (value == null) throw new PlatformError('not_found', `${what}_not_found`, `${what} ${id} not found`);
+    return value;
+  };
+  return {
+    conversations: (limit = 100) => guard(production.conversations(Math.min(Math.max(limit, 1), 500))),
+    task: (taskId) => guard(tasks.getTaskView(taskId)).then((view) => found(view, 'task', taskId)),
+    thread: async (taskId, after) => {
+      const all = await guard(production.thread(taskId));
+      return { entries: after ? all.filter((e) => e.cursor > after) : all, cursor: all.at(-1)?.cursor ?? after ?? null };
+    },
+    outboundForTask: (taskId) => guard(production.outboundForTask(taskId)),
+    run: (runId) => guard(tasks.getRun(runId)).then((run) => found(run, 'run', runId)),
+    runSteps: (runId) => guard(reads.runSteps(runId)),
+  };
 }
