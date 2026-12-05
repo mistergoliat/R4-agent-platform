@@ -91,7 +91,7 @@ function semanticError(decision: AgentDecision, context: DecisionValidationConte
     case 'propose_action': {
       if (!('capabilityId' in decision)) return error('invalid_decision_schema', 'action sequences are not enabled for this agent');
       // Structure only: whether the action may execute is the Policy Engine's decision, not the kernel's.
-      return writeError(decision, context, 'the proposed capability is not available to this run') ?? thenError(decision.then, context);
+      return writeError(decision, context, 'the proposed capability is not available to this run') ?? replyError(decision, decision.capabilityId, context) ?? thenError(decision.then, context);
     }
     case 'complete': {
       const unknown = decision.result.evidence.filter((id) => !context.observationIds.has(id));
@@ -124,6 +124,22 @@ function writeError(element: ActionElement, context: DecisionValidationContext, 
   const unknown = (element.evidenceRefs ?? []).filter((id) => !context.observationIds.has(id));
   if (unknown.length > 0) {
     return error('unknown_evidence', `evidenceRefs must reference observations of this task (${unknown.length} unknown)`);
+  }
+  return null;
+}
+
+
+/**
+ * (ADR-079 D4) A proposal's `replyOnSuccess` only for a capability the
+ * definition declares as admitting it (for a sequence: its last action), and
+ * a proposal's `then` only together with such a reply.
+ */
+function replyError(decision: { readonly replyOnSuccess?: string | undefined; readonly then?: readonly ActionElement[] | undefined }, capabilityId: string, context: DecisionValidationContext): DecisionError | null {
+  if (decision.then && decision.replyOnSuccess === undefined) {
+    return error('invalid_decision_schema', '"then" on a proposal runs after its "replyOnSuccess"; without one, propose the actions instead');
+  }
+  if (decision.replyOnSuccess !== undefined && !(context.replyFirst?.replyOnSuccess ?? []).includes(capabilityId)) {
+    return error('capability_not_permitted', `${capabilityId} is not declared to admit "replyOnSuccess"`);
   }
   return null;
 }

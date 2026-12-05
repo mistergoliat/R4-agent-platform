@@ -61,16 +61,23 @@ export const evaluationProfileSchema = z.strictObject({
  * - afterReply (D1): the write capabilities a `respond` may carry in `then`
  *   — internal records whose result the reply never tells. Each runs through
  *   the governed path after the response is recorded, before the turn closes.
+ * - replyOnSuccess (D4): the write capabilities whose proposal may carry
+ *   `replyOnSuccess` (a single action, or the last one of a sequence): the
+ *   result is only «it was done», so the text needs nothing the result
+ *   brings. Declaring it (even empty) also lets `request_handoff` and
+ *   `request_consultation` carry one. A proposal with a reply may carry
+ *   `then` too (with `afterReply`).
  */
 export const replyFirstPolicySchema = z.strictObject({
   afterReply: uniqueArray(capabilityIdSchema).min(1).max(32).optional(),
+  replyOnSuccess: uniqueArray(capabilityIdSchema).max(32).optional(),
 });
 export type ReplyFirstPolicy = z.infer<typeof replyFirstPolicySchema>;
 
 /** The decision-protocol features a definition's `replyFirst` enables (none without it). */
 export function decisionFeaturesOf(policy: ReplyFirstPolicy | undefined): DecisionProtocolFeatures {
   if (!policy) return NO_DECISION_FEATURES;
-  return { then: policy.afterReply !== undefined, replyOnSuccess: false, actions: false, replyWith: false };
+  return { then: policy.afterReply !== undefined, replyOnSuccess: policy.replyOnSuccess !== undefined, actions: false, replyWith: false };
 }
 
 /**

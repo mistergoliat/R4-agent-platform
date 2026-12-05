@@ -213,6 +213,67 @@ describe('ADR-079 D1: respond.then against PostgreSQL', () => {
 
   it('the definition keeps its replyFirst through registration (durable column)', async () => {
     const stored = await new PostgresAgentDefinitionStore(platform.pool).get(AGENT, 1);
-    expect(stored?.replyFirst).toEqual({ afterReply: [SET_TEST_RECORD_ID] });
+    expect(stored?.replyFirst).toMatchObject({ afterReply: [SET_TEST_RECORD_ID] });
+  });
+});
+
+describe('ADR-079 D4: replyOnSuccess against PostgreSQL', () => {
+  const proposeReply = (recordKey: string, value: string, replyOnSuccess: string, extra: JsonObject = {}): FakeModelStep => ({ type: 'structured', data: { type: 'propose_action', capabilityId: SET_TEST_RECORD_ID, arguments: { recordKey, value, ...extra }, replyOnSuccess } });
+
+  it('receipt-backed success: the text is the turn response (platform step, drafted by the proposal call), the turn closes', async () => {
+    const taskId = await createTask('d4-success');
+    const w = await worker({ script: [proposeReply('d4-a', 'x', 'Listo, quedó guardado.'), respond('never asked')] });
+    await runToEnd(w);
+    expect(w.provider.callCount).toBe(1);
+    expect(await stepSummary(taskId)).toEqual([
+      ['propose_action', 'observed', 'model', null],
+      ['respond', 'recorded', 'platform', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    const [run] = (await platform.tasks.getTask(taskId)).runs;
+    const steps = await stepsOf(platform.pool, run!.runId);
+    expect(steps[1]!.decision).toEqual({ type: 'respond', content: 'Listo, quedó guardado.' });
+    expect(steps[1]!.contextSnapshotId).toBe(steps[0]!.contextSnapshotId);
+  });
+
+  it('a domain rejection (receipt-backed, no effect): the text is discarded and the model decides with the observation', async () => {
+    const taskId = await createTask('d4-rejected');
+    await platform.pool.query(`insert into platform_test.records (record_key, value, version) values ('d4-b', 'old', 3) on conflict do nothing`);
+    const w = await worker({ script: [proposeReply('d4-b', 'x', 'Listo, quedó guardado.', { expectedVersion: 99 }), respond('No se pudo guardar.')] });
+    await runToEnd(w);
+    expect(w.provider.callCount).toBe(2);
+    const [run] = (await platform.tasks.getTask(taskId)).runs;
+    const responses = (await stepsOf(platform.pool, run!.runId)).filter((s) => s.decision?.type === 'respond').map((s) => [s.decision?.type === 'respond' ? s.decision.content : null, s.origin]);
+    expect(responses).toEqual([['No se pudo guardar.', 'model']]);
+  });
+
+  it('a handoff with its reply: the reply is recorded in the transaction that registers the request; the task is with humans', async () => {
+    const taskId = await createTask('d4-handoff');
+    const handoff: FakeModelStep = { type: 'structured', data: { type: 'request_handoff', summary: 'needs a person', contextRefs: [], replyOnSuccess: 'Te paso con una persona del equipo.' } };
+    const w = await worker({ script: [handoff, respond('never asked')] });
+    await runToEnd(w);
+    expect(w.provider.callCount).toBe(1);
+    expect(await stepSummary(taskId)).toEqual([
+      ['request_handoff', 'recorded', 'model', null],
+      ['respond', 'recorded', 'platform', null],
+    ]);
+    const view = await platform.tasks.getTask(taskId);
+    expect(view.task.status).toBe('blocked');
+    const humans = await platform.pool.query<{ kind: string; status: string }>('select kind, status from human_requests where task_id = $1', [taskId]);
+    expect(humans.rows).toEqual([{ kind: 'handoff', status: 'requested' }]);
+  });
+
+  it('a consultation the platform refuses (expiry in the past): no request, no reply; the model decides again', async () => {
+    const taskId = await createTask('d4-consult-refused');
+    const consult: FakeModelStep = { type: 'structured', data: { type: 'request_consultation', question: 'q?', contextRefs: [], expiresAt: '2020-01-01T00:00:00.000Z', replyOnSuccess: 'Lo consulto y te aviso.' } };
+    const w = await worker({ script: [consult, respond('Déjame revisarlo de otra forma.')] });
+    await runToEnd(w);
+    expect(w.provider.callCount).toBe(2);
+    expect(await stepSummary(taskId)).toEqual([
+      ['request_consultation', 'refused', 'model', 'expiry_in_past'],
+      ['respond', 'recorded', 'model', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    expect((await platform.pool.query('select 1 from human_requests where task_id = $1', [taskId])).rowCount).toBe(0);
   });
 });

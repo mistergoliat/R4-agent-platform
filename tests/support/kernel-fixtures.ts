@@ -164,6 +164,8 @@ export interface MemorySessionOptions {
   readonly compiler?: ContextCompiler;
   /** Extra context sources appended to the platform ones (ignored when `compiler` is given). */
   readonly contextSources?: readonly ContextSource[];
+  /** (ADR-056 D1 stand-in) A consultation is recorded and the run goes on. */
+  readonly consultationsWithoutPause?: boolean;
   /** The run of this session (default: a first run of the task). */
   readonly run?: AgentRun;
 }
@@ -220,6 +222,11 @@ export class MemorySession implements KernelSession {
     }
     this.steps.push(this.#toStep(record));
     if (decision.type === 'manage_goal') return Promise.resolve({ kind: 'continued' });
+    // ADR-079 D4: the reply a registered request carried is recorded with it (platform, drafted by the request's call).
+    if ((decision.type === 'request_consultation' || decision.type === 'request_handoff') && decision.replyOnSuccess !== undefined) {
+      this.steps.push(this.#toStep({ runId: record.runId, iteration: record.iteration + 1, decision: { type: 'respond', content: decision.replyOnSuccess }, outcome: 'recorded', error: null, usage: { inputTokens: 0, outputTokens: 0 }, origin: 'platform', contextSnapshotId: record.contextSnapshotId ?? null }));
+    }
+    if (decision.type === 'request_consultation' && this.#options.consultationsWithoutPause) return Promise.resolve({ kind: 'continued' });
     this.waits.push(decision);
     this.waitHorizons.push(record.inputHorizonSnapshotId);
     const termination: KernelTermination = { reason: 'waiting', code: 'waiting', message: 'task suspended by a structured decision', details: null };

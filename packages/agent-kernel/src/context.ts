@@ -142,7 +142,7 @@ export function buildExecutionState(input: ExecutionStateInput): ExecutionState 
     last && last.outcome === 'pending' && last.decision?.type === 'read_capability' ? { step: last, decision: last.decision } : null;
   const pendingAction =
     last && last.outcome === 'pending' && isSingleActionDecision(last.decision) ? { step: last, decision: last.decision } : (input.carriedAction ?? null);
-  const owed = last && last.outcome !== 'pending' ? platformContinuation(steps, { limits, usage }) : NOTHING_OWED;
+  const owed = last && last.outcome !== 'pending' ? platformContinuation(steps, input.observations, { limits, usage }) : NOTHING_OWED;
 
   return {
     context: {
@@ -179,7 +179,7 @@ type PlanItem = { readonly kind: 'action'; readonly element: ActionElement } | {
  * response, the response that closes it. Every platform step has a fixed
  * place (anchor + position), so the walk is the idempotency rule.
  */
-function platformContinuation(steps: readonly RunStep[], budget: { limits: ExecutionLimits; usage: ExecutionUsage }): Owed {
+function platformContinuation(steps: readonly RunStep[], observations: readonly Observation[], budget: { limits: ExecutionLimits; usage: ExecutionUsage }): Owed {
   const last = steps.at(-1)!;
   // Without an ADR-079 decision this is exactly R4-J1E-R2.2: a recorded respond as the last step closes the turn.
   const plain: Owed = last.outcome === 'recorded' && last.decision?.type === 'respond' ? { turnResponse: { step: last }, platformStep: null } : NOTHING_OWED;
@@ -194,6 +194,13 @@ function platformContinuation(steps: readonly RunStep[], budget: { limits: Execu
   if (decision?.type === 'respond' && anchor.outcome === 'recorded' && decision.then) {
     return walk(anchor, tail, decision.then.map((element) => ({ kind: 'action', element }) as const), anchor, budget);
   }
+  // D4: a single proposal carrying `replyOnSuccess` — the reply is recorded only if its action succeeded with a receipt;
+  // otherwise nothing is owed and the model is asked, as for any proposal. `then` follows the reply.
+  if (isSingleActionDecision(decision) && decision.replyOnSuccess !== undefined && anchor.outcome === 'observed') {
+    if (!succeeded(anchor, observations)) return NOTHING_OWED;
+    return walk(anchor, tail, [{ kind: 'respond', content: decision.replyOnSuccess }, ...(decision.then ?? []).map((element) => ({ kind: 'action', element }) as const)], null, budget);
+  }
+  // D4 (handoff, consultation): the Temporal Runtime records the reply atomically with the request; it closes as a respond.
   return plain;
 }
 
@@ -231,4 +238,10 @@ export function readableCapabilities(context: ExecutionContext): CapabilityDescr
 export function visibleCapabilities(context: ExecutionContext): CapabilityDescriptor[] {
   const { limits, usage } = context.budget;
   return limits.maxWriteActions - usage.writeActions > 0 ? [...context.capabilities] : readableCapabilities(context);
+}
+
+/** An action step whose outcome is a receipt-backed success (the only "it was done"). */
+function succeeded(step: RunStep, observations: readonly Observation[]): boolean {
+  const observation = step.outcome === 'observed' ? observations.find((o) => o.observationId === step.observationId) : undefined;
+  return observation?.outcome === 'succeeded' && observation.source.kind === 'action' && observation.source.receiptId !== null;
 }

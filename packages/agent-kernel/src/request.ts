@@ -76,6 +76,12 @@ export function protocolInstructionsFor(policy: ReplyFirstPolicy | undefined): s
       `- respond may carry "then": [{"capabilityId":"<id>","arguments":{...},"evidenceRefs":[]}] (at most ${MAX_DECISION_ACTIONS}; literal arguments). After the text is sent the platform performs each one as a governed proposal, in order, and then ends the turn: their outcomes arrive as observations in your next turn, never in this reply, so the text must not depend on them. Only these capabilities may go in "then": ${policy.afterReply.join(', ')}.`,
     );
   }
+  if (policy.replyOnSuccess) {
+    const admitted = policy.replyOnSuccess.length > 0 ? policy.replyOnSuccess.join(', ') : 'none';
+    lines.push(
+      `- propose_action, request_handoff and request_consultation may carry "replyOnSuccess":"<text>": the platform sends exactly that text as your reply and ends the turn only if everything succeeded (every action backed by a receipt, or the request registered); if anything is denied, rejected, fails or awaits approval the text is discarded unsent and you decide again with the observations. Write it as "it was done", using only data you already have from observations, never data the result itself brings. Proposals admit it only for: ${admitted}.${policy.afterReply ? ' A proposal carrying "replyOnSuccess" may also carry "then", performed after the reply.' : ''}`,
+    );
+  }
   return lines.join('\n');
 }
 

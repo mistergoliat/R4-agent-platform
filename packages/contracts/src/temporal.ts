@@ -66,7 +66,9 @@ export const manageGoalDecisionSchema = z.strictObject({ type: z.literal('manage
 export type GoalChange = z.infer<typeof goalChangeSchema>;
 export type WaitDecision = z.infer<typeof waitDecisionSchema>;
 export type ManageGoalDecision = z.infer<typeof manageGoalDecisionSchema>;
-export type TemporalDecision = WaitDecision | z.infer<typeof consultationDecisionSchema> | z.infer<typeof handoffDecisionSchema> | ManageGoalDecision;
+/** (ADR-079 D4) A human request may carry the reply recorded once it is registered (only when the agent's definition enables it). */
+type WithReplyOnSuccess<T> = T & { replyOnSuccess?: string | undefined };
+export type TemporalDecision = WaitDecision | WithReplyOnSuccess<z.infer<typeof consultationDecisionSchema>> | WithReplyOnSuccess<z.infer<typeof handoffDecisionSchema>> | ManageGoalDecision;
 
 /** Why a goal change was refused. Recoverable: the agent sees it and may try again. */
 export const GOAL_REJECTION_CODES = ['goal_not_found', 'goal_task_mismatch', 'goal_not_active'] as const;

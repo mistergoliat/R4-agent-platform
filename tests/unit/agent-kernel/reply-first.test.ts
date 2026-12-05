@@ -244,3 +244,127 @@ describe('ADR-079 D1: recovery between the response and the turn close', () => {
     expect(turnResponse?.step.stepId).toBe(steps[0]!.stepId);
   });
 });
+
+const REPLY: ReplyFirstPolicy = { afterReply: [NOTE.capabilityId], replyOnSuccess: [WRITE_THING.capabilityId] };
+const proposeReply = (args: Record<string, unknown>, replyOnSuccess: string, then?: unknown[]) => ({ type: 'structured' as const, data: { type: 'propose_action', capabilityId: WRITE_THING.capabilityId, arguments: args, replyOnSuccess, ...(then ? { then } : {}) } });
+const said = (session: MemorySession) => session.steps.filter((s) => s.decision?.type === 'respond' && s.outcome === 'recorded').map((s) => [(s.decision as { content: string }).content, s.origin]);
+
+describe('ADR-079 D4: replyOnSuccess (parser)', () => {
+  const context: DecisionValidationContext = { capabilities: CAPABILITIES, observationIds: new Set(), replyFirst: REPLY };
+  const parse = (data: unknown, replyFirst: ReplyFirstPolicy = REPLY) => parseAgentDecision(response(data), { ...context, replyFirst });
+  const single = { type: 'propose_action', capabilityId: WRITE_THING.capabilityId, arguments: {} };
+
+  it('admits a declared capability, with or without then', () => {
+    expect(parse({ ...single, replyOnSuccess: 'te la envié' })).toMatchObject({ ok: true });
+    expect(parse({ ...single, replyOnSuccess: 'te la envié', then: [note({})] })).toMatchObject({ ok: true });
+  });
+
+  it('handoff and consultation always admit it once replyOnSuccess is declared (even empty)', () => {
+    expect(parse({ type: 'request_handoff', summary: 's', contextRefs: [], replyOnSuccess: 'te paso' }, { replyOnSuccess: [] })).toMatchObject({ ok: true });
+    expect(parse({ type: 'request_consultation', question: 'q', contextRefs: [], replyOnSuccess: 'lo consulto' }, { replyOnSuccess: [] })).toMatchObject({ ok: true });
+    expect(parse({ type: 'request_handoff', summary: 's', contextRefs: [], replyOnSuccess: 'te paso' }, AFTER_REPLY)).toMatchObject({ ok: false, error: { code: 'invalid_decision_schema' } });
+  });
+
+  it.each([
+    ['a capability not declared for it', { type: 'propose_action', capabilityId: NOTE.capabilityId, arguments: {}, replyOnSuccess: 'listo' }, 'capability_not_permitted'],
+    ['then without replyOnSuccess on a proposal', { ...single, then: [note({})] }, 'invalid_decision_schema'],
+    ['an empty text', { ...single, replyOnSuccess: '  ' }, 'invalid_decision_schema'],
+    ['then on a handoff', { type: 'request_handoff', summary: 's', contextRefs: [], replyOnSuccess: 'te paso', then: [note({})] }, 'invalid_decision_schema'],
+    ['a then element not declared', { ...single, replyOnSuccess: 'listo', then: [{ capabilityId: WRITE_THING.capabilityId, arguments: {} }] }, 'capability_not_permitted'],
+  ])('rejects %s', (_name, data, code) => {
+    expect(parse(data)).toMatchObject({ ok: false, error: { code } });
+  });
+
+  it('then is not admitted on a proposal when only replyOnSuccess is declared', () => {
+    expect(parse({ ...single, replyOnSuccess: 'listo', then: [note({})] }, { replyOnSuccess: [WRITE_THING.capabilityId] })).toMatchObject({ ok: false, error: { code: 'invalid_decision_schema' } });
+  });
+
+  it('the protocol text documents it with the admitted capabilities', () => {
+    const text = protocolInstructionsFor(REPLY);
+    expect(text).toContain('"replyOnSuccess"');
+    expect(text).toContain(`Proposals admit it only for: ${WRITE_THING.capabilityId}.`);
+  });
+});
+
+describe('ADR-079 D4: replyOnSuccess (kernel)', () => {
+  it('the action succeeds with a receipt: the text is recorded verbatim as the response (platform), the turn closes; one model call', async () => {
+    const { session, provider } = await run([proposeReply({ v: 1 }, 'Te la envié a tu correo.'), respond('never asked')], sessionWith(REPLY));
+    expect(summary(session)).toEqual([
+      ['propose_action', 'observed', 'model', null],
+      ['respond', 'recorded', 'platform', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    expect(said(session)).toEqual([['Te la envié a tu correo.', 'platform']]);
+    expect(session.steps[1]!.contextSnapshotId).toBe(session.steps[0]!.contextSnapshotId);
+    expect(session.waitHorizons).toEqual([session.steps[0]!.contextSnapshotId]);
+    expect(provider.callCount).toBe(1);
+  });
+
+  it('then follows the reply', async () => {
+    const { session, provider } = await run([proposeReply({ v: 1 }, 'Listo.', [note({ k: 1 })])], sessionWith(REPLY));
+    expect(summary(session).map((s) => s.slice(0, 3))).toEqual([
+      ['propose_action', 'observed', 'model'],
+      ['respond', 'recorded', 'platform'],
+      ['propose_action', 'observed', 'platform'],
+      ['wait', 'recorded', 'platform'],
+    ]);
+    expect(session.actions.map((a) => a.capabilityId)).toEqual([WRITE_THING.capabilityId, NOTE.capabilityId]);
+    expect(provider.callCount).toBe(1);
+  });
+
+  it.each([
+    ['denied', { outcome: 'rejected' as const, errorCode: 'policy_denied' }],
+    ['rejected by the domain', { outcome: 'rejected' as const, errorCode: 'action_rejected' }],
+    ['failed', { outcome: 'failed' as const, errorCode: 'write_execution_failure' }],
+  ])('the action is %s: the text is discarded unsent, then elements too, and the model is asked with the observation', async (_name, produced) => {
+    const session = sessionWith(REPLY, { action: () => produced });
+    const { provider } = await run([proposeReply({ v: 1 }, 'Te la envié.', [note({ k: 1 })]), respond('No pude enviarla.')], session);
+    expect(said(session)).toEqual([['No pude enviarla.', 'model']]);
+    expect(session.actions).toHaveLength(1);
+    expect(provider.callCount).toBe(2);
+  });
+
+  it('the action awaits approval: the run is suspended, nothing is sent', async () => {
+    const session = sessionWith(REPLY, { action: () => ({ suspend: { reason: 'approval_required', code: 'needs_human', message: 'approval', details: null } }) });
+    const { outcome, provider } = await run([proposeReply({ v: 1 }, 'Te la envié.')], session);
+    expect(outcome).toMatchObject({ termination: { reason: 'approval_required' } });
+    expect(said(session)).toEqual([]);
+    expect(provider.callCount).toBe(1);
+  });
+
+  it('a handoff carries its reply: recorded with the request (platform step); one model call', async () => {
+    const handoff = { type: 'structured' as const, data: { type: 'request_handoff', summary: 'needs a person', contextRefs: [], replyOnSuccess: 'Te paso con una persona del equipo.' } };
+    const { session, provider } = await run([handoff, respond('never asked')], sessionWith(REPLY));
+    expect(summary(session)).toEqual([
+      ['request_handoff', 'recorded', 'model', null],
+      ['respond', 'recorded', 'platform', null],
+    ]);
+    expect(provider.callCount).toBe(1);
+  });
+
+  it('a consultation that does not pause: its reply ends the turn like a response', async () => {
+    const consult = { type: 'structured' as const, data: { type: 'request_consultation', question: 'q?', contextRefs: [], replyOnSuccess: 'Lo consulto y te aviso.' } };
+    const { session, provider } = await run([consult, respond('never asked')], sessionWith(REPLY, { consultationsWithoutPause: true }));
+    expect(summary(session)).toEqual([
+      ['request_consultation', 'recorded', 'model', null],
+      ['respond', 'recorded', 'platform', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    expect(provider.callCount).toBe(1);
+  });
+
+  it('crash after the action is observed, before its reply: the next worker records the reply once, without the model', async () => {
+    const session = sessionWith(REPLY);
+    const original = session.recordStep.bind(session);
+    let recorded = 0;
+    session.recordStep = (record) => (++recorded === 2 ? Promise.reject(new KernelInterrupt('unavailable')) : original(record));
+    const first = kernelWith([proposeReply({ v: 1 }, 'Te la envié.')]);
+    expect(await first.kernel.run(session)).toEqual({ kind: 'interrupted', cause: 'unavailable' });
+    session.recordStep = original;
+    const second = kernelWith([]);
+    await second.kernel.run(session);
+    expect(second.provider.callCount).toBe(0);
+    expect(said(session)).toEqual([['Te la envié.', 'platform']]);
+    expect(session.actions).toHaveLength(1);
+  });
+});
