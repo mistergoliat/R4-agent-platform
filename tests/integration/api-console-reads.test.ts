@@ -142,7 +142,7 @@ describe('ADR-049 Phase 2 reads: data on a live conversation', () => {
     expect(steps.some((s) => s.outcome === 'invalid' && typeof s.errorCode === 'string' && s.decisionType === null)).toBe(true);
     const respond = steps.find((s) => s.decisionType === 'respond')!;
     expect(respond).toMatchObject({ origin: 'model', outcome: 'recorded', capabilityId: null, errorCode: null, executeMs: 0 });
-    expect(Object.keys(respond).sort()).toEqual(['capabilityId', 'completedAt', 'createdAt', 'decideMs', 'decisionType', 'errorCode', 'executeMs', 'inputTokens', 'iteration', 'origin', 'outcome', 'outputTokens', 'stepId'].sort());
+    expect(Object.keys(respond).sort()).toEqual(['capabilityId', 'completedAt', 'createdAt', 'decideMs', 'decisionType', 'errorCode', 'executeMs', 'inputTokens', 'iteration', 'origin', 'outcome', 'outputTokens', 'stepId', 'modelLatencyMs', 'cachedInputTokens'].sort());
     for (const trace of traces) {
       expect(trace.steps.map((s) => s.iteration)).toEqual(trace.steps.map((_, i) => i + 1));
       trace.steps.forEach((s, i) => {

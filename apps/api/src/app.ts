@@ -1,4 +1,4 @@
-import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   PlatformError,
@@ -68,9 +68,27 @@ export interface AppDependencies {
   readonly artifacts?: PostgresArtifacts;
   /** (ADR-058 D10) Facts a person answered for an artifact kind (read; signed operator writes with artifact.curate). */
   readonly facts?: PostgresArtifactFacts;
+  /** ADR-080: the conversation reads of the QA database (read-only, never mixed with production). Absent = no /v1/qa/ routes. */
+  readonly qa?: QaReads;
   /** ADR-050: 'disabled' refuses unauthenticated callers on POST /v1/tasks and /v1/tasks/:id/inputs. Default 'enabled'. */
   readonly anonymousWrites?: 'enabled' | 'disabled';
 }
+
+/**
+ * ADR-080 D2: the six reads of one conversation, on the QA database. Each mirrors its production route and uses the
+ * same read classes; nothing here writes.
+ */
+export interface QaReads {
+  conversations(limit?: number): Promise<unknown>;
+  task(taskId: string): Promise<object>;
+  thread(taskId: string, after?: string): Promise<object>;
+  outboundForTask(taskId: string): Promise<unknown>;
+  run(runId: string): Promise<object>;
+  runSteps(runId: string): Promise<object>;
+}
+
+/** ADR-080 D2: the header (and body field) that marks every QA answer. */
+export const ENVIRONMENT_HEADER = 'r4-environment';
 
 /** (ADR-049 Phase 2) Local days of the activity read. */
 export const CONSOLE_TIME_ZONE = 'America/Santiago';
@@ -222,6 +240,26 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
       human(request);
     };
     const executionParams = z.strictObject({ id: uuidSchema });
+
+    if (deps.qa) {
+      // ADR-080: QA conversations, read-only, behind the same guard as their production pair. Every answer is marked qa.
+      const qa = deps.qa;
+      const qaThreadQuery = z.strictObject({ after: z.string().min(1).max(200).optional() });
+      const qaListQuery = z.strictObject({ limit: z.coerce.number().int().min(1).max(500).optional() });
+      const qaRead = (request: FastifyRequest, reply: FastifyReply, read: () => Promise<object>) =>
+        inContext(request, async () => {
+          reader(request);
+          const body = await read();
+          void reply.header(ENVIRONMENT_HEADER, 'qa');
+          return { environment: 'qa', ...body };
+        });
+      app.get('/v1/qa/conversations', (request, reply) => qaRead(request, reply, async () => ({ conversations: await qa.conversations(parse(qaListQuery, request.query, 'query').limit) })));
+      app.get('/v1/qa/tasks/:id', (request, reply) => qaRead(request, reply, () => qa.task(parse(taskParams, request.params, 'path').id)));
+      app.get('/v1/qa/tasks/:id/thread', (request, reply) => qaRead(request, reply, () => qa.thread(parse(taskParams, request.params, 'path').id, parse(qaThreadQuery, request.query, 'query').after)));
+      app.get('/v1/qa/tasks/:id/outbound', (request, reply) => qaRead(request, reply, async () => ({ outbound: await qa.outboundForTask(parse(taskParams, request.params, 'path').id) })));
+      app.get('/v1/qa/runs/:id', (request, reply) => qaRead(request, reply, () => qa.run(parse(runParams, request.params, 'path').id)));
+      app.get('/v1/qa/runs/:id/steps', (request, reply) => qaRead(request, reply, () => qa.runSteps(parse(runParams, request.params, 'path').id)));
+    }
     const responseKeyBody = z.strictObject({ responseKey: z.string().min(1).max(256) });
 
     // Canonical inbound input (any channel adapter): the caller is the resolved principal.

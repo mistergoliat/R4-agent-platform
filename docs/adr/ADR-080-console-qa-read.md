@@ -1,7 +1,8 @@
 # ADR-080 — La consola también muestra QA: la misma r4-api lee la base de QA, solo para leer conversaciones
 
 - **Identificador:** `R4-CONSOLE-QA-READ-01`
-- **Estado:** **Propuesto** (2026-12-05). Ninguna fase autorizada.
+- **Estado:** **Aceptado** (fusionado el 2026-12-05: «dale, fusiona el #226 y parte con Q1»). **Q1 autorizada**; Q2 y
+  Q3 no.
 - **Fecha:** 2026-12-05.
 - **Mandato:** owner, 2026-12-04, sobre la consola: «debería tener acceso a pesín web-qa», sin una consola nueva que
   «gaste más memoria valiosa». El 2026-12-05 eligió la opción de una sola r4-api que lee también QA («dale con la
@@ -64,7 +65,9 @@ misma validación:
 
 ### D3. Mismo acceso que la lectura de producción
 
-- Las rutas QA exigen el mismo principal de operador y el mismo ámbito de lectura (ADR-050) que su par en producción.
+- Las seis rutas QA exigen el lector del plano de operador (ADR-049/ADR-050): un operador autenticado o la credencial
+  de lectura de la consola, igual que `/v1/production/conversations`. En producción, `GET /v1/tasks/:id` y
+  `GET /v1/runs/:id` no lo piden; sus espejos en QA sí.
 - No hay un permiso nuevo: quien puede leer conversaciones de producción puede leer las de QA.
 
 ### D4. Los entornos nunca se mezclan
@@ -76,9 +79,11 @@ misma validación:
 
 ### D5. La traza muestra latencia y caché por llamada
 
-Desde la migración 0036, cada paso guarda `modelCall { latencyMs, cachedInputTokens }`. `runs/:id/steps` ya lo
-devuelve. La consola agrega las columnas «Modelo» y «En caché» a la traza, en QA y en producción. Los pasos de la
-plataforma y los anteriores a 0036 muestran «—».
+Desde la migración 0036, cada paso guarda `modelCall { latencyMs, cachedInputTokens }`. Q1 agrega a la traza de
+`runs/:id/steps` (producción y QA) los campos `modelLatencyMs` y `cachedInputTokens`. La consola los muestra como las
+columnas «Modelo» y «En caché». Los pasos de la plataforma y los anteriores a 0036 traen `null` y se muestran «—».
+
+El rol de solo lectura de D1 está en `ops/db/qa-readonly-grants.sql`.
 
 ### D6. La consola (repositorio aparte)
 
@@ -89,7 +94,7 @@ plataforma y los anteriores a 0036 muestran «—».
 
 ## Fases
 
-Ninguna autorizada. Cada despliegue necesita el OK explícito del owner.
+Q1 autorizada el 2026-12-05; Q2 y Q3 no. Cada despliegue necesita el OK explícito del owner.
 
 1. **Q1 — r4-api:** D1–D5 en este repositorio, con sus pruebas. Desplegar sin `R4_QA_DATABASE_URL` no cambia nada.
 2. **Q2 — host:** rol de solo lectura en la base de QA (D1) y la variable en el entorno de r4-api; reiniciar r4-api.
