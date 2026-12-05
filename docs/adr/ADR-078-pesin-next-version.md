@@ -110,6 +110,9 @@
   - Si el visitante no quiere dar un correo, Pesín le indica el contacto de postventa del conocimiento firmado
     (ADR-076). No promete un contacto que no puede ocurrir.
 - **No promete** plazos, cambios, devoluciones ni compensaciones. Eso lo decide la persona.
+- **Lo que se ajustó al construir (N3, 2026-12-05):**
+  - En el chat web no hay traspaso a una persona (`request_handoff` hace que la plataforma diga que nadie puede atender ahí). Por eso en `sales-web@27` Pesín pide el correo, registra la oportunidad con `trigger: traspaso` y `topic: reclamo` (la mesa la deja en el pozo de Postventa, marcada «Reclamo») y no pide traspaso.
+  - En WhatsApp, con el kernel de hoy, `request_handoff` termina el turno sin respuesta de Pesín: al cliente le habla el aviso fijo de la plataforma. Que Pesín lo diga con sus palabras llega con ADR-079 (`replyOnSuccess`).
 - **Destino (owner, 2026-12-03: «los reclamos van a postventa»):** el caso entra a la mesa de ventas en el pozo de
   Postventa, marcado «Reclamo» y arriba de la bandeja, sea por un pedido, una entrega, un producto o la atención.
 - La calificación «Mal» (ADR-067) debe llegar al mismo destino. Eso es una enmienda de ADR-067: el evento de
