@@ -358,6 +358,7 @@ export class MemorySession implements KernelSession {
       proposalId: record.decision?.type === 'propose_action' && record.outcome === 'pending' ? uuidv7() : null,
       origin: record.origin ?? 'model',
       usage: record.usage,
+      modelCall: record.origin === 'platform' ? null : record.modelCall ?? null,
       correlationId: this.task.correlationId,
       createdAt: T0,
       completedAt: record.outcome === 'pending' ? null : T0,

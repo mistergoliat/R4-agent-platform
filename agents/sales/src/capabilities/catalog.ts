@@ -327,10 +327,33 @@ export function catalogCapabilities(catalog: CatalogPort, options: { variantAvai
 type ProductReadOptions = { variantAvailability?: boolean; stockCount?: boolean; promotions?: CatalogPromotionAnnotation | null };
 
 /** One product as catalog.get_product_context answers it under these options (the single read and each batch item). */
-async function readProductContext(catalog: CatalogPort, productKey: string, call: { signal: AbortSignal; correlationId: string }, options: ProductReadOptions): Promise<ProductContextView> {
+async function readProductContext(owner: CatalogPort, productKey: string, call: { signal: AbortSignal; correlationId: string }, options: ProductReadOptions): Promise<ProductContextView> {
+  const catalog = onceItemContext(owner);
   const stockCount = options.stockCount === true;
   const view = options.variantAvailability === true || stockCount ? await productContextWithVariantAvailability(catalog, productKey, call, stockCount) : productContextView(await catalog.getProductContext(productKey, call));
   return options.promotions ? withPromotionQuotability(view, catalog, options.promotions, call) : view;
+}
+
+/**
+ * (2026-12-04, harness latency audit) Within one product read, the stock count, the variant availability and the
+ * promotion check can each ask the owner for the same item context; it is asked once and the answer (or its failure)
+ * is shared. Scoped to a single read, so no answer outlives the read that asked for it.
+ */
+export function onceItemContext(catalog: CatalogPort): CatalogPort {
+  const asked = new Map<string, Promise<CatalogItemContext>>();
+  return {
+    search: (request, options) => catalog.search(request, options),
+    getProductContext: (productKey, options) => catalog.getProductContext(productKey, options),
+    getItemContext: (request, options) => {
+      const key = JSON.stringify(request);
+      let answer = asked.get(key);
+      if (!answer) {
+        answer = catalog.getItemContext(request, options);
+        asked.set(key, answer);
+      }
+      return answer;
+    },
+  };
 }
 
 /** (sales-web@24) The most products one catalog.get_products_context call reads (the model is told). */

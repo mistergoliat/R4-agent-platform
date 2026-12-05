@@ -71,6 +71,11 @@ export const runStepSchema = z
     proposalId: uuidSchema.nullable().default(null),
     origin: runStepOriginSchema.default('model'),
     usage: z.strictObject({ inputTokens: nonNegativeIntSchema, outputTokens: nonNegativeIntSchema }),
+    /**
+     * Telemetry of the model call that produced this step (2026-12-04): its latency and the input tokens the provider
+     * served from its cache (null when not reported). Null for steps without a model call. Nothing decides on it.
+     */
+    modelCall: z.strictObject({ latencyMs: nonNegativeIntSchema, cachedInputTokens: nonNegativeIntSchema.nullable() }).nullable().default(null),
     correlationId: correlationIdSchema,
     createdAt: timestampSchema,
     completedAt: timestampSchema.nullable(),
@@ -87,5 +92,6 @@ export const runStepSchema = z
     if ((step.completedAt === null) !== (step.outcome === 'pending')) issue('completedAt', 'only pending steps are incomplete');
     const platformDecision = step.decision?.type === 'read_capability' || step.decision?.type === 'respond' || step.decision?.type === 'wait';
     if (step.origin === 'platform' && (!platformDecision || step.usage.inputTokens + step.usage.outputTokens !== 0)) issue('origin', 'platform steps are token-free READs, responses or waits');
+    if (step.origin === 'platform' && step.modelCall !== null) issue('modelCall', 'platform steps make no model call');
   });
 export type RunStep = z.infer<typeof runStepSchema>;

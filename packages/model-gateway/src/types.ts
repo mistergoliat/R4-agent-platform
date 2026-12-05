@@ -85,6 +85,8 @@ export interface ModelResponse {
    */
   readonly structuredData: unknown;
   readonly usage: ModelUsage;
+  /** Telemetry only (never part of ModelUsage): input tokens the provider served from its cache; null/absent = not reported. */
+  readonly cachedInputTokens?: number | null;
   readonly finishReason: ModelFinishReason;
   readonly latencyMs: number;
   readonly provider: ModelProviderInfo;

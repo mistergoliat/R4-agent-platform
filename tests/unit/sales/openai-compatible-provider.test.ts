@@ -292,6 +292,15 @@ describe('OpenAICompatibleModelProvider', () => {
     // The system part is identical whatever the call's asOf, iteration or conversation: it is what the provider caches.
     const later = renderMessages({ ...request, context: { ...context, asOf: '2026-11-27T02:05:00.000Z', scope: { iteration: 7 }, sections: { ...sections, conversation: [...(sections.conversation as unknown[]), item('m2', { text: 'otra' })] } } } as unknown as ModelRequest, 'cache');
     expect(later.slice(0, 3)).toEqual(cache.slice(0, 3));
+    // (2026-12-04) ...and whatever the conversation: the stable items carry the task's creation time, which the system
+    // part leaves out, so a second conversation reuses the first one's cache from its first call.
+    const created = (at: string) => (i: object) => ({ ...i, createdAt: at });
+    const inTask = (at: string) => ({ ...request, context: { ...context, sections: { ...sections, agent: (sections.agent as object[]).map(created(at)), capabilities: (sections.capabilities as object[]).map(created(at)), task: (sections.task as object[]).map(created(at)) } } }) as unknown as ModelRequest;
+    const first = renderMessages(inTask('2026-12-04T10:00:00.000Z'), 'cache');
+    const other = renderMessages(inTask('2026-12-04T15:30:00.000Z'), 'cache');
+    expect(first[2]!.content).not.toContain('createdAt');
+    expect(other.slice(0, 3)).toEqual(first.slice(0, 3));
+    expect(first[3]!.content).toContain('"createdAt":"2026-12-04T10:00:00.000Z"'); // the rest of the document keeps it
     // 'compiled' is unchanged: one user message with the whole document, the definition inside it.
     const compiled = renderMessages(request);
     expect(compiled.map((m) => m.role)).toEqual(['system', 'system', 'user']);
@@ -414,9 +423,13 @@ describe('OpenAICompatibleModelProvider', () => {
     expect(reported.event).toMatchObject({ inputTokens: 120, outputTokens: 30, cachedInputTokens: 100, reasoningTokens: 25 });
     // ModelUsage — what the kernel records on a step — keeps exactly its two counters.
     expect(reported.result.ok && reported.result.response.usage).toEqual({ inputTokens: 120, outputTokens: 30 });
+    // (2026-12-04) The cached share also travels on the response, so the kernel keeps it with the step (telemetry only).
+    expect(reported.result.ok && reported.result.response.cachedInputTokens).toBe(100);
 
     expect((await generate({ prompt_cache_hit_tokens: 90 })).event).toMatchObject({ cachedInputTokens: 90, reasoningTokens: null });
-    expect((await generate({})).event).toMatchObject({ cachedInputTokens: null, reasoningTokens: null });
+    const absent = await generate({});
+    expect(absent.event).toMatchObject({ cachedInputTokens: null, reasoningTokens: null });
+    expect(absent.result.ok && absent.result.response.cachedInputTokens).toBeNull();
     const malformed = await generate({ prompt_tokens_details: 'n/a', completion_tokens_details: { reasoning_tokens: -1 } });
     expect(malformed.result.ok).toBe(true);
     expect(malformed.event).toMatchObject({ cachedInputTokens: null, reasoningTokens: null });
