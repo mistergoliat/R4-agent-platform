@@ -25,6 +25,8 @@
     - `read_capability` puede pedir que se envíe el mensaje para el cliente que arma el owner.
 - **Coordina con:** ADR-078 (próxima versión de Pesín). `desk.opportunity.record@3` y su `topic` pueden ir en `then`.
   El traspaso de un reclamo no puede ir ahí, porque Pesín le dice al cliente que ya lo pasó.
+  Puede salir en un solo paso con `replyOnSuccess` (Decisión 4): el texto se envía solo si el traspaso quedó
+  registrado.
 
 ## Contexto
 
