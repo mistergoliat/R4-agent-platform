@@ -197,6 +197,11 @@ export class FixtureCatalog implements CatalogPort {
     this.#updateItem(itemKey, (unit) => ({ ...unit, regularGross: amount, finalGross: amount }));
   }
 
+  /** (ADR-078) Puts a sellable item on promotion: the offer price below its unchanged normal price. */
+  setOffer(itemKey: string, finalGross: number): void {
+    this.#updateItem(itemKey, (unit) => ({ ...unit, finalGross }));
+  }
+
   setStock(itemKey: string, units: number | null): void {
     this.#updateItem(itemKey, (unit) => ({ ...unit, availableQuantity: units }));
   }

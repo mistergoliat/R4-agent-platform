@@ -99,6 +99,10 @@ describe('Sales Agent Pack boundary', () => {
     // No workflow controller: nothing in the pack keys behavior on a conversation stage or an intent label.
     expect(sources).not.toMatch(/\b(stage|intent|nextStep|workflowState)\b\s*[:=]/);
     for (const f of SALES.filter(deskRecord)) expect(readFileSync(f, 'utf8'), f).not.toMatch(/\bintent\s*(===|!==|==)\s*'(?!sin_intencion')|case\s+'(compra|cotizacion|postventa|servicio_tecnico|otra)'/);
+    // (ADR-078 D5) Nor on the record's `topic`: passed through to the desk, never compared to a value anywhere in the pack
+    // (a complaint's handoff lives in the definition text, not in code that reads the field).
+    const topics = 'producto|precio|stock|despacho|retiro|pago|mayorista|estado_pedido|entrega|garantia|armado|mantencion|reclamo|otros';
+    for (const f of SALES_RUNTIME) expect(readFileSync(f, 'utf8'), f).not.toMatch(new RegExp(`\\btopic\\??\\s*(===|!==|==)|case\\s+'(${topics})'|\\.includes\\(\\w*\\.?topic\\b`));
   });
 
   it('catalog capabilities are READ-only and the Catalog port has no write operation', () => {
