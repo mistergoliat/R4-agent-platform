@@ -88,9 +88,12 @@ export interface StepRecord {
   readonly usage: { readonly inputTokens: number; readonly outputTokens: number };
   /** Telemetry of the model call behind this step (latency, cached input tokens); null/absent without one. */
   readonly modelCall?: ModelCallTelemetry | null;
-  /** The ContextSnapshot the step's model call was made with (always set by the kernel). */
+  /** The ContextSnapshot the step's model call was made with (always set by the kernel); ADR-079: for a platform step, the one of the call that drafted it. */
   readonly contextSnapshotId?: string | null;
-  /** `platform` for a token-free step the kernel records itself (the turn-closing WAIT_FOR_INPUT); default `model`. */
+  /**
+   * `platform` for a token-free step the kernel records itself (the turn-closing WAIT_FOR_INPUT; ADR-079: an action or a
+   * reply it performs for a recorded decision); default `model`.
+   */
   readonly origin?: 'model' | 'platform';
   /**
    * (R4-J1E-R2.2) For the turn-closing wait: the snapshot of the model call

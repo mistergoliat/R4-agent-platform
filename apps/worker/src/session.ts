@@ -1,6 +1,7 @@
 import {
   PlatformError,
   type AgentTask,
+  type CapabilityDefinition,
   type ContextComposition,
   type Clock,
   type IdGenerator,
@@ -15,6 +16,7 @@ import {
 import {
   KernelInterrupt,
   buildExecutionState,
+  preparedArgumentsFingerprint,
   visibleCapabilities,
   type ActionOutcome,
   type CapabilityDescriptor,
@@ -108,6 +110,8 @@ export class DurableKernelSession implements KernelSession {
       const durable = await this.#options.execution.loadExecution(this.#options.lease);
       const agent = await this.#agentOf(durable.task);
       const carriedAction = (await this.#options.actions?.pendingApproval(this.#options.lease)) ?? null;
+      // ADR-079 D2: the latest input's context matters only before the first model call of a run that prepares a read.
+      const inputContext = agent.replyFirst?.prepare && durable.steps.every((s) => s.origin === 'platform') ? await this.#options.execution.latestInputContext(this.#options.lease) : undefined;
       this.#loaded = durable;
       return buildExecutionState({
         agent,
@@ -121,6 +125,7 @@ export class DurableKernelSession implements KernelSession {
         now: this.#options.clock.now(),
         writeActions: durable.writeActions,
         carriedAction,
+        ...(inputContext === undefined ? {} : { inputContext }),
       });
     });
   }
@@ -204,7 +209,8 @@ export class DurableKernelSession implements KernelSession {
           correlationId: step.correlationId,
           grantedScopes: agent.capabilityScopes,
         },
-        { invocationId: step.invocationId },
+        // ADR-079 D2: a platform READ is the agent's prepared read; its arguments fingerprint goes into the provenance.
+        step.origin === 'platform' ? { invocationId: step.invocationId, prepared: { argumentsFingerprint: preparedArgumentsFingerprint(decision.capabilityId, decision.arguments) } } : { invocationId: step.invocationId },
       );
       if (this.#recorded.has(step.invocationId)) return observation;
       // The invoker found an observation recorded earlier and wrote nothing:
@@ -357,13 +363,16 @@ function compileCompleted(base: Record<string, unknown>, snapshotId: string, reu
   };
 }
 
-function toDescriptor(definition: { capabilityId: string; version: number; description: string; riskClass: CapabilityDescriptor['riskClass']; inputSchema: Record<string, unknown> }): CapabilityDescriptor {
+function toDescriptor(definition: CapabilityDefinition): CapabilityDescriptor {
   return {
     capabilityId: definition.capabilityId,
     version: definition.version,
     description: definition.description,
     riskClass: definition.riskClass,
     inputSchema: definition.inputSchema,
+    // ADR-079: what the owner declared about its output, only when it declared it.
+    ...(definition.referenceableOutputFields ? { referenceableOutputFields: definition.referenceableOutputFields } : {}),
+    ...(definition.messageOutputFields ? { messageOutputFields: definition.messageOutputFields } : {}),
   };
 }
 

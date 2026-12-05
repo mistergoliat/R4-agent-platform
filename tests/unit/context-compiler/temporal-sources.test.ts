@@ -160,3 +160,32 @@ describe('goal source with several goals (R4-E)', () => {
     expect(AGENT.agentId).toBeTruthy();
   });
 });
+
+describe('ADR-079: actions the platform refused to run reach the agent (platform.interaction)', () => {
+  const refused = (code: string, message: string, origin: RunStep['origin'] = 'platform'): RunStep => ({
+    ...step(EARLIER_RUN, 2, { type: 'propose_action', capabilityId: 'platform_test.note', arguments: { secret: 'never echoed' } }, at(MINUTE), 'refused', { code, message }),
+    origin,
+  });
+  const facts = (steps: RunStep[]): InteractionFacts => ({ steps, humans: [], responses: [], waits: [] });
+  const episodesOf = async (agent: ContextCompileRequest['execution']['agent'], steps: RunStep[]) => {
+    const base = request({ now: at(HOUR) });
+    const result = compiled(await compiler({ policy: { budget: { mode: 'unbounded' } } }).compile(withFacts({ ...base, execution: { ...base.execution, agent } }, { interactions: facts(steps) })));
+    return result.compiled.sections.episodicMemory.filter((i) => i.sourceId === 'platform.interaction');
+  };
+  const ENABLED = { ...AGENT, replyFirst: { afterReply: ['platform_test.note'] } };
+
+  it('renders capability, code and reason as an OBSERVED episode — never the arguments', async () => {
+    const episodes = await episodesOf(ENABLED, [refused('budget_exhausted', 'maxWriteActions reached (1/1); the action was not executed'), refused('sequence_skipped', 'actions[0] did not succeed; actions[1] was not executed')]);
+    expect(episodes.map((i) => i.content).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))).toEqual([
+      { event: 'action.not_executed', capabilityId: 'platform_test.note', code: 'budget_exhausted', text: 'maxWriteActions reached (1/1); the action was not executed' },
+      { event: 'action.not_executed', capabilityId: 'platform_test.note', code: 'sequence_skipped', text: 'actions[0] did not succeed; actions[1] was not executed' },
+    ]);
+    expect(episodes.every((i) => i.authority === 'OBSERVED' && i.kind === 'episode')).toBe(true);
+    expect(JSON.stringify(episodes)).not.toContain('never echoed');
+  });
+
+  it('nothing for an agent without replyFirst, nor for a model step', async () => {
+    expect(await episodesOf(AGENT, [refused('budget_exhausted', 'x')])).toEqual([]);
+    expect(await episodesOf(ENABLED, [refused('budget_exhausted', 'x', 'model')])).toEqual([]);
+  });
+});

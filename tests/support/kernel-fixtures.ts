@@ -10,6 +10,7 @@ import {
   type JsonValue,
   type Observation,
   type ProposeActionDecision,
+  type InputContext,
   type ReadCapabilityDecision,
   type RunStep,
   type TemporalDecision,
@@ -17,6 +18,7 @@ import {
 import {
   KernelInterrupt,
   buildExecutionState,
+  preparedArgumentsFingerprint,
   type ActionOutcome,
   type CapabilityDescriptor,
   type KernelTermination,
@@ -144,13 +146,17 @@ export const WRITE_THING: CapabilityDescriptor = {
   inputSchema: { type: 'object' },
 };
 
+/** What a READ produces in the in-memory session (validUntil: the observation's validity; default none). */
+export type ReadResult = { outcome: Observation['outcome']; payload: JsonValue | null; errorCode?: string; validUntil?: string | null };
 export interface MemorySessionOptions {
   readonly agent?: AgentDefinition;
   readonly task?: AgentTask;
   readonly capabilities?: readonly CapabilityDescriptor[];
   readonly policy?: Partial<ExecutionPolicy>;
   /** Produces the observation outcome for a READ; default echoes the arguments. */
-  readonly read?: (decision: ReadCapabilityDecision) => { outcome: Observation['outcome']; payload: JsonValue | null; errorCode?: string } | Promise<{ outcome: Observation['outcome']; payload: JsonValue | null; errorCode?: string }>;
+  readonly read?: (decision: ReadCapabilityDecision) => ReadResult | Promise<ReadResult>;
+  /** (ADR-079 D2) The context of the task's latest input. */
+  readonly inputContext?: InputContext | null;
   /**
    * R4-D: what the platform does with a proposed action (default: a
    * receipt-backed success). `suspend` simulates a run the platform ended.
@@ -164,6 +170,8 @@ export interface MemorySessionOptions {
   readonly compiler?: ContextCompiler;
   /** Extra context sources appended to the platform ones (ignored when `compiler` is given). */
   readonly contextSources?: readonly ContextSource[];
+  /** (ADR-056 D1 stand-in) A consultation is recorded and the run goes on. */
+  readonly consultationsWithoutPause?: boolean;
   /** The run of this session (default: a first run of the task). */
   readonly run?: AgentRun;
 }
@@ -220,6 +228,11 @@ export class MemorySession implements KernelSession {
     }
     this.steps.push(this.#toStep(record));
     if (decision.type === 'manage_goal') return Promise.resolve({ kind: 'continued' });
+    // ADR-079 D4: the reply a registered request carried is recorded with it (platform, drafted by the request's call).
+    if ((decision.type === 'request_consultation' || decision.type === 'request_handoff') && decision.replyOnSuccess !== undefined) {
+      this.steps.push(this.#toStep({ runId: record.runId, iteration: record.iteration + 1, decision: { type: 'respond', content: decision.replyOnSuccess }, outcome: 'recorded', error: null, usage: { inputTokens: 0, outputTokens: 0 }, origin: 'platform', contextSnapshotId: record.contextSnapshotId ?? null }));
+    }
+    if (decision.type === 'request_consultation' && this.#options.consultationsWithoutPause) return Promise.resolve({ kind: 'continued' });
     this.waits.push(decision);
     this.waitHorizons.push(record.inputHorizonSnapshotId);
     const termination: KernelTermination = { reason: 'waiting', code: 'waiting', message: 'task suspended by a structured decision', details: null };
@@ -242,6 +255,7 @@ export class MemorySession implements KernelSession {
         policy: { ...TEST_POLICY, ...this.#options.policy },
         now: this.#options.now?.() ?? new Date(this.run.startedAt),
         writeActions: this.actions.length,
+        ...(this.#options.inputContext === undefined ? {} : { inputContext: this.#options.inputContext }),
       }),
     );
   }
@@ -267,8 +281,9 @@ export class MemorySession implements KernelSession {
 
   recordStep(record: StepRecord): Promise<RunStep> {
     this.#inject('recordStep');
-    // Mirrors agent_run_steps_context_snapshot_fk: a step references only a snapshot of its own iteration.
-    if (record.contextSnapshotId && !this.snapshots.some((s) => s.snapshotId === record.contextSnapshotId && s.iteration === record.iteration)) {
+    // Mirrors agent_run_steps_context_snapshot_fk: a model step references the snapshot of its own call; (ADR-079) a platform
+    // step the snapshot of the model call that drafted it (same run, earlier iteration).
+    if (record.contextSnapshotId && !this.snapshots.some((s) => s.snapshotId === record.contextSnapshotId && (record.origin === 'platform' ? s.iteration < record.iteration : s.iteration === record.iteration))) {
       return Promise.reject(new Error('referenced record does not exist (agent_run_steps_context_snapshot_fk)'));
     }
     const step = this.#toStep(record);
@@ -292,8 +307,9 @@ export class MemorySession implements KernelSession {
       payload: produced.outcome === 'succeeded' ? produced.payload : null,
       error: produced.outcome === 'succeeded' ? null : { code: (produced.errorCode ?? 'handler_error') as 'handler_error', message: 'failed', details: null },
       observedAt: T0,
-      validUntil: null,
-      provenance: {},
+      validUntil: 'validUntil' in produced && produced.validUntil !== undefined ? produced.validUntil : null,
+      // ADR-079 D2: a platform READ is the prepared read (same provenance as the durable session).
+      provenance: step.origin === 'platform' ? { prepared: { argumentsFingerprint: preparedArgumentsFingerprint(decision.capabilityId, decision.arguments) } } : {},
       correlationId: this.task.correlationId,
     };
     this.observations.push(observation);

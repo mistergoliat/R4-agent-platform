@@ -11,19 +11,22 @@ export class PostgresAgentDefinitionStore implements AgentDefinitionStore {
   }
 
   async register(d: RegisteredAgentDefinition): Promise<{ stored: RegisteredAgentDefinition; inserted: boolean }> {
+    // ADR-079: `reply_first` is written only by a definition that declares it; every other one is inserted as before.
+    const replyFirst = d.replyFirst === undefined ? null : jsonb(d.replyFirst);
     const inserted = await query(
       this.#pool,
       `insert into agent_definitions (
          agent_id, version, schema_version, display_name, description, instructions,
          task_types, capability_scopes, skills, model_requirements, context_policy,
-         budgets, delegation_policy, evaluation_profile, content_hash, registered_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12::jsonb, $13::jsonb, $14::jsonb, $15, $16)
+         budgets, delegation_policy, evaluation_profile, content_hash, registered_at${replyFirst === null ? '' : ', reply_first'})
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12::jsonb, $13::jsonb, $14::jsonb, $15, $16${replyFirst === null ? '' : ', $17::jsonb'})
        on conflict (agent_id, version) do nothing
        returning *`,
       [
         d.agentId, d.version, d.schemaVersion, d.displayName, d.description, d.instructions,
         d.taskTypes, d.capabilityScopes, d.skills, jsonb(d.modelRequirements), jsonb(d.contextPolicy),
         jsonb(d.budgets), jsonb(d.delegationPolicy), jsonb(d.evaluationProfile), d.contentHash, d.registeredAt,
+        ...(replyFirst === null ? [] : [replyFirst]),
       ],
     );
     if (inserted.rows[0]) return { stored: agentDefinitionFromRow(inserted.rows[0]), inserted: true };

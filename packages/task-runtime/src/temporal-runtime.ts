@@ -40,6 +40,7 @@ import {
   lockOwnedExecution,
   workerPrincipal,
   type ExecutionRuntime,
+  type OwnedExecution,
   type RecordStepCommand,
   type RunFailureHandoff,
   type RunFailureHandoffCause,
@@ -373,6 +374,7 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
           payload: { question: decision.question, contextRefs: decision.contextRefs, ...(decision.options ? { options: decision.options } : {}), blocking: false },
         });
         await this.event(uow, owned.task, requestId, 'consultation.requested', now, events, { blocking: false });
+        await this.#replyOnSuccessWithin(uow, owned, token, command, decision, now, events);
         if (expiresAt) await this.scheduleWithin(uow, owned.task, 'human_expiry', requestId, expiresAt, now, events);
         return { kind: 'continued' };
       }
@@ -406,6 +408,7 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
             : { ...base, kind: 'handoff', expiresAt: null, payload: { summary: decision.summary, contextRefs: decision.contextRefs, initiatedBy: 'agent' } };
         await p.insertHuman(request);
         await this.event(uow, owned.task, referenceId, request.kind === 'consultation' ? 'consultation.requested' : 'handoff.requested', now, events);
+        await this.#replyOnSuccessWithin(uow, owned, token, command, decision, now, events);
         if (request.expiresAt) await this.scheduleWithin(uow, owned.task, 'human_expiry', referenceId, request.expiresAt, now, events);
         kind = 'WAIT_FOR_HUMAN';
       }
@@ -440,6 +443,28 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
     if (wait?.kind !== 'WAIT_FOR_INPUT' && wait?.kind !== 'WAIT_UNTIL') return;
     const woken = await this.wakeWithin(uow, task, wait, 'human', now, events);
     if (woken.status === 'running') await this.cancelSchedulesWithin(uow, woken, now, events, wait.waitId);
+  }
+
+  /**
+   * (ADR-079 D4) The reply a consultation or handoff request carried, recorded
+   * verbatim as the turn's response (a token-free platform step, drafted by
+   * the request's own model call) in the transaction that registered the
+   * request — so it exists only if the request does. A refused request never
+   * reaches here: its text is discarded and the agent is asked again.
+   */
+  async #replyOnSuccessWithin(uow: ExecutionUnitOfWork, owned: OwnedExecution, token: LeaseToken, command: RecordStepCommand, decision: TemporalDecision, now: string, events: PendingEvent[]): Promise<void> {
+    if (decision.type !== 'request_consultation' && decision.type !== 'request_handoff') return;
+    if (decision.replyOnSuccess === undefined) return;
+    const run = (await uow.findActiveRun(owned.task.taskId))!;
+    await this.#options.execution.appendStepWithin(uow, { task: owned.task, run }, token, {
+      runId: command.runId,
+      iteration: command.iteration + 1,
+      decision: { type: 'respond', content: decision.replyOnSuccess },
+      outcome: 'recorded',
+      usage: { inputTokens: 0, outputTokens: 0 },
+      origin: 'platform',
+      contextSnapshotId: command.contextSnapshotId ?? null,
+    }, now, events);
   }
 
   /** (R4-J4-R7-1) Model-supplied values of a consultation or handoff request the platform refuses, recoverably. */
@@ -647,7 +672,7 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
       entryId: memoryEntryId, taskId, memoryType: 'CONVERSATIONAL', occurredAt: body.occurredAt, recordedAt: now, recordedBy: principal, correlationId,
       content: { actor: { role: 'participant', ref: principal.ref }, text: body.content, interactionRef: inputId },
     }));
-    await p.insertInput({ inputId, taskId, sourceRef: body.sourceRef, externalKey: body.externalKey, requestHash: hash, memoryEntryId, actorKind: principal.kind, actorRef: principal.ref, receivedAt: now, correlationId });
+    await p.insertInput({ inputId, taskId, sourceRef: body.sourceRef, externalKey: body.externalKey, requestHash: hash, memoryEntryId, actorKind: principal.kind, actorRef: principal.ref, receivedAt: now, correlationId, ...(body.context ? { context: body.context } : {}) });
     await this.event(uow, task, inputId, 'task.input.received', now, events, { sourceRef: body.sourceRef });
     const wait = quiet && !held ? null : await p.activeWait(taskId);
     if (wait?.kind === 'WAIT_FOR_INPUT' || wait?.kind === 'WAIT_UNTIL') {
