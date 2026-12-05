@@ -1,7 +1,10 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import type { Logger } from 'pino';
 import { createFixtureDomains, type FixtureDomains } from '@r4-adapters/domains';
-import { createPlatform, type Platform } from '@r4/api';
+import { createPlatform, registerAgentDefinitions, type Platform } from '@r4/api';
 import type { ExecutionPolicy } from '@r4/agent-kernel';
 import type { ActionPolicyConfigurationInput } from '@r4/policy-engine';
 import { snapshotComposition } from '@r4/context-compiler';
@@ -19,7 +22,8 @@ import {
 } from '@r4/persistence-postgres';
 import { createWorkerPlatform, type WorkerCycle, type WorkerPlatform } from '@r4/worker';
 import { composeSales, type SalesDomains } from '../composition.js';
-import { SALES_AGENT_DIR } from '../definition.js';
+import { SALES_AGENT_DIR, SALES_MIGRATIONS_DIR, loadSalesAgentDefinition } from '../definition.js';
+import type { GraphFile } from '../capabilities/catalog-build-step.js';
 import { SALES_AGENT_ID, SALES_TASK_TYPE } from '../ids.js';
 import type { PostgresSalesStore } from '../workspace/store.js';
 import type { StoreKnowledgeEntry } from '../workspace/store-knowledge-source.js';
@@ -68,7 +72,16 @@ export interface SalesHarnessOptions {
   readonly actionPolicy?: ActionPolicyConfigurationInput;
   /** (ADR-076) Signed store knowledge entries the worker puts in the context (default: none). */
   readonly knowledge?: readonly StoreKnowledgeEntry[];
+  /**
+   * (ADR-078) Run the conversation on the candidate definition v32 (sales-production@32) with what it adds to the pack:
+   * the build reads and the signed higher model over this signed store graph, and desk.opportunity.record@3, whose
+   * bodies are captured (never sent anywhere) and shown in the conversation state.
+   */
+  readonly nextVersion?: { readonly graph: GraphFile };
 }
+
+/** (ADR-078) The definition version the next-version scenarios run. */
+export const HARNESS_NEXT_VERSION = 32;
 
 export interface TurnRecord {
   readonly index: number;
@@ -109,9 +122,12 @@ export class SalesHarness {
   #worker: WorkerPlatform;
   #store: PostgresSalesStore;
   readonly #turns = new Map<string, TurnRecord[]>();
+  /** (ADR-078) The desk.opportunity.record@3 bodies the worker produced (captured, never sent). */
+  readonly #deskRecords: Record<string, unknown>[];
 
-  private constructor(options: SalesHarnessOptions, logger: Logger, api: Platform, pool: Pool, worker: WorkerPlatform, store: PostgresSalesStore, domains: FixtureDomains, clock: ShiftableClock, telemetry: readonly Record<string, unknown>[]) {
+  private constructor(options: SalesHarnessOptions, logger: Logger, api: Platform, pool: Pool, worker: WorkerPlatform, store: PostgresSalesStore, domains: FixtureDomains, clock: ShiftableClock, telemetry: readonly Record<string, unknown>[], deskRecords: Record<string, unknown>[]) {
     this.telemetry = telemetry;
+    this.#deskRecords = deskRecords;
     this.#options = options;
     this.#logger = logger;
     this.#api = api;
@@ -129,9 +145,11 @@ export class SalesHarness {
     const logger = options.captureTelemetry ? telemetryLogger(telemetry) : createLogger({ service: 'sales-harness', level: 'silent' });
     const api = await createPlatform({ databaseUrl: options.databaseUrl, host: '127.0.0.1', port: 0, logLevel: 'silent', agentDefinitionsDir: SALES_AGENT_DIR, dbPoolMax: 4 }, { logger, clock });
     const pool = createPool({ connectionString: options.databaseUrl, logger, applicationName: 'sales-harness', max: 4 });
+    const deskRecords: Record<string, unknown>[] = [];
     try {
-      const { worker, store } = await bootWorker(options, pool, domains, clock, logger);
-      return new SalesHarness(options, logger, api, pool, worker, store, domains, clock, telemetry);
+      if (options.nextVersion) await registerNextVersion(options.databaseUrl, logger);
+      const { worker, store } = await bootWorker(options, pool, domains, clock, logger, deskRecords);
+      return new SalesHarness(options, logger, api, pool, worker, store, domains, clock, telemetry, deskRecords);
     } catch (error) {
       await pool.end().catch(() => undefined);
       await api.close().catch(() => undefined);
@@ -154,7 +172,7 @@ export class SalesHarness {
   /** Opens a Sales conversation (task) and binds it to a customer reference (null = anonymous). */
   async openConversation(options: { customerRef?: string | null; channelRef?: string; correlationId?: string } = {}): Promise<string> {
     const { view } = await this.#api.tasks.createTask({
-      request: { taskType: SALES_TASK_TYPE, agentId: SALES_AGENT_ID, goal: SALES_ROOT_GOAL, input: { channel: options.channelRef ?? 'harness' } },
+      request: { taskType: SALES_TASK_TYPE, agentId: SALES_AGENT_ID, ...(this.#options.nextVersion ? { agentVersion: HARNESS_NEXT_VERSION } : {}), goal: SALES_ROOT_GOAL, input: { channel: options.channelRef ?? 'harness' } },
       requestedBy: HARNESS_INGRESS,
       correlationId: options.correlationId ?? 'sales-harness',
     });
@@ -201,7 +219,7 @@ export class SalesHarness {
       await sleep(20);
     }
     void orphan.close().catch(() => undefined);
-    const { worker, store } = await bootWorker(this.#options, this.#pool, this.domains, this.clock, this.#logger);
+    const { worker, store } = await bootWorker(this.#options, this.#pool, this.domains, this.clock, this.#logger, this.#deskRecords);
     this.#worker = worker;
     this.#store = store;
     const runIds: string[] = [];
@@ -262,7 +280,7 @@ export class SalesHarness {
   /** Tears the worker down and boots a new one: only PostgreSQL (and the external owners) survive. */
   async restartWorker(): Promise<void> {
     await this.#worker.close();
-    const { worker, store } = await bootWorker(this.#options, this.#pool, this.domains, this.clock, this.#logger);
+    const { worker, store } = await bootWorker(this.#options, this.#pool, this.domains, this.clock, this.#logger, this.#deskRecords);
     this.#worker = worker;
     this.#store = store;
   }
@@ -303,6 +321,7 @@ export class SalesHarness {
       workspace: await this.#store.workspace(taskId),
       workspaceTransitions: await this.#store.transitions(taskId),
       quoteReferences: await this.#store.quoteReferences(taskId),
+      deskRecords: this.#deskRecords.filter((r) => r.taskId === taskId),
       turns: this.turns(taskId),
     };
   }
@@ -329,12 +348,43 @@ export type ConversationState = {
   readonly workspace: Awaited<ReturnType<PostgresSalesStore['workspace']>>;
   readonly workspaceTransitions: Awaited<ReturnType<PostgresSalesStore['transitions']>>;
   readonly quoteReferences: Awaited<ReturnType<PostgresSalesStore['quoteReferences']>>;
+  /** (ADR-078) The desk.opportunity.record@3 bodies of this conversation (next-version scenarios; empty otherwise). */
+  readonly deskRecords: readonly Record<string, unknown>[];
   readonly turns: readonly TurnRecord[];
 };
 
-async function bootWorker(options: SalesHarnessOptions, pool: Pool, domains: FixtureDomains, clock: ShiftableClock, logger: Logger): Promise<{ worker: WorkerPlatform; store: PostgresSalesStore }> {
+/** (ADR-078) Registers the candidate definition v32 next to the pack's definitions (as production:sales:bootstrap --lane does). */
+async function registerNextVersion(databaseUrl: string, logger: Logger): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'r4-sales-harness-'));
+  try {
+    writeFileSync(join(dir, `sales.v${HARNESS_NEXT_VERSION}.agent.json`), JSON.stringify(loadSalesAgentDefinition(HARNESS_NEXT_VERSION)));
+    await registerAgentDefinitions({ databaseUrl, directory: dir, agentIds: [SALES_AGENT_ID], migrationDirectories: [SALES_MIGRATIONS_DIR], logger });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** (ADR-078) desk.opportunity.record@3 whose bodies are captured in memory: nothing leaves the process. */
+function capturedDesk(pool: Pool, into: Record<string, unknown>[]) {
+  return {
+    desk: { url: 'http://127.0.0.1:9/harness-desk', key: 'harness-desk-key-'.padEnd(40, 'x') },
+    store: { conversationQuotes: () => Promise.resolve([]) },
+    quotes: null,
+    bindings: { bindingByTask: () => Promise.resolve(null) },
+    profileChannel: 'whatsapp',
+    channels: ['whatsapp'],
+    observations: new PostgresObservationStore(pool),
+    fetch: (_url: string, init: RequestInit) => {
+      into.push(JSON.parse(init.body as string) as Record<string, unknown>);
+      return Promise.resolve(new Response(JSON.stringify({ opportunityId: `opp_${into.length}` }), { status: 200 }));
+    },
+  };
+}
+
+async function bootWorker(options: SalesHarnessOptions, pool: Pool, domains: FixtureDomains, clock: ShiftableClock, logger: Logger, deskRecords: Record<string, unknown>[]): Promise<{ worker: WorkerPlatform; store: PostgresSalesStore }> {
   const knowledge = options.knowledge;
-  const sales = composeSales({ pool, domains: options.ports ?? domains, modelProvider: options.modelProvider, clock, ...(knowledge ? { storeKnowledge: () => Promise.resolve(knowledge) } : {}) });
+  const next = options.nextVersion;
+  const sales = composeSales({ pool, domains: options.ports ?? domains, modelProvider: options.modelProvider, clock, ...(knowledge ? { storeKnowledge: () => Promise.resolve(knowledge) } : {}), ...(next ? { storeGraph: { get: () => next.graph }, desk: capturedDesk(pool, deskRecords) } : {}) });
   const worker = await createWorkerPlatform(
     {
       databaseUrl: options.databaseUrl,
