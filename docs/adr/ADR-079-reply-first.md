@@ -1,8 +1,8 @@
 # ADR-079 — Responder primero y en menos pasos: anotaciones después de la respuesta, acciones agrupadas y respuestas que salen con su resultado
 
 - **Identificador:** `R4-CORE-REPLY-FIRST-01`
-- **Estado:** **Propuesto.** Solo diseño. Ninguna fase está autorizada; cada una necesita la palabra explícita del
-  owner.
+- **Estado:** **Aceptado** por el owner el 2026-12-04 («acepto el adr»). Aceptar el diseño no autoriza ninguna fase:
+  cada una necesita la palabra explícita del owner.
 - **Fecha:** 2026-12-04.
 - **Mandato:** owner, 2026-12-04, sobre el chat web: «todavía siento que se demora mucho en responder»; «optimicemos todo
   sin tocar el módulo»; y, sobre esta propuesta, «dale, revisa los contenedores y arma el ADR». Después, sobre lo que más
@@ -208,7 +208,7 @@ Ya se aplicó, sin cambiar código: los workers y la entrega revisan cada 0,25 s
 
 | Fase | Qué | Repositorio | Estado |
 |---|---|---|---|
-| F0 | Este ADR aceptado | R4 | Pendiente |
+| F0 | Este ADR aceptado | R4 | Hecho (2026-12-04) |
 | F1 | Core: protocolo, parser, kernel y recuperación de `then`, `actions`, `$from`, `replyOnSuccess`, `replyWith` y la lectura preparada. Todo apagado por agente mientras la definición no lo declare | R4 | Pendiente |
 | F2 | Sales web: lo de la Decisión 6, en la versión web que siga a la de ADR-078, con su texto | R4 | Pendiente |
 | F3 | Sales carril (WhatsApp): lo mismo, sin lectura preparada | R4 | Pendiente |
