@@ -251,7 +251,7 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
           reader(request);
           const body = await read();
           void reply.header(ENVIRONMENT_HEADER, 'qa');
-          return { environment: 'qa', ...body };
+          return { ...body, environment: 'qa' };
         });
       app.get('/v1/qa/conversations', (request, reply) => qaRead(request, reply, async () => ({ conversations: await qa.conversations(parse(qaListQuery, request.query, 'query').limit) })));
       app.get('/v1/qa/tasks/:id', (request, reply) => qaRead(request, reply, () => qa.task(parse(taskParams, request.params, 'path').id)));

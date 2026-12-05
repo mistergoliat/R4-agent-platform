@@ -86,8 +86,15 @@ export async function createPlatform(config: ApiConfig, overrides: PlatformOverr
     const productionStore = new PostgresProductionStore(pool);
     const production = new ProductionOperator({ store: productionStore, temporal, controls: new AutonomyControls({ store: productionStore, logger }), ids, logger });
 
-    // ADR-080 D4: QA never decides readiness; it is reported apart.
-    const qaState = async (): Promise<'absent' | 'ok' | 'unreachable'> => (qaPool ? qaPool.query('select 1').then(() => 'ok' as const, () => 'unreachable' as const) : 'absent');
+    // ADR-080 D4: QA never decides readiness; it is reported apart, and a slow QA (the pool waits 5 s to connect) is
+    // cut at 1 s so /ready stays fast for probes with short timeouts.
+    const qaState = async (): Promise<'absent' | 'ok' | 'unreachable'> => {
+      if (!qaPool) return 'absent';
+      let timer: NodeJS.Timeout | undefined;
+      const slow = new Promise<'unreachable'>((resolve) => { timer = setTimeout(() => resolve('unreachable'), 1_000); });
+      const probe = qaPool.query('select 1').then(() => 'ok' as const, () => 'unreachable' as const);
+      return Promise.race([probe, slow]).finally(() => clearTimeout(timer));
+    };
     const readiness = async (): Promise<ReadinessReport> => {
       const database = await checkDatabaseReadiness(pool);
       return {
