@@ -73,6 +73,12 @@ export type PreparedContext =
   /** What the context policy requires does not fit its budget: no model call is possible. */
   | { readonly kind: 'budget_exhausted'; readonly limit: number; readonly required: number };
 
+/** What one model call took: its latency and the input tokens the provider served from its cache (null = not reported). */
+export interface ModelCallTelemetry {
+  readonly latencyMs: number;
+  readonly cachedInputTokens: number | null;
+}
+
 export interface StepRecord {
   readonly runId: string;
   readonly iteration: number;
@@ -80,6 +86,8 @@ export interface StepRecord {
   readonly outcome: 'pending' | 'recorded' | 'refused' | 'invalid' | 'model_failed';
   readonly error: { readonly code: string; readonly message: string } | null;
   readonly usage: { readonly inputTokens: number; readonly outputTokens: number };
+  /** Telemetry of the model call behind this step (latency, cached input tokens); null/absent without one. */
+  readonly modelCall?: ModelCallTelemetry | null;
   /** The ContextSnapshot the step's model call was made with (always set by the kernel). */
   readonly contextSnapshotId?: string | null;
   /** `platform` for a token-free step the kernel records itself (the turn-closing WAIT_FOR_INPUT); default `model`. */

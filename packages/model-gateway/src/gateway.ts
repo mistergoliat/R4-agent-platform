@@ -140,6 +140,7 @@ export class DefaultModelGateway implements ModelGateway {
         toolCalls: data.toolCalls,
         structuredData: data.structuredData,
         usage: { inputTokens: data.usage.inputTokens, outputTokens: data.usage.outputTokens },
+        cachedInputTokens: data.usage.cachedInputTokens,
         finishReason: data.finishReason,
         latencyMs: elapsed(),
         provider: { providerId, modelId: data.modelId, requestId: data.requestId },

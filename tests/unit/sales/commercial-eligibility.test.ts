@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FixtureCatalog, FixtureShipping, type CatalogItemContext, type CatalogPort, type ShippingService } from '@r4-adapters/domains';
-import { F1_COMMERCIAL_POLICY_V2_VERSION, F1_COMMERCIAL_POLICY_V3_VERSION, F1_COMMERCIAL_POLICY_VERSION, F1_PROMOTION_MARGIN_MS, F1_QUOTE_VALIDITY_MS, QUOTE_PARITY_REQUIRED_PROFILES, buildCommercialSnapshot, productContextOutput, productContextView, promotionQuotability, withPromotionQuotability, type Workspace } from '@r4-sales/agent';
+import { F1_COMMERCIAL_POLICY_V2_VERSION, F1_COMMERCIAL_POLICY_V3_VERSION, F1_COMMERCIAL_POLICY_VERSION, F1_PROMOTION_MARGIN_MS, F1_QUOTE_VALIDITY_MS, QUOTE_PARITY_REQUIRED_PROFILES, buildCommercialSnapshot, onceItemContext, productContextOutput, productContextView, promotionQuotability, withPromotionQuotability, type Workspace } from '@r4-sales/agent';
 import { SALES_PRODUCTION_PROFILE_V13, SALES_PRODUCTION_PROFILE_V14, SALES_PRODUCTION_PROFILE_V16, SALES_PRODUCTION_PROFILE_V17, SALES_PRODUCTION_PROFILE_V18, SALES_PRODUCTION_PROFILE_V19, SALES_PRODUCTION_PROFILE_V8, loadPromotionalQuotes, salesCommercialEligibility } from '@r4-sales/agent/production';
 
 /**
@@ -144,5 +144,28 @@ describe('F1-COMMERCIAL-POLICY-v3: promotional prices with a verifiable end', ()
     expect(v2.status === 'found' && v2.derived.promotion).toMatchObject({ formalQuote: 'not_available' });
     // A product without a discount is read as before (no extra owner call needed, no annotation).
     expect(await withPromotionQuotability(base, promoEnding(minutes(120)), { eligibility: v3, now: () => NOW }, call)).toEqual(base);
+  });
+});
+
+describe('one product read asks the owner for each item once (2026-12-04, harness latency audit)', () => {
+  it('stock, variants and the promotion check share one item-context answer, failures included; another item or quantity is asked', async () => {
+    const call = { signal: new AbortController().signal, correlationId: 'c' };
+    const asked: string[] = [];
+    const base = new FixtureCatalog({ now: () => NOW });
+    const counting: CatalogPort = {
+      search: (...a) => base.search(...a),
+      getProductContext: (...a) => base.getProductContext(...a),
+      getItemContext: (r, o) => (asked.push(`${r.itemKey}x${r.quantity}`), r.itemKey === 'BROKEN' ? Promise.reject(new Error('owner down')) : base.getItemContext(r, o)),
+    };
+    const read = onceItemContext(counting);
+    const [a, b] = await Promise.all([read.getItemContext({ itemKey: 'BAR-EZ', quantity: 1 }, call), read.getItemContext({ itemKey: 'BAR-EZ', quantity: 1 }, call)]);
+    expect(b).toBe(a);
+    await read.getItemContext({ itemKey: 'BAR-EZ', quantity: 2 }, call);
+    await expect(read.getItemContext({ itemKey: 'BROKEN', quantity: 1 }, call)).rejects.toThrow('owner down');
+    await expect(read.getItemContext({ itemKey: 'BROKEN', quantity: 1 }, call)).rejects.toThrow('owner down');
+    expect(asked).toEqual(['BAR-EZx1', 'BAR-EZx2', 'BROKENx1']);
+    // A new read starts empty: nothing is cached across reads.
+    await onceItemContext(counting).getItemContext({ itemKey: 'BAR-EZ', quantity: 1 }, call);
+    expect(asked.filter((k) => k === 'BAR-EZx1')).toHaveLength(2);
   });
 });

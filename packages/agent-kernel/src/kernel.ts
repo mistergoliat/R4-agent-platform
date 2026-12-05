@@ -19,6 +19,7 @@ import {
   type InterruptionCause,
   type KernelSession,
   type KernelTermination,
+  type ModelCallTelemetry,
   type RunEnding,
   type StepRecord,
 } from './session.js';
@@ -41,9 +42,9 @@ export type KernelOutcome =
 
 /** The result of asking the model for the next decision. */
 export type DecideOutcome =
-  | { readonly kind: 'decision'; readonly decision: AgentDecision; readonly usage: ModelUsage }
+  | { readonly kind: 'decision'; readonly decision: AgentDecision; readonly usage: ModelUsage; readonly modelCall: ModelCallTelemetry }
   /** `finishReason` (R4-J4-R7-1, KC-2): why the provider stopped generating the rejected output (`length` = truncated). */
-  | { readonly kind: 'invalid'; readonly error: DecisionError; readonly usage: ModelUsage; readonly finishReason: ModelFinishReason }
+  | { readonly kind: 'invalid'; readonly error: DecisionError; readonly usage: ModelUsage; readonly finishReason: ModelFinishReason; readonly modelCall: ModelCallTelemetry }
   | { readonly kind: 'model_failure'; readonly error: ModelError };
 
 const NO_USAGE: ModelUsage = { inputTokens: 0, outputTokens: 0 };
@@ -95,9 +96,10 @@ export class AgentKernel {
       capabilities: context.capabilities,
       observationIds: new Set(context.observations.map((o) => o.observationId)),
     });
+    const modelCall: ModelCallTelemetry = { latencyMs: result.response.latencyMs, cachedInputTokens: result.response.cachedInputTokens ?? null };
     return parsed.ok
-      ? { kind: 'decision', decision: parsed.decision, usage: result.response.usage }
-      : { kind: 'invalid', error: parsed.error, usage: result.response.usage, finishReason: result.response.finishReason };
+      ? { kind: 'decision', decision: parsed.decision, usage: result.response.usage, modelCall }
+      : { kind: 'invalid', error: parsed.error, usage: result.response.usage, finishReason: result.response.finishReason, modelCall };
   }
 
   async run(session: KernelSession, options: KernelRunOptions = {}): Promise<KernelOutcome> {
@@ -155,6 +157,7 @@ export class AgentKernel {
         runId: context.run.runId,
         iteration: context.iteration,
         contextSnapshotId: snapshotId,
+        modelCall: decided.kind === 'model_failure' ? null : decided.modelCall,
         ...partial,
       });
 

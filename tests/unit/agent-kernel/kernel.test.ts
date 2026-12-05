@@ -47,6 +47,16 @@ describe('kernel loop: READ → observation → next iteration → COMPLETE', ()
     expect(provider.callCount).toBe(1);
   });
 
+  it('keeps the latency and the cached input of the model call with the step it produced; the platform wait has none (2026-12-04)', async () => {
+    const { session } = await runWith([read(READ_FACT.capabilityId, { factKey: 'alpha' }), respond('listo')]);
+    const [readStep, respondStep, wait] = session.steps;
+    for (const step of [readStep!, respondStep!]) {
+      expect(step.modelCall).toEqual({ latencyMs: expect.any(Number) as number, cachedInputTokens: null }); // the fake provider reports no cache
+      expect(step.modelCall!.latencyMs).toBeGreaterThanOrEqual(0);
+    }
+    expect(wait).toMatchObject({ origin: 'platform', modelCall: null });
+  });
+
   it('shows the agent what it observed so far in the run', async () => {
     const { provider } = await runWith([read(READ_FACT.capabilityId, { factKey: 'alpha' }), complete('done')]);
     expect(contextOf(provider.requests[1]!).observations).toHaveLength(1);

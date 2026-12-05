@@ -157,6 +157,8 @@ export interface RecordStepCommand {
   readonly outcome: Exclude<RunStepOutcome, 'observed'>;
   readonly error?: { readonly code: string; readonly message: string } | null;
   readonly usage: { readonly inputTokens: number; readonly outputTokens: number };
+  /** Telemetry of the model call behind this step (latency, cached input tokens); null/absent without one. */
+  readonly modelCall?: { readonly latencyMs: number; readonly cachedInputTokens: number | null } | null;
   /** R4-C2: the snapshot of (run, iteration) the model call was made with. */
   readonly contextSnapshotId?: string | null;
   /** `platform` for a token-free step the kernel records itself (the turn-closing WAIT_FOR_INPUT); default `model`. */
@@ -758,6 +760,7 @@ export class ExecutionRuntime {
       proposalId: proposal ? this.#ids.next() : null,
       origin: command.origin ?? 'model',
       usage: { inputTokens: command.usage.inputTokens, outputTokens: command.usage.outputTokens },
+      modelCall: (command.origin ?? 'model') === 'platform' || !command.modelCall ? null : { latencyMs: command.modelCall.latencyMs, cachedInputTokens: command.modelCall.cachedInputTokens },
       correlationId: task.correlationId,
       createdAt: timestamp,
       completedAt: command.outcome === 'pending' ? null : timestamp,
