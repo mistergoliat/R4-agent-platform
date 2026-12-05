@@ -269,8 +269,20 @@ export class AgentKernel {
    *   any response.
    *
    * Each carries the snapshot of the model call that drafted it.
+   *
+   * - read (D2): the agent's prepared read, before any model call of the
+   *   run: recorded pending (its invocation id) and executed by the same
+   *   runtime as a model READ (scopes, validation, observation with validity).
+   *   A failed read is an observation like any other; the turn goes on.
    */
   async #performPlatformStep(session: KernelSession, context: ExecutionContext, owed: PlatformStep): Promise<KernelOutcome | null> {
+    if (owed.kind === 'read') {
+      const record: StepRecord = { runId: context.run.runId, iteration: context.iteration, decision: owed.decision, outcome: 'pending', error: null, usage: NO_USAGE, origin: 'platform', contextSnapshotId: null };
+      const recorded = await this.#call(session, () => session.recordStep(record));
+      if (!recorded.ok) return recorded.outcome;
+      const telemetry = { taskId: context.task.taskId, runId: context.run.runId, agentId: context.agent.agentId, iteration: context.iteration, origin: 'platform' };
+      return this.#executeRead(session, recorded.value, owed.decision, telemetry, false);
+    }
     const base = { runId: context.run.runId, iteration: context.iteration, error: null, usage: NO_USAGE, origin: 'platform' as const, contextSnapshotId: owed.source.contextSnapshotId };
     if (owed.kind === 'respond') {
       const decision: RespondDecision = { type: 'respond', content: owed.content };

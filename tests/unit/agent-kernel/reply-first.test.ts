@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { CapabilityRegistry } from '@r4/capability-runtime';
-import { agentDefinitionSchema, uuidv7, type JsonValue, type ReplyFirstPolicy, type RunStep } from '@r4/contracts';
+import { agentDefinitionSchema, inputSubmissionSchema, uuidv7, type JsonValue, type ReplyFirstPolicy, type RunStep } from '@r4/contracts';
 import {
   AGENT_DECISION_JSON_SCHEMA,
   AgentKernel,
@@ -16,7 +16,7 @@ import {
 } from '@r4/agent-kernel';
 import { DefaultModelGateway, FakeModelProvider, type FakeModelScript, type ModelResponse } from '@r4/model-gateway';
 import { createSilentLogger } from '@r4/observability';
-import { respond } from '../../support/decisions.js';
+import { contextOf, read, respond } from '../../support/decisions.js';
 import { MemorySession, READ_FACT, WRITE_THING, agentFixture, type MemorySessionOptions } from '../../support/kernel-fixtures.js';
 
 /**
@@ -609,5 +609,115 @@ describe('ADR-079 D5: read_capability.replyWith', () => {
     });
     expect(new CapabilityRegistry().register(read(['message'])).messageOutputFields).toEqual(['message']);
     expect(() => new CapabilityRegistry().register(read(['total']))).toThrow(/not a string property/);
+  });
+});
+
+const PREPARE: ReplyFirstPolicy = { prepare: { capabilityId: READ_FACT.capabilityId, arguments: { factKey: { $context: 'itemKey' }, detail: 'brief' } } };
+const prepSession = (options: MemorySessionOptions = {}) => sessionWith(PREPARE, { inputContext: { page: 'item', itemKey: 'k-42' }, ...options });
+
+describe('ADR-079 D2: prepared read from the input context', () => {
+  it('runs the declared READ (platform) before the first model call; the model sees its observation', async () => {
+    const session = prepSession();
+    const { provider } = await run([respond('hola')], session);
+    expect(summary(session)).toEqual([
+      ['read_capability', 'observed', 'platform', null],
+      ['respond', 'recorded', 'model', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    expect(session.reads).toEqual([{ type: 'read_capability', capabilityId: READ_FACT.capabilityId, arguments: { factKey: 'k-42', detail: 'brief' } }]);
+    expect(session.steps[0]!.contextSnapshotId).toBeNull();
+    expect(session.steps[0]!.usage).toEqual({ inputTokens: 0, outputTokens: 0 });
+    expect(provider.callCount).toBe(1);
+    expect(contextOf(provider.requests[0]!).observations.map((o) => o.capabilityId)).toEqual([READ_FACT.capabilityId]);
+    // It counts against the read budget like a model read (its remaining reads are one less).
+    expect(contextOf(provider.requests[0]!).budget.remaining.readCapabilityCalls).toBe(19);
+  });
+
+  it('runs once per run: later model reads are the model\'s own', async () => {
+    const session = prepSession();
+    await run([read(READ_FACT.capabilityId, { factKey: 'other' }), respond('hola')], session);
+    expect(summary(session).map((s) => s.slice(0, 3))).toEqual([
+      ['read_capability', 'observed', 'platform'],
+      ['read_capability', 'observed', 'model'],
+      ['respond', 'recorded', 'model'],
+      ['wait', 'recorded', 'platform'],
+    ]);
+  });
+
+  it.each([
+    ['the input carries no context', { inputContext: null }],
+    ['the referenced key is absent', { inputContext: { page: 'home' } }],
+    ['the read budget is spent', { policy: { maxReadCapabilityCalls: 0 } }],
+    ['the capability is not granted to the agent', { capabilities: [WRITE_THING, NOTE] }],
+  ])('skipped when %s: the turn goes on as before', async (_name, options) => {
+    const session = prepSession(options);
+    const { provider } = await run([respond('hola')], session);
+    expect(summary(session).map((s) => s[0])).toEqual(['respond', 'wait']);
+    expect(provider.callCount).toBe(1);
+  });
+
+  it('a definition without prepare never reads, whatever the context', async () => {
+    const session = sessionWith(AFTER_REPLY, { inputContext: { itemKey: 'k-42' } });
+    await run([respond('hola')], session);
+    expect(session.reads).toEqual([]);
+  });
+
+  it('skipped while a still-valid prepared observation with the same arguments exists; done again once it expired', async () => {
+    const future = new Date(Date.parse('2026-01-01T00:00:00.000Z') + 60_000).toISOString();
+    const first = prepSession({ read: () => ({ outcome: 'succeeded', payload: { fact: 1 }, validUntil: future }) });
+    await run([respond('hola')], first);
+    const earlier = first.observations[0]!;
+
+    const valid = prepSession();
+    valid.observations.push(earlier);
+    await run([respond('otra vez')], valid);
+    expect(valid.reads).toEqual([]);
+
+    const expired = prepSession();
+    expired.observations.push({ ...earlier, validUntil: '2025-12-31T23:59:00.000Z' });
+    await run([respond('otra vez')], expired);
+    expect(expired.reads).toHaveLength(1);
+
+    const otherItem = prepSession({ inputContext: { itemKey: 'k-43' } });
+    otherItem.observations.push(earlier);
+    await run([respond('otra')], otherItem);
+    expect(otherItem.reads).toHaveLength(1);
+  });
+
+  it('a failed read leaves its observation and the turn goes on (no termination)', async () => {
+    const session = prepSession({ read: () => ({ outcome: 'failed', payload: null, errorCode: 'timeout' }) });
+    const { provider, outcome } = await run([respond('hola')], session);
+    expect(summary(session).map((s) => s.slice(0, 3))).toEqual([
+      ['read_capability', 'observed', 'platform'],
+      ['respond', 'recorded', 'model'],
+      ['wait', 'recorded', 'platform'],
+    ]);
+    expect(provider.callCount).toBe(1);
+    expect(outcome).toMatchObject({ termination: { reason: 'waiting' } });
+  });
+
+  it('crash after the read was recorded: the next worker executes it with its invocation id, then asks the model', async () => {
+    const session = prepSession();
+    session.failNext.executeRead = new KernelInterrupt('unavailable');
+    expect(await kernelWith([respond('never')]).kernel.run(session)).toEqual({ kind: 'interrupted', cause: 'unavailable' });
+    expect(summary(session).map((s) => s.slice(0, 3))).toEqual([['read_capability', 'pending', 'platform']]);
+    const second = kernelWith([respond('hola')]);
+    await second.kernel.run(session);
+    expect(session.reads).toHaveLength(1);
+    expect(second.provider.callCount).toBe(1);
+  });
+
+  it('contracts: the declaration needs a context argument; an input context is flat, scalar and bounded', () => {
+    const base = agentFixture();
+    expect(() => agentDefinitionSchema.parse({ ...base, replyFirst: { prepare: { capabilityId: READ_FACT.capabilityId, arguments: { factKey: 'fixed' } } } })).toThrow();
+    expect(() => agentDefinitionSchema.parse({ ...base, replyFirst: { prepare: { capabilityId: READ_FACT.capabilityId, arguments: { factKey: { $context: 'k', extra: 1 } } } } })).toThrow();
+    expect(agentDefinitionSchema.parse({ ...base, replyFirst: PREPARE }).replyFirst).toEqual(PREPARE);
+    const input = { externalKey: 'e', content: 'hola', sourceRef: 's', occurredAt: '2026-01-01T00:00:00.000Z' };
+    expect(inputSubmissionSchema.parse(input)).toEqual(input);
+    expect(inputSubmissionSchema.parse({ ...input, context: { page: 'item', itemKey: 42, visible: true } }).context).toEqual({ page: 'item', itemKey: 42, visible: true });
+    expect(() => inputSubmissionSchema.parse({ ...input, context: { nested: { a: 1 } } })).toThrow();
+    expect(() => inputSubmissionSchema.parse({ ...input, context: {} })).toThrow();
+    expect(() => inputSubmissionSchema.parse({ ...input, context: Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`k${i}`, i])) })).toThrow();
+    expect(() => inputSubmissionSchema.parse({ ...input, context: { text: 'x'.repeat(257) } })).toThrow();
   });
 });

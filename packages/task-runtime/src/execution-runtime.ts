@@ -27,6 +27,7 @@ import {
   type DerivedSummaryContent,
   type Goal,
   type IdGenerator,
+  type InputContext,
   type JsonObject,
   type LeaseToken,
   type Observation,
@@ -438,6 +439,18 @@ export class ExecutionRuntime {
     const released = await this.#store.transaction((uow) => uow.releaseLease(token));
     if (released) emitTelemetry(this.#logger, 'task.lease.released', { taskId: token.taskId, workerId: token.owner, generation: token.generation });
     return released;
+  }
+
+  /**
+   * (ADR-079 D2) The context the task's latest input carried, verifying
+   * ownership first; null without one (or without the temporal persistence).
+   * Read only for an agent that declares a prepared read.
+   */
+  async latestInputContext(token: LeaseToken): Promise<InputContext | null> {
+    return this.#store.transaction(async (uow) => {
+      const { task } = await this.#owned(uow, token);
+      return (await uow.temporal?.latestInputContext(task.taskId)) ?? null;
+    });
   }
 
   /** Loads the durable execution state, verifying ownership first. */

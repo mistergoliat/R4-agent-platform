@@ -16,6 +16,7 @@ import {
 import {
   KernelInterrupt,
   buildExecutionState,
+  preparedArgumentsFingerprint,
   visibleCapabilities,
   type ActionOutcome,
   type CapabilityDescriptor,
@@ -109,6 +110,8 @@ export class DurableKernelSession implements KernelSession {
       const durable = await this.#options.execution.loadExecution(this.#options.lease);
       const agent = await this.#agentOf(durable.task);
       const carriedAction = (await this.#options.actions?.pendingApproval(this.#options.lease)) ?? null;
+      // ADR-079 D2: the latest input's context matters only before the first model call of a run that prepares a read.
+      const inputContext = agent.replyFirst?.prepare && durable.steps.every((s) => s.origin === 'platform') ? await this.#options.execution.latestInputContext(this.#options.lease) : undefined;
       this.#loaded = durable;
       return buildExecutionState({
         agent,
@@ -122,6 +125,7 @@ export class DurableKernelSession implements KernelSession {
         now: this.#options.clock.now(),
         writeActions: durable.writeActions,
         carriedAction,
+        ...(inputContext === undefined ? {} : { inputContext }),
       });
     });
   }
@@ -205,7 +209,8 @@ export class DurableKernelSession implements KernelSession {
           correlationId: step.correlationId,
           grantedScopes: agent.capabilityScopes,
         },
-        { invocationId: step.invocationId },
+        // ADR-079 D2: a platform READ is the agent's prepared read; its arguments fingerprint goes into the provenance.
+        step.origin === 'platform' ? { invocationId: step.invocationId, prepared: { argumentsFingerprint: preparedArgumentsFingerprint(decision.capabilityId, decision.arguments) } } : { invocationId: step.invocationId },
       );
       if (this.#recorded.has(step.invocationId)) return observation;
       // The invoker found an observation recorded earlier and wrote nothing:

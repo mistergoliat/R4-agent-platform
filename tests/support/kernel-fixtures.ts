@@ -10,6 +10,7 @@ import {
   type JsonValue,
   type Observation,
   type ProposeActionDecision,
+  type InputContext,
   type ReadCapabilityDecision,
   type RunStep,
   type TemporalDecision,
@@ -17,6 +18,7 @@ import {
 import {
   KernelInterrupt,
   buildExecutionState,
+  preparedArgumentsFingerprint,
   type ActionOutcome,
   type CapabilityDescriptor,
   type KernelTermination,
@@ -144,13 +146,17 @@ export const WRITE_THING: CapabilityDescriptor = {
   inputSchema: { type: 'object' },
 };
 
+/** What a READ produces in the in-memory session (validUntil: the observation's validity; default none). */
+export type ReadResult = { outcome: Observation['outcome']; payload: JsonValue | null; errorCode?: string; validUntil?: string | null };
 export interface MemorySessionOptions {
   readonly agent?: AgentDefinition;
   readonly task?: AgentTask;
   readonly capabilities?: readonly CapabilityDescriptor[];
   readonly policy?: Partial<ExecutionPolicy>;
   /** Produces the observation outcome for a READ; default echoes the arguments. */
-  readonly read?: (decision: ReadCapabilityDecision) => { outcome: Observation['outcome']; payload: JsonValue | null; errorCode?: string } | Promise<{ outcome: Observation['outcome']; payload: JsonValue | null; errorCode?: string }>;
+  readonly read?: (decision: ReadCapabilityDecision) => ReadResult | Promise<ReadResult>;
+  /** (ADR-079 D2) The context of the task's latest input. */
+  readonly inputContext?: InputContext | null;
   /**
    * R4-D: what the platform does with a proposed action (default: a
    * receipt-backed success). `suspend` simulates a run the platform ended.
@@ -249,6 +255,7 @@ export class MemorySession implements KernelSession {
         policy: { ...TEST_POLICY, ...this.#options.policy },
         now: this.#options.now?.() ?? new Date(this.run.startedAt),
         writeActions: this.actions.length,
+        ...(this.#options.inputContext === undefined ? {} : { inputContext: this.#options.inputContext }),
       }),
     );
   }
@@ -300,8 +307,9 @@ export class MemorySession implements KernelSession {
       payload: produced.outcome === 'succeeded' ? produced.payload : null,
       error: produced.outcome === 'succeeded' ? null : { code: (produced.errorCode ?? 'handler_error') as 'handler_error', message: 'failed', details: null },
       observedAt: T0,
-      validUntil: null,
-      provenance: {},
+      validUntil: 'validUntil' in produced && produced.validUntil !== undefined ? produced.validUntil : null,
+      // ADR-079 D2: a platform READ is the prepared read (same provenance as the durable session).
+      provenance: step.origin === 'platform' ? { prepared: { argumentsFingerprint: preparedArgumentsFingerprint(decision.capabilityId, decision.arguments) } } : {},
       correlationId: this.task.correlationId,
     };
     this.observations.push(observation);

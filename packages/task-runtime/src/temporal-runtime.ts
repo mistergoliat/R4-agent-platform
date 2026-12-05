@@ -672,7 +672,7 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
       entryId: memoryEntryId, taskId, memoryType: 'CONVERSATIONAL', occurredAt: body.occurredAt, recordedAt: now, recordedBy: principal, correlationId,
       content: { actor: { role: 'participant', ref: principal.ref }, text: body.content, interactionRef: inputId },
     }));
-    await p.insertInput({ inputId, taskId, sourceRef: body.sourceRef, externalKey: body.externalKey, requestHash: hash, memoryEntryId, actorKind: principal.kind, actorRef: principal.ref, receivedAt: now, correlationId });
+    await p.insertInput({ inputId, taskId, sourceRef: body.sourceRef, externalKey: body.externalKey, requestHash: hash, memoryEntryId, actorKind: principal.kind, actorRef: principal.ref, receivedAt: now, correlationId, ...(body.context ? { context: body.context } : {}) });
     await this.event(uow, task, inputId, 'task.input.received', now, events, { sourceRef: body.sourceRef });
     const wait = quiet && !held ? null : await p.activeWait(taskId);
     if (wait?.kind === 'WAIT_FOR_INPUT' || wait?.kind === 'WAIT_UNTIL') {

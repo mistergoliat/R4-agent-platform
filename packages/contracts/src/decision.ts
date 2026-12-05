@@ -19,7 +19,9 @@ import { waitDecisionSchema, consultationDecisionSchema, handoffDecisionSchema, 
  *   before it. Recorded means sent for delivery, not received: (R4-I) outside
  *   Core one delivery owner turns it into a durable outbound message whose
  *   delivery state is separate; the decision itself carries no channel,
- *   recipient or delivery state.
+ *   recipient or delivery state. (ADR-079) The one exception is the decision's
+ *   own `then`, when its agent enables it: internal records the platform
+ *   performs, governed, between the response and the turn's close.
  * - complete: declare the task finished with a structured result. It cannot
  *   cause side effects: the result is stored as data and nothing else.
  *

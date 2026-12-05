@@ -37,6 +37,12 @@ export interface CapabilityInvokerOptions {
 export interface InvokeOptions {
   /** Supplied by the runtime to make a re-invocation after a crash idempotent. */
   readonly invocationId?: string;
+  /**
+   * (ADR-079 D2) Set for a read the platform prepared from an input's context:
+   * recorded in the observation's provenance, so a later turn can tell a
+   * still-valid prepared read with the same arguments and skip it.
+   */
+  readonly prepared?: { readonly argumentsFingerprint: string };
 }
 
 const MAX_REQUESTED_ID_LENGTH = 256;
@@ -123,6 +129,7 @@ export class CapabilityInvoker {
         attempts: outcome.kind === 'rejected' ? 0 : 1,
         durationMs,
         ...freshnessProvenance,
+        ...(options.prepared ? { prepared: { argumentsFingerprint: options.prepared.argumentsFingerprint } } : {}),
       },
       correlationId: execution.correlationId,
     };

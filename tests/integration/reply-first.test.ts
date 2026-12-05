@@ -15,7 +15,7 @@ import type { Platform } from '@r4/api';
 import { SET_TEST_RECORD_ID, ensureTestLedger, handlerCalls, testRecord } from '../fixtures/capabilities/test-ledger.js';
 import { WRITES, actionCapabilities, ledgerOf } from '../support/actions.js';
 import { createMigratedTestDatabase, openPool, type TestDatabase } from '../support/database.js';
-import { respond } from '../support/decisions.js';
+import { contextOf, respond, sequence } from '../support/decisions.js';
 import { startTestPlatform } from '../support/platform.js';
 import { TEST_POLICY, expireLease, startTestWorker, stepsOf, waitFor, type TestWorker } from '../support/worker.js';
 
@@ -410,5 +410,63 @@ describe('ADR-079 D5: read_capability.replyWith against PostgreSQL', () => {
       ['respond', 'recorded', 'model'],
       ['wait', 'recorded', 'platform'],
     ]);
+  });
+});
+
+describe('ADR-079 D2: prepared read from the input context against PostgreSQL', () => {
+  const PARTICIPANT = { kind: 'user' as const, ref: 'participant-one' };
+  const say = (taskId: string, key: string, context?: JsonObject) =>
+    platform.temporal.submitInput(taskId, { externalKey: key, content: 'una pregunta', sourceRef: 'test-channel', occurredAt: new Date().toISOString(), ...(context ? { context: context as never } : {}) }, PARTICIPANT, 'd2-it');
+  const runsOf = async (taskId: string) => {
+    const { runs } = await platform.tasks.getTask(taskId);
+    return Promise.all(runs.map(async (r) => (await stepsOf(platform.pool, r.runId)).map((s) => [s.decision?.type ?? null, s.outcome, s.origin])));
+  };
+
+  it('the context is durable with its input; the declared READ runs (platform) before the first model call and the model sees it', async () => {
+    const taskId = await createTask('d2-read');
+    await say(taskId, 'm-1', { page: 'item', factKey: 'platform.name' });
+    const stored = await platform.pool.query<{ context: unknown }>('select context from task_inputs where task_id = $1', [taskId]);
+    expect(stored.rows).toEqual([{ context: { page: 'item', factKey: 'platform.name' } }]);
+
+    let seen: string[] = [];
+    const w = await worker({
+      capabilities: actionCapabilities(platform.pool),
+      script: sequence([(request) => {
+        seen = contextOf(request).observations.map((o) => o.capabilityId);
+        return respond('R4');
+      }]),
+    });
+    await runToEnd(w);
+    expect(seen).toEqual(['platform_test.get_test_fact']);
+    expect(await runsOf(taskId)).toEqual([[
+      ['read_capability', 'observed', 'platform'],
+      ['respond', 'recorded', 'model'],
+      ['wait', 'recorded', 'platform'],
+    ]]);
+    const observation = await platform.pool.query<{ provenance: { prepared?: unknown }; valid_until: Date | null }>("select provenance, valid_until from observations where task_id = $1 and source_kind = 'capability'", [taskId]);
+    expect(observation.rows[0]!.provenance.prepared).toEqual({ argumentsFingerprint: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(observation.rows[0]!.valid_until).not.toBeNull();
+  });
+
+  it('the next turn with the same context reuses the still-valid observation; a turn without context reads nothing', async () => {
+    const taskId = await createTask('d2-skip');
+    await say(taskId, 'm-1', { factKey: 'platform.name' });
+    const w = await worker({ capabilities: actionCapabilities(platform.pool), script: [respond('uno'), respond('dos'), respond('tres')] });
+    await runToEnd(w);
+    await say(taskId, 'm-2', { factKey: 'platform.name' });
+    await runToEnd(w);
+    await say(taskId, 'm-3');
+    await runToEnd(w);
+    expect(await runsOf(taskId)).toEqual([
+      [['read_capability', 'observed', 'platform'], ['respond', 'recorded', 'model'], ['wait', 'recorded', 'platform']],
+      [['respond', 'recorded', 'model'], ['wait', 'recorded', 'platform']],
+      [['respond', 'recorded', 'model'], ['wait', 'recorded', 'platform']],
+    ]);
+    expect(w.provider.callCount).toBe(3);
+  });
+
+  it('an input context the contract refuses (nested value) is rejected at submission', async () => {
+    const taskId = await createTask('d2-invalid');
+    await expect(say(taskId, 'm-1', { nested: { a: 1 } })).rejects.toThrow();
   });
 });

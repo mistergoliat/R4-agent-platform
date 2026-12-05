@@ -26,3 +26,7 @@ alter table agent_run_steps
 --    with which capabilities). Null for every definition that declares none:
 --    those keep the base protocol, unchanged.
 alter table agent_definitions add column reply_first jsonb;
+
+-- 4. (D2) The structured context a channel adapter may attach to an input
+--    (flat, scalar, validated). Null for every input that carries none.
+alter table task_inputs add column context jsonb;

@@ -101,16 +101,35 @@ export const trustedHumanContextSchema = z.strictObject({
 });
 export type TrustedHumanContext = z.infer<typeof trustedHumanContextSchema>;
 
+/** (ADR-079 D2) A key of an input context. */
+export const inputContextKeySchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/);
+
+/**
+ * (ADR-079 D2) Input context: a channel adapter's structured, validated hint
+ * attached to an inbound input, besides its text — flat, bounded, scalar
+ * values only (built by the adapter from closed sets and numbers, never free
+ * text from the participant). It is authority over nothing: it can only
+ * select what the platform reads before the model's first call of the turn,
+ * as the agent definition declares (`replyFirst.prepare`). Durable with its
+ * input; the text the model sees is unchanged.
+ */
+export const inputContextSchema = z
+  .record(inputContextKeySchema, z.union([z.string().max(256), z.number(), z.boolean()]))
+  .refine((context) => Object.keys(context).length >= 1 && Object.keys(context).length <= 16, { message: 'an input context has 1 to 16 entries' });
+export type InputContext = z.infer<typeof inputContextSchema>;
+
 /**
  * Canonical inbound input (channel-neutral). `externalKey` is the source's own
  * event identity: the same event re-delivered is one durable input and one
- * effective wake.
+ * effective wake. (ADR-079 D2) `context` is optional; without it the input,
+ * its identity and its hash are exactly as before.
  */
 export const inputSubmissionSchema = z.strictObject({
   externalKey: z.string().min(1).max(256),
   content: z.string().trim().min(1).max(8000),
   sourceRef: z.string().min(1).max(512),
   occurredAt: timestampSchema,
+  context: inputContextSchema.optional(),
 });
 export type InputSubmission = z.infer<typeof inputSubmissionSchema>;
 

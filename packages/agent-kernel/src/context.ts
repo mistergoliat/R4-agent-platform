@@ -1,9 +1,11 @@
 import {
+  fingerprint,
   isOutputReferenceLike,
   isSingleActionDecision,
   outputReferenceSchema,
   respondDecisionSchema,
   schemaPropertyOf,
+  type InputContext,
   type JsonValue,
   type ProposeActionSequenceDecision,
   type ActionElement,
@@ -17,7 +19,7 @@ import {
   type RiskClass,
   type RunStep,
 } from '@r4/contracts';
-import { checkBeforeWrite, resolveExecutionLimits, type ExecutionLimits, type ExecutionPolicy, type ExecutionUsage } from './budget.js';
+import { checkBeforeRead, checkBeforeWrite, resolveExecutionLimits, type ExecutionLimits, type ExecutionPolicy, type ExecutionUsage } from './budget.js';
 
 /** What the kernel knows about a capability. Execution stays behind the session port. */
 export interface CapabilityDescriptor {
@@ -110,7 +112,9 @@ export type PlatformStep =
   /** One element, as its own governed proposal (origin `platform`); `rejection` set = recorded and rejected, never executed. */
   | { readonly kind: 'action'; readonly source: RunStep; readonly decision: ProposeActionDecision; readonly rejection: PlatformRejection | null }
   /** The turn's response, recorded verbatim (origin `platform`). */
-  | { readonly kind: 'respond'; readonly source: RunStep; readonly content: string };
+  | { readonly kind: 'respond'; readonly source: RunStep; readonly content: string }
+  /** (D2) The agent's prepared read, before the model's first call of the turn (origin `platform`, no snapshot). */
+  | { readonly kind: 'read'; readonly decision: ReadCapabilityDecision };
 
 export interface ExecutionStateInput {
   readonly agent: AgentDefinition;
@@ -130,6 +134,8 @@ export interface ExecutionStateInput {
    * let expire or withdrew its approval request). Loaded, never executed, here.
    */
   readonly carriedAction?: { readonly step: RunStep; readonly decision: ProposeActionDecision } | null;
+  /** (ADR-079 D2) The context the task's latest input carried; loaded only for an agent that declares a prepared read. */
+  readonly inputContext?: InputContext | null;
 }
 
 /** Pure: the same durable state always yields the same context. */
@@ -170,7 +176,7 @@ export function buildExecutionState(input: ExecutionStateInput): ExecutionState 
     pendingRead,
     pendingAction,
     turnResponse: owed.turnResponse,
-    platformStep: owed.platformStep,
+    platformStep: owed.platformStep ?? preparedReadOf(input, usage, limits),
   };
 }
 
@@ -366,4 +372,44 @@ function ownerMessageOf(observation: Observation | undefined, field: string): st
   if (typeof message !== 'string') return null;
   const asResponse = respondDecisionSchema.safeParse({ type: 'respond', content: message });
   return asResponse.success && asResponse.data.content === message ? message : null;
+}
+
+/**
+ * (ADR-079 D2) The read the agent definition prepares, owed before the
+ * model's first call of a run (a turn): only while the run has made no model
+ * call and holds no platform read yet, when every `$context` key it needs is
+ * in the latest input's context, its capability is a granted READ and the
+ * read budget allows it — and not when a still-valid observation of an
+ * earlier prepared read with the same arguments exists. It only leaves
+ * evidence: it never answers, writes or decides anything.
+ */
+function preparedReadOf(input: ExecutionStateInput, usage: ExecutionUsage, limits: ExecutionLimits): PlatformStep | null {
+  const prepare = input.agent.replyFirst?.prepare;
+  const context = input.inputContext;
+  if (!prepare || !context) return null;
+  if (input.steps.some((s) => s.origin !== 'platform' || s.decision?.type === 'read_capability')) return null;
+  const args: Record<string, JsonValue> = {};
+  for (const [name, value] of Object.entries(prepare.arguments)) {
+    if (typeof value !== 'object') {
+      args[name] = value;
+      continue;
+    }
+    if (!Object.hasOwn(context, value.$context)) return null;
+    args[name] = context[value.$context]!;
+  }
+  const capability = input.capabilities.find((c) => c.capabilityId === prepare.capabilityId);
+  if (capability?.riskClass !== 'READ' || checkBeforeRead(limits, usage)) return null;
+  const argumentsFingerprint = preparedArgumentsFingerprint(prepare.capabilityId, args);
+  const now = input.now.getTime();
+  const valid = input.observations.some((o) => {
+    const prepared = o.provenance.prepared;
+    return o.outcome === 'succeeded' && o.validUntil !== null && Date.parse(o.validUntil) > now
+      && prepared !== null && typeof prepared === 'object' && !Array.isArray(prepared) && prepared.argumentsFingerprint === argumentsFingerprint;
+  });
+  return valid ? null : { kind: 'read', decision: { type: 'read_capability', capabilityId: prepare.capabilityId, arguments: args } };
+}
+
+/** (ADR-079 D2) What identifies a prepared read for the skip rule: capability and arguments (recorded in its provenance). */
+export function preparedArgumentsFingerprint(capabilityId: string, args: Readonly<Record<string, unknown>>): string {
+  return fingerprint({ capabilityId, arguments: args });
 }
