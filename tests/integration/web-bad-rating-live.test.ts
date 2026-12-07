@@ -22,7 +22,8 @@ import { createMigratedTestDatabase, openPool, type TestDatabase } from '../supp
 const LIVE = process.env.R4_LIVE_082 === '1';
 const RUNS = Number(process.env.R4_LIVE_082_RUNS ?? (LIVE ? 3 : 1));
 const SECRET = 'w'.repeat(40);
-const http = <T extends object>(port: T) => Object.assign(Object.create(port) as T, { bindingKind: 'http' });
+// Object.assign on the instance itself: the fixtures keep private fields, which a prototype wrapper would lose.
+const http = <T extends object>(port: T) => Object.assign(port, { bindingKind: 'http' });
 const discover: CatalogDiscoverPort = { discoverConfigured: true, discover: () => Promise.reject(new Error('unused')) };
 const SIGNED = { products: {}, view: {}, labels: {} };
 
