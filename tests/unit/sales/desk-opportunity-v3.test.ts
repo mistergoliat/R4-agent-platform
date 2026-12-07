@@ -85,6 +85,21 @@ describe('desk.opportunity.record@3', () => {
     expect(deskOpportunityKey(TASK, QUOTE, null)).toBe(deskOpportunityKey(TASK, { ...QUOTE, topic: null }, null));
   });
 
+  it('(ADR-082) a repeated handoff of the same topic is the same record: one key whatever its wording, and it never spends the record limit', async () => {
+    const reworded = { ...COMPLAINT, intent: 'otra' as const, segment: 'desconocido' as const, summary: 'Calificó mal la atención.' };
+    expect(deskOpportunityKey(TASK, reworded, null)).toBe(deskOpportunityKey(TASK, COMPLAINT, null));
+    expect(deskOpportunityKey(TASK, { ...COMPLAINT, topic: 'garantia', summary: 'otra' }, null)).toBe(deskOpportunityKey(TASK, { ...COMPLAINT, topic: 'garantia' }, null));
+    expect(deskOpportunityKey(TASK, { ...COMPLAINT, topic: 'garantia' }, null)).not.toBe(deskOpportunityKey(TASK, COMPLAINT, null));
+    // A consultation keeps its wording in the key: two different questions are two records.
+    expect(deskOpportunityKey(TASK, { ...COMPLAINT, trigger: 'consulta', summary: 'otra' }, null)).not.toBe(deskOpportunityKey(TASK, { ...COMPLAINT, trigger: 'consulta' }, null));
+    const { run, sent, calls } = setup();
+    for (let i = 0; i < 8; i += 1) expect(await run({ ...reworded, summary: `Calificó mal la atención (${i}).` })).toMatchObject({ status: 'applied' });
+    expect(new Set(calls.map((_, i) => sent(i).idempotencyKey)).size).toBe(1);
+    // The limit still counts distinct records: the complaint is one of them.
+    for (let i = 0; i < 4; i += 1) expect(await run({ ...QUOTE, summary: `Cotizó ${i}.` })).toMatchObject({ status: 'applied' });
+    expect(await run({ ...QUOTE, summary: 'Cotizó otra vez.' })).toMatchObject({ status: 'rejected' });
+  });
+
   it('@2 is unchanged: version 2 body, no topic', async () => {
     const calls: RequestInit[] = [];
     const v2 = deskOpportunityV2Capability({ desk: { url: 'http://127.0.0.1:3201/x', key: 'k'.repeat(40) }, store: { conversationQuotes: () => Promise.resolve([]) }, quotes: null, bindings: { bindingByTask: () => Promise.resolve(null) }, profileChannel: 'whatsapp', channels: ['whatsapp'], observations: { listByTask: () => Promise.resolve([]) }, fetch: (_u, init) => (calls.push(init), Promise.resolve(new Response('{}', { status: 200 }))) });
