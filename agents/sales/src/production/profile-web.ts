@@ -303,6 +303,8 @@ export const SALES_WEB_PROFILE_V27: ProductionProfile = Object.freeze({
   description: 'sales-web@26 with the signed higher model in product reads (offered once, with the concrete difference), complaints passed to after-sales with the purchase email, offers stated with both prices and desk.opportunity.record@3 (topic) (ADR-078). Everything else is the same as @26.',
 } satisfies ProductionProfile);
 
+/** (ADR-078 N3, owner 2026-12-05) Web profiles whose quote.create refuses to issue until the visitor wrote an email address. */
+export const SALES_WEB_EMAIL_REQUIRED_PROFILES: ReadonlySet<string> = new Set(['sales-web@27']);
 export const SALES_WEB_QUOTE_PROFILES: ReadonlySet<string> = new Set(['sales-web@19', 'sales-web@20', 'sales-web@21', 'sales-web@22', 'sales-web@23', 'sales-web@24', 'sales-web@25', 'sales-web@26', 'sales-web@27']);
 
 export const SALES_WEB_PROFILES: readonly ProductionProfile[] = Object.freeze([SALES_WEB_PROFILE_V1, SALES_WEB_PROFILE_V2, SALES_WEB_PROFILE_V3, SALES_WEB_PROFILE_V4, SALES_WEB_PROFILE_V5, SALES_WEB_PROFILE_V6, SALES_WEB_PROFILE_V7, SALES_WEB_PROFILE_V8, SALES_WEB_PROFILE_V9, SALES_WEB_PROFILE_V10, SALES_WEB_PROFILE_V11, SALES_WEB_PROFILE_V12, SALES_WEB_PROFILE_V13, SALES_WEB_PROFILE_V14, SALES_WEB_PROFILE_V15, SALES_WEB_PROFILE_V16, SALES_WEB_PROFILE_V17, SALES_WEB_PROFILE_V18, SALES_WEB_PROFILE_V19, SALES_WEB_PROFILE_V20, SALES_WEB_PROFILE_V21, SALES_WEB_PROFILE_V22, SALES_WEB_PROFILE_V23, SALES_WEB_PROFILE_V24, SALES_WEB_PROFILE_V25, SALES_WEB_PROFILE_V26, SALES_WEB_PROFILE_V27]);

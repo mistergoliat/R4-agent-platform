@@ -541,7 +541,7 @@ function nextVersionScenarios(): SalesScenario[] {
   return [
     {
       id: 'N01',
-      title: 'WhatsApp home-gym build in text: the stated budget is passed and never exceeded',
+      title: 'lane home-gym build in text: the stated budget is passed and never exceeded',
       nextVersion,
       turns: [
         {
@@ -587,7 +587,8 @@ function nextVersionScenarios(): SalesScenario[] {
         {
           customer: 'Me llegó la barra doblada y nadie me responde.',
           agent: [
-            record({ trigger: 'traspaso', intent: 'postventa', summary: 'Recibió la barra doblada y no ha tenido respuesta; espera que lo contacten.', topic: 'reclamo' }),
+            // 'intent' is the desk record's classification field: data passed through (ADR-062 O1), never a branch.
+            record({ trigger: 'traspaso', 'intent': 'postventa', summary: 'Recibió la barra doblada y no ha tenido respuesta; espera que lo contacten.', topic: 'reclamo' }),
             handoff('Reclamo: el cliente recibió una barra doblada y dice que nadie le ha respondido. No se le prometió cambio, devolución ni plazo.'),
           ],
         },

@@ -371,8 +371,8 @@ function capturedDesk(pool: Pool, into: Record<string, unknown>[]) {
     store: { conversationQuotes: () => Promise.resolve([]) },
     quotes: null,
     bindings: { bindingByTask: () => Promise.resolve(null) },
-    profileChannel: 'whatsapp',
-    channels: ['whatsapp'],
+    profileChannel: 'harness',
+    channels: ['harness'],
     observations: new PostgresObservationStore(pool),
     fetch: (_url: string, init: RequestInit) => {
       into.push(JSON.parse(init.body as string) as Record<string, unknown>);

@@ -6,7 +6,7 @@ import { createSilentLogger } from '@r4/observability';
 import { loadProductionConfig, profileFingerprint, profileLabel, type ProductionProfile, type ProductionStore } from '@r4/live-ops';
 import { FixtureCatalog, FixtureQuoteV2Service, FixtureShipping, type CatalogPort, type QuoteV2Service, type ShippingService } from '@r4-adapters/domains';
 import type { CatalogDiscoverPort } from '@r4-adapters/catalog-http';
-import { SIGNED_UPGRADE_NOTE, loadSalesAgentDefinition, productContextOutput } from '@r4-sales/agent';
+import { QUOTE_EMAIL_REQUIRED, SIGNED_UPGRADE_NOTE, loadSalesAgentDefinition, productContextOutput, quoteCreateV5Capability } from '@r4-sales/agent';
 import type { GraphFile } from '../../agents/sales/src/capabilities/catalog-build-step.js';
 import { CANARY_PROFILES } from '@r4-sales/agent/canary';
 import {
@@ -33,6 +33,7 @@ import {
   SALES_STOCK_COUNT_PROFILES,
   SALES_STORE_KNOWLEDGE_PROFILES,
   SALES_VARIANT_AVAILABILITY_PROFILES,
+  SALES_WEB_EMAIL_REQUIRED_PROFILES,
   SALES_WEB_PROFILES,
   SALES_WEB_PROFILE_V26,
   SALES_WEB_PROFILE_V27,
@@ -164,7 +165,10 @@ describe.each(cases)('$label: $prevLabel plus ADR-078', ({ next, prev, label, pr
     const kept = after.filter((p) => !isNew(p));
     expect(kept).toHaveLength(before.length);
     const desk = before.findIndex((p) => p.startsWith('Sales opportunities (internal)'));
-    kept.forEach((p, i) => { if (i !== desk) expect(p).toBe(before[i]); });
+    // On the web, the formal-quote rule also asks for the email with the delivery question (owner 2026-12-05).
+    const quoteEmail = ' Ask for the email in the same message as the delivery question, and never present the offer or call quote.create before the visitor has written an email address in this conversation: this chat shows no PDF, so the platform refuses to issue a quote nobody would receive (email_required).';
+    expect(b.instructions.includes(quoteEmail)).toBe(label === 'sales-web@27');
+    kept.forEach((p, i) => { if (i !== desk) expect(p.replace(quoteEmail, '')).toBe(before[i]); });
     // The desk rule only gains the topic (and, on the web, the complaint among its handoff moments).
     const topic = / topic: only with trigger consulta or traspaso, and then always, from the closed list: [^.]*\./;
     expect(kept[desk]).toMatch(topic);
@@ -212,5 +216,31 @@ describe('sales-production@32: the text-only build and the complaint handoff on 
     expect(selectedSalesProductionProfile(env('sales-production@32').config, { lane: true })).toBe(SALES_PRODUCTION_PROFILE_V32);
     expect(SALES_COHORT_LANE_PROFILES.slice(0, 2)).toEqual(['sales-production@32', 'sales-production@31']);
     expect(readsStoreGraph(SALES_PRODUCTION_PROFILE_V31)).toBe(false);
+  });
+});
+
+describe('sales-web@27: no formal quote without the visitor\'s email (owner 2026-12-05)', () => {
+  // Only the email gate runs here: with an address, the next step (the kill switch, engaged) answers instead.
+  const capability = (requireCustomerEmail: boolean, texts: readonly string[]) => quoteCreateV5Capability({
+    store: { quoteV2Request: async () => null } as never,
+    quotes: {} as never,
+    catalog: {} as never,
+    shipping: {} as never,
+    limits: SALES_F1_CANARY_LIMITS,
+    conversation: { thread: async () => texts.map((text) => ({ kind: 'contact', text })) } as never,
+    admission: { admit: async () => ({ admitted: false, reason: 'test' }) },
+    requireCustomerEmail,
+  });
+  const run = (requireCustomerEmail: boolean, texts: readonly string[]) =>
+    capability(requireCustomerEmail, texts).execute({ previewId: 'p' } as never, { executionKey: 'k', attempt: 1, execution: { taskId: 't' } } as never);
+
+  it('refuses before anything is decided when the visitor wrote no email; passes the gate once they did', async () => {
+    expect(await run(true, ['quiero la cotización', 'con despacho a Ñuñoa', 'sí'])).toMatchObject({ status: 'failed', code: QUOTE_EMAIL_REQUIRED });
+    expect(await run(true, ['sí, a ana.perez@gmail.com.'])).toMatchObject({ code: 'autonomy_disabled' });
+    expect(await run(false, ['sí'])).toMatchObject({ code: 'autonomy_disabled' });
+  });
+
+  it('only sales-web@27 requires it', () => {
+    expect([...SALES_WEB_EMAIL_REQUIRED_PROFILES]).toEqual(['sales-web@27']);
   });
 });
