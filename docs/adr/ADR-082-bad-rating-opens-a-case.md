@@ -1,7 +1,8 @@
 # ADR-082 — Una valoración «Mal» en el chat web abre un caso: Pesín responde y lo pasa a Postventa
 
 - **Identificador:** `R4-CSAT-BAD-01`
-- **Estado:** **Propuesto.** Ninguna fase está autorizada. Cada despliegue necesita el OK explícito del owner.
+- **Estado:** **Aceptado** por el owner el 2026-12-07 («sí, apruebo el ADR-082, dale con las tres partes»), que autoriza
+  construir M1, M2 y M3. Cada despliegue y la activación de la versión web nueva necesitan su OK explícito.
 - **Fecha:** 2026-12-07.
 - **Mandato:**
   - Owner, 2026-11-30, al revisar el plan de cierre: con un «Mal», agradecer al cliente, decirle que lo vamos a
@@ -120,7 +121,7 @@ Ejemplo:
 
 ## Fases
 
-Ninguna está autorizada.
+M1, M2 y M3 autorizadas el 2026-12-07; ningún despliegue.
 
 | Fase | Contenido | Dónde |
 |---|---|---|
