@@ -27,6 +27,7 @@ import { configuredModelProvider } from '../model.js';
 import { assertSalesProductionPrerequisites, composeSalesGateway, composeSalesProductionWorker, composeSalesWebGateway, composeSalesMetaGateway, loadPromotionalQuotes, loadQuoteRecovery, salesAgentOf, selectedSalesProductionProfile } from '../production/composition.js';
 import { loadCatalogDescriptiveWindowMs } from '../workspace/catalog-descriptive.js';
 import { isSalesWebProfile } from '../production/profile-web.js';
+import { SALES_NEXT_VERSION_PROFILES, readsStoreGraph } from '../production/profile-v32.js';
 import { isSalesMetaProfile } from '../production/profile-meta.js';
 import { checkMetaConnection, loadMetaChannelConfig, META_CONNECTION_PARAMETERS } from '@r4-adapters/meta';
 import { STORE_GRAPH_KIND, SignedStoreGraph, type SignedRead } from '../production/store-graph.js';
@@ -198,7 +199,9 @@ function composition() {
   const catalog = productionCatalog(production);
   const shipping = productionShipping(production);
   const quotes = productionQuotes(production);
-  return composeSalesProductionWorker({ pool: { query: () => Promise.reject(new Error('plan only')) } as never, store: noStore, storeKnowledge: planOnly, production, modelProvider: { providerId: 'plan', invoke: () => Promise.reject(new Error('plan only')) }, logger: createLogger({ service: 'plan', level: 'silent' }), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production), ...deskOf(production), taskObservations });
+  // (ADR-078) A profile that reads only the signed store graph composes in the plan with a graph it never reads.
+  const planGraph = SALES_NEXT_VERSION_PROFILES.has(profileLabel(workerProfile(production))) ? { storeGraph: { get: () => { throw new Error('plan only'); } } } : {};
+  return composeSalesProductionWorker({ pool: { query: () => Promise.reject(new Error('plan only')) } as never, store: noStore, storeKnowledge: planOnly, ...planGraph, production, modelProvider: { providerId: 'plan', invoke: () => Promise.reject(new Error('plan only')) }, logger: createLogger({ service: 'plan', level: 'silent' }), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production), ...deskOf(production), taskObservations });
 }
 
 /** (ADR-046) A web worker reports what it reads to the store chat, through the same signed edge as its replies. */
@@ -395,8 +398,9 @@ async function worker(production: ReturnType<typeof loadProductionConfig>): Prom
   const catalog = productionCatalog(production, logger);
   const shipping = productionShipping(production, logger);
   const quotes = productionQuotes(production, logger);
-  // (ADR-058 G5) A web worker reads the owner-signed store graph and refreshes it in the background.
-  const storeGraph = isSalesWebProfile(workerProfile(production)) ? (await SignedStoreGraph.load(signedStoreGraphRead(pool), logger))?.start() ?? null : null;
+  // (ADR-058 G5) A web worker reads the owner-signed store graph and refreshes it in the background; (ADR-078 D1) so does
+  // any worker whose profile grants a read that uses it (the WhatsApp lane @32).
+  const storeGraph = isSalesWebProfile(workerProfile(production)) || readsStoreGraph(workerProfile(production)) ? (await SignedStoreGraph.load(signedStoreGraphRead(pool), logger))?.start() ?? null : null;
   // (ADR-058 G5b) Facts answered in R4 for products: part of each product sheet Pesín reads (WhatsApp and web).
   const productFacts = catalog ? (await ProductFactsSource.load(productFactsRead(pool), logger)).start() : null;
   const composed = composeSalesProductionWorker({ pool, store: new PostgresProductionStore(pool), production, modelProvider: model.provider, logger, ...(storeGraph ? { storeGraph } : {}), ...(productFacts ? { productFacts } : {}), storeKnowledge: storeKnowledgeRead(pool), ...webProgressOf(production, pool), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production, logger), ...deskOf(production), taskObservations: new PostgresObservationStore(pool), quoteRecovery: loadQuoteRecovery(process.env) , catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env) });

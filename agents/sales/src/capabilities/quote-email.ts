@@ -14,7 +14,7 @@ const MAILBOX = /^[^\s<>,;:"()[\]\\@]{1,64}@[^\s<>,;:"()[\]\\@]{1,189}\.[^\s<>,;
 export const QUOTE_EMAIL_MAX_ADDRESSES = 2;
 
 /** The distinct addresses the customer wrote in this conversation, in the order they first wrote them. */
-function customerAddresses(thread: Awaited<ReturnType<ConversationThreadReader['thread']>>): string[] {
+export function customerAddresses(thread: Awaited<ReturnType<ConversationThreadReader['thread']>>): string[] {
   const found: string[] = [];
   for (const entry of thread) {
     if (entry.kind !== 'contact' || typeof entry.text !== 'string') continue;

@@ -1,5 +1,5 @@
 import { QUOTE_EMAIL_CAPABILITY_ID, quoteEmailCapability } from '../capabilities/quote-email.js';
-import { DESK_DOMAIN, DESK_OPPORTUNITY_CAPABILITY_ID, deskOpportunityCapability, deskOpportunityV2Capability, type DeskIngestConfig, type TaskObservationReader } from '../capabilities/desk-opportunity.js';
+import { DESK_DOMAIN, DESK_OPPORTUNITY_CAPABILITY_ID, deskOpportunityCapability, deskOpportunityV2Capability, deskOpportunityV3Capability, type DeskIngestConfig, type TaskObservationReader } from '../capabilities/desk-opportunity.js';
 import type pg from 'pg';
 import type { Logger } from 'pino';
 import { DomainError, type CatalogPort, type CheckoutConsentSource, type CheckoutService, type QuoteV2Service, type ShippingService } from '@r4-adapters/domains';
@@ -45,6 +45,7 @@ import { SALES_DESK_SIGNALS_PROFILES, SALES_QUOTE_LANE_V28_PROFILE_LABEL } from 
 import { SALES_QUOTE_LANE_V29_PROFILE_LABEL } from './profile-v29.js';
 import { SALES_QUOTE_LANE_V30_PROFILE_LABEL } from './profile-v30.js';
 import { SALES_QUOTE_LANE_V31_PROFILE_LABEL, SALES_STORE_KNOWLEDGE_PROFILES } from './profile-v31.js';
+import { SALES_NEXT_VERSION_PROFILES, SALES_QUOTE_LANE_V32_PROFILE_LABEL } from './profile-v32.js';
 import { salesConsultationExpiry } from './service-hours.js';
 import { PostgresSalesStore } from '../workspace/store.js';
 import { SALES_DOMAINS } from './profile.js';
@@ -82,11 +83,11 @@ import { SALES_BRIDGE_CODE_PATTERN, SALES_CONTACT_RULES, SALES_OPT_OUT, SALES_QU
 import { salesObservedContact } from './interest-follow-up.js';
 import { catalogDiscoverCapability } from '../capabilities/catalog-discover.js';
 import { catalogSetComplementsCapability } from '../capabilities/catalog-set-complements.js';
-import { catalogBuildStepCapability, catalogReplacementsCapability, type GraphSource } from '../capabilities/catalog-build-step.js';
+import { catalogBuildStepCapability, catalogReplacementsCapability, graphReader, signedUpgradeOf, type GraphSource } from '../capabilities/catalog-build-step.js';
 import { catalogWithFacts, type ProductFactsSource } from './product-facts.js';
 import type { CatalogDiscoverPort } from '@r4-adapters/catalog-http';
 import { checkoutPurchaseStatusCapability, checkoutRequestLinkCapability, checkoutStartPurchaseCapability } from '../capabilities/checkout.js';
-import { SALES_WEB_PROFILES, SALES_WEB_QUOTE_PROFILES, isSalesWebProfile, salesWebAgentVersion, salesWebProfile } from './profile-web.js';
+import { SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_PROFILES, SALES_WEB_QUOTE_PROFILES, isSalesWebProfile, salesWebAgentVersion, salesWebProfile } from './profile-web.js';
 import { LANE_CAPABILITY_IDS, SALES_WEB_AGENT_ID } from '../ids.js';
 import { MetaInboundAdapter, MetaOutboundAdapter, describeMetaChannelConfig, loadMetaChannelConfig, type MetaFetch, type MetaSurface } from '@r4-adapters/meta';
 import { SALES_META_PROFILES, isSalesMetaProfile, salesMetaAgentOf, salesMetaProfile } from './profile-meta.js';
@@ -226,6 +227,10 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
   if (catalogReal && (!options.catalog || options.catalog.bindingKind === UNAVAILABLE_CATALOG.bindingKind)) {
     throw new Error(`refusing production composition: ${profileLabel(profile)} binds Catalog REAL but no catalog-service binding was provided (R4_CATALOG_*)`);
   }
+  // (ADR-078 D1/D2) This version reads only the owner-signed store graph (never the exported file): its build reads and
+  // the signed higher model come from it. Without it the profile does not compose (fails closed).
+  const nextVersion = SALES_NEXT_VERSION_PROFILES.has(profileLabel(profile));
+  if (nextVersion && (!catalogReal || !options.storeGraph || typeof options.storeGraph === 'string')) throw new Error(`refusing production composition: ${profileLabel(profile)} reads the signed store graph but none was loaded`);
   // (ADR-058 G5b) A product sheet carries the facts a person answered in R4 for fields the store does not declare yet.
   const catalog: CatalogPort = catalogReal ? (options.productFacts ? catalogWithFacts(options.catalog!, options.productFacts) : options.catalog!) : UNAVAILABLE_CATALOG;
   // (R4-J3E) v5 records the customer's shipping choice and quote request (workspace.update@2, which re-quotes Shipping); v1–v4 keep version 1.
@@ -237,7 +242,8 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
     // READ capabilities offered to the model; they execute through the CapabilityInvoker only.
     // (F1-COMMERCIAL-POLICY-v3) Under an F1 policy, a discounted product says whether its promotional price can be quoted.
     const commercial = salesCommercialEligibility(profile, options.promotionalQuotes === true);
-    const productReads = { variantAvailability: SALES_VARIANT_AVAILABILITY_PROFILES.has(profileLabel(profile)) || isSalesWebProfile(profile) || isSalesMetaProfile(profile), stockCount: SALES_STOCK_COUNT_PROFILES.has(profileLabel(profile)), promotions: commercial ? { eligibility: commercial, now: () => clock.now() } : null };
+    const signedGraph = nextVersion ? graphReader(options.storeGraph!) : null;
+    const productReads = { variantAvailability: SALES_VARIANT_AVAILABILITY_PROFILES.has(profileLabel(profile)) || isSalesWebProfile(profile) || isSalesMetaProfile(profile), stockCount: SALES_STOCK_COUNT_PROFILES.has(profileLabel(profile)), promotions: commercial ? { eligibility: commercial, now: () => clock.now() } : null, ...(signedGraph ? { upgrades: (key: string) => signedUpgradeOf(signedGraph(), key) } : {}) };
     const [catalogSearch, productContext] = catalogCapabilities(catalog, productReads);
     capabilities.register(progress(catalogSearch));
     capabilities.register(progress(productContext));
@@ -305,7 +311,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
           if (isF1CanaryProfile(profile) || isQuoteLaneProfile(profile) || SALES_WEB_QUOTE_PROFILES.has(profileLabel(profile))) assertF1CanaryLimits(limits, profileLabel(profile));
           if (options.quoteParity) options.logger.info({ quoteParity: { profile: profileLabel(profile), fingerprint: options.quoteParity.fingerprint, items: options.quoteParity.items, maxAgeSeconds: options.quoteParity.maxAgeSeconds } }, 'sales quote parity evidence configured');
           if (capabilityAvailability(profile, AUTONOMOUS_QUOTE_CAPABILITY_IDS.quotePreview).available) capabilities.register(quotePreviewV3Capability({ store: sales, catalog, shipping: options.shipping, limits, now: () => clock.now(), parity: options.quoteParity ?? null, eligibility: salesCommercialEligibility(profile, options.promotionalQuotes === true), naturalAcceptance: SALES_INTENT_ACCEPTANCE_PROFILES.has(profileLabel(profile)), hideStockCounts: SALES_STOCK_COUNT_PROFILES.has(profileLabel(profile)) }));
-          if (capabilityAvailability(profile, CAPABILITY_IDS.quoteCreate).available) capabilities.registerWrite(quoteCreateV5Capability({ store: sales, quotes, catalog, shipping: options.shipping, limits, conversation: options.store, admission: controls, now: () => clock.now(), parity: options.quoteParity ?? null, eligibility: salesCommercialEligibility(profile, options.promotionalQuotes === true), documents: SALES_QUOTE_DOCUMENT_PROFILES.has(profileLabel(profile)) ? quoteDocumentDelivery(options.store, options.logger, config.contactMode && profile.channel.id === WHATSAPP_CHANNEL_ID ? SALES_QUOTE_OPT_OUT_LINE : null) : null, naturalAcceptance: SALES_INTENT_ACCEPTANCE_PROFILES.has(profileLabel(profile)) }));
+          if (capabilityAvailability(profile, CAPABILITY_IDS.quoteCreate).available) capabilities.registerWrite(quoteCreateV5Capability({ store: sales, quotes, catalog, shipping: options.shipping, limits, conversation: options.store, admission: controls, now: () => clock.now(), parity: options.quoteParity ?? null, eligibility: salesCommercialEligibility(profile, options.promotionalQuotes === true), documents: SALES_QUOTE_DOCUMENT_PROFILES.has(profileLabel(profile)) ? quoteDocumentDelivery(options.store, options.logger, config.contactMode && profile.channel.id === WHATSAPP_CHANNEL_ID ? SALES_QUOTE_OPT_OUT_LINE : null) : null, naturalAcceptance: SALES_INTENT_ACCEPTANCE_PROFILES.has(profileLabel(profile)), requireCustomerEmail: SALES_WEB_EMAIL_REQUIRED_PROFILES.has(profileLabel(profile)) }));
           // (ADR-057 C4) The issued quote's PDF by email, through the same kill-switch-guarded Quote port.
           if (capabilityAvailability(profile, QUOTE_EMAIL_CAPABILITY_ID).available) capabilities.registerWrite(quoteEmailCapability({ store: sales, quotes, conversation: options.store }));
         } else {
@@ -344,7 +350,9 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
     if (SALES_DESK_SIGNALS_PROFILES.has(profileLabel(profile))) {
       // (ADR-062) @2: the buying signals come from the task's recorded observations, never from the model.
       if (!options.taskObservations) throw new Error(`refusing production composition: ${profileLabel(profile)} records opportunity signals but no task observation reader was provided`);
-      capabilities.registerWrite(deskOpportunityV2Capability({ ...deskDeps, observations: options.taskObservations }));
+      // (ADR-078 D5) @3: plus the topic of a consultation or a handoff (the sales desk must accept version 3 first).
+      if (nextVersion) capabilities.registerWrite(deskOpportunityV3Capability({ ...deskDeps, observations: options.taskObservations }));
+      else capabilities.registerWrite(deskOpportunityV2Capability({ ...deskDeps, observations: options.taskObservations }));
     } else capabilities.registerWrite(deskOpportunityCapability(deskDeps));
   }
   // (R4-J4-R4) v8: the Customer reads and the identity verification; every other profile leaves Customer UNAVAILABLE.
@@ -472,7 +480,7 @@ export const SALES_RUN_FAILURE_FALLBACK_TEXT = salesRunFailureNotice(SALES_IN_HO
 export const SALES_HUMAN_REQUEST_NOTICE_TEXT = salesHumanRequestNotice(SALES_IN_HOURS_REFERENCE);
 
 /** The profiles whose conversations get that notice: only the F1 quote lane candidate (@13 and the others unchanged). */
-export const SALES_HUMAN_REQUEST_NOTICE_PROFILES: readonly string[] = Object.freeze([SALES_QUOTE_LANE_V17_PROFILE_LABEL, SALES_QUOTE_LANE_V18_PROFILE_LABEL, 'sales-production@19', 'sales-production@20', 'sales-production@21', 'sales-production@22', 'sales-production@23', 'sales-production@24', 'sales-production@25', 'sales-production@26', 'sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31']);
+export const SALES_HUMAN_REQUEST_NOTICE_PROFILES: readonly string[] = Object.freeze([SALES_QUOTE_LANE_V17_PROFILE_LABEL, SALES_QUOTE_LANE_V18_PROFILE_LABEL, 'sales-production@19', 'sales-production@20', 'sales-production@21', 'sales-production@22', 'sales-production@23', 'sales-production@24', 'sales-production@25', 'sales-production@26', 'sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31', 'sales-production@32']);
 
 /**
  * (ADR-046) The web chat's own notices. No person attends it yet: they say so, show the store contact ([[contacto]],
@@ -648,7 +656,7 @@ export function salesGatewayLane(env: Readonly<Record<string, string | undefined
  * @25 (owner feedback on the live @24 relay test: follow-up consultations, official contacts) succeeds @24, its rollback.
  * @26 (owner decisions 2026-11-23: asymmetric safety rule, options on every consultation, general help) succeeds @25, its rollback.
  */
-export const SALES_COHORT_LANE_PROFILES: readonly string[] = Object.freeze([SALES_QUOTE_LANE_V31_PROFILE_LABEL, SALES_QUOTE_LANE_V30_PROFILE_LABEL, SALES_QUOTE_LANE_V29_PROFILE_LABEL, SALES_QUOTE_LANE_V28_PROFILE_LABEL, SALES_QUOTE_LANE_V27_PROFILE_LABEL, SALES_QUOTE_LANE_V26_PROFILE_LABEL, SALES_QUOTE_LANE_V25_PROFILE_LABEL, SALES_QUOTE_LANE_V24_PROFILE_LABEL, SALES_QUOTE_LANE_V23_PROFILE_LABEL, SALES_QUOTE_LANE_V22_PROFILE_LABEL, SALES_QUOTE_LANE_V21_PROFILE_LABEL]);
+export const SALES_COHORT_LANE_PROFILES: readonly string[] = Object.freeze([SALES_QUOTE_LANE_V32_PROFILE_LABEL, SALES_QUOTE_LANE_V31_PROFILE_LABEL, SALES_QUOTE_LANE_V30_PROFILE_LABEL, SALES_QUOTE_LANE_V29_PROFILE_LABEL, SALES_QUOTE_LANE_V28_PROFILE_LABEL, SALES_QUOTE_LANE_V27_PROFILE_LABEL, SALES_QUOTE_LANE_V26_PROFILE_LABEL, SALES_QUOTE_LANE_V25_PROFILE_LABEL, SALES_QUOTE_LANE_V24_PROFILE_LABEL, SALES_QUOTE_LANE_V23_PROFILE_LABEL, SALES_QUOTE_LANE_V22_PROFILE_LABEL, SALES_QUOTE_LANE_V21_PROFILE_LABEL]);
 
 /**
  * (ADR-045 amendment 1) With R4_PROD_ROLLOUT_PERCENT > 0 the WhatsApp gateway serves the cohort only through an
@@ -719,7 +727,7 @@ export function loadQuoteRecovery(env: Readonly<Record<string, string | undefine
 }
 
 /** (M3, owner mandate 2026-11-18) The only profiles on which R4_SALES_QUOTE_RECOVERY takes effect. */
-export const SALES_QUOTE_RECOVERY_PROFILES: ReadonlySet<string> = new Set([SALES_QUOTE_LANE_V22_PROFILE_LABEL, SALES_QUOTE_LANE_V23_PROFILE_LABEL, SALES_QUOTE_LANE_V24_PROFILE_LABEL, SALES_QUOTE_LANE_V25_PROFILE_LABEL, SALES_QUOTE_LANE_V26_PROFILE_LABEL, SALES_QUOTE_LANE_V27_PROFILE_LABEL, SALES_QUOTE_LANE_V28_PROFILE_LABEL, SALES_QUOTE_LANE_V29_PROFILE_LABEL, SALES_QUOTE_LANE_V30_PROFILE_LABEL, SALES_QUOTE_LANE_V31_PROFILE_LABEL]);
+export const SALES_QUOTE_RECOVERY_PROFILES: ReadonlySet<string> = new Set([SALES_QUOTE_LANE_V22_PROFILE_LABEL, SALES_QUOTE_LANE_V23_PROFILE_LABEL, SALES_QUOTE_LANE_V24_PROFILE_LABEL, SALES_QUOTE_LANE_V25_PROFILE_LABEL, SALES_QUOTE_LANE_V26_PROFILE_LABEL, SALES_QUOTE_LANE_V27_PROFILE_LABEL, SALES_QUOTE_LANE_V28_PROFILE_LABEL, SALES_QUOTE_LANE_V29_PROFILE_LABEL, SALES_QUOTE_LANE_V30_PROFILE_LABEL, SALES_QUOTE_LANE_V31_PROFILE_LABEL, SALES_QUOTE_LANE_V32_PROFILE_LABEL]);
 
 /**
  * (M3) Whether the quote-recovery source is composed: enabled, an allowed profile, and a REAL Quote V2 binding. On any

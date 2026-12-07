@@ -10,6 +10,7 @@ import type { QuoteParityGuard } from './parity-guard.js';
 import type { CommercialEligibility } from './commercial-snapshot.js';
 import { QUOTE_V2_CORRELATION, QUOTE_V2_TIMEOUT_MS, classifySend, quoteCreateV2Output, reconcileQuoteV2Command, settle, type QuoteCreateV2Output, type QuoteDocumentDelivery } from './quote-v2.js';
 import { quoteCreateV3Input, type QuoteCreateV3Input } from './quote-v3.js';
+import { customerAddresses } from './quote-email.js';
 import { CLOSED_GRAMMAR_JUDGE, confirmedQuoteRefusalMessage, judgeConfirmedQuote, locateConfirmation, type QuoteV4CapabilityDeps, type ReplyJudge } from './quote-v4.js';
 
 /**
@@ -34,7 +35,15 @@ export interface QuoteV5CapabilityDeps extends QuoteV4CapabilityDeps {
    * (offer template v2, intent guard); the closed grammar is not required. Absent/false: quote.create@5 (grammar).
    */
   readonly naturalAcceptance?: boolean;
+  /**
+   * (ADR-078 N3, sales-web@27; owner 2026-12-05) The web chat shows no PDF: a quote nobody receives is useless. Refused,
+   * before anything is decided or recorded, until the customer wrote an email address in this conversation.
+   */
+  readonly requireCustomerEmail?: boolean;
 }
+
+/** Failure code of an issuance refused because the customer has not written an email address in this conversation. */
+export const QUOTE_EMAIL_REQUIRED = 'email_required';
 
 /**
  * (@19) The judge of the customer's reply: the agent interprets; the platform refuses questions, negations, hesitations
@@ -122,6 +131,9 @@ export function quoteCreateV5Capability(deps: QuoteV5CapabilityDeps): WriteCapab
       /** Decided in this very call (no wait since the decision validated it against Catalog). */
       let decidedNow = false;
       if (!record) {
+        if (deps.requireCustomerEmail === true && customerAddresses(await deps.conversation.thread(context.execution.taskId)).length === 0) {
+          return { status: 'failed', code: QUOTE_EMAIL_REQUIRED, message: 'the customer has not written an email address in this conversation and this chat shows no PDF: nothing was issued. Ask for the email address where they want the quote; once they write it, call quote.preview again and reply with its offerMessage', details: { retryable: false } };
+        }
         // Before any decision: a stopped issuance leaves no authorization behind, so it can be proposed again once released.
         const gate = await admit();
         if (!gate.admitted) return writesBlocked(gate.reason);

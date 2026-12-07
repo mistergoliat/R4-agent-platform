@@ -105,6 +105,15 @@ export function graphReader(source: GraphSource): () => GraphFile {
   return () => graph;
 }
 
+/**
+ * (ADR-078 D2) The higher model of a product, as the owner signed it: the store graph's relation of kind `up` from that
+ * product (`[up, a, b]` = «b is the higher model of a», published as view[a]['up:a'] ∋ b), skipping inactive products.
+ * Null when there is none. The curator proposes at most one per product; if a graph ever holds more, the first is used.
+ */
+export function signedUpgradeOf(graph: GraphFile, productKey: string): string | null {
+  return graph.view[productKey]?.['up:a']?.find((k) => k !== productKey && graph.products[k]?.act !== false) ?? null;
+}
+
 /** Plate weight of one sellable unit, from the product name (a "Par" counts twice; lb → kg). */
 export function unitKg(name: string): number | null {
   const m = /(\d+(?:[.,]\d+)?)\s*(kg|lbs?)\b/iu.exec(name);
@@ -153,7 +162,8 @@ function live(context: CatalogProductContext): { name: string; price: number | n
 export function catalogBuildStepCapability(catalog: CatalogPort, graphFile: GraphSource, progress?: BuildProgress): CapabilityRegistration<z.infer<typeof buildStepInput>, BuildStepView> {
   const graphOf = graphReader(graphFile);
   const ofStep = (k: string, s: Step) => KINDS[s].includes(graphOf().products[k]?.kind ?? '') && graphOf().products[k]?.act !== false;
-  const neighbours = (k: string) => new Set(Object.entries(graphOf().view[k] ?? {}).filter(([a]) => !a.startsWith('vr:')).flatMap(([, l]) => l));
+  // (ADR-078) A higher-model relation (up:a / up:b) says nothing about fit: never a neighbour here.
+  const neighbours = (k: string) => new Set(Object.entries(graphOf().view[k] ?? {}).filter(([a]) => !/^(vr|up):/.test(a)).flatMap(([, l]) => l));
   /** Products of a step compatible with every chosen piece that constrains that step (CONSTRAINED_BY). */
   const pool = (s: Step, selected: readonly string[]): string[] => {
     let keys = Object.keys(graphOf().products).filter((k) => ofStep(k, s));

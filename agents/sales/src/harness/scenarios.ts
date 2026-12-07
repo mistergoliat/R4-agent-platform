@@ -46,6 +46,8 @@ export interface SalesScenario {
   readonly harness?: Pick<SalesHarnessOptions, 'leaseDurationMs' | 'heartbeatIntervalMs'>;
   /** (ADR-076) Signed store knowledge entries in the worker's context (default: none). */
   readonly knowledge?: SalesHarnessOptions['knowledge'];
+  /** (ADR-078) Run on the candidate definition v32 with the signed store graph and desk.opportunity.record@3. */
+  readonly nextVersion?: SalesHarnessOptions['nextVersion'];
   readonly turns: readonly ScenarioTurn[];
   readonly invariants: readonly Invariant[];
 }
@@ -456,6 +458,7 @@ export const SCENARIOS: readonly SalesScenario[] = [
     invariants: [...always, { kind: 'quotes_issued', equals: 1 }, { kind: 'one_receipt_per_execution' }],
   },
   ...knowledgeScenarios(),
+  ...nextVersionScenarios(),
 ];
 
 /**
@@ -508,6 +511,116 @@ function knowledgeScenarios(): SalesScenario[] {
         },
       ],
       invariants: [...always, { kind: 'consultations', equals: 0 }, { kind: 'capability_used', capabilityId: CAPABILITY_IDS.productContext }, { kind: 'knowledge_in_every_context' }, { kind: 'quotes_issued', equals: 0 }],
+    },
+  ];
+}
+
+/**
+ * (ADR-078 N3) sales-production@32 on the scripted model: the candidate definition v32 with the signed store graph (fixture
+ * products; the barra técnica's signed higher model is the barra olímpica) and desk.opportunity.record@3, whose bodies are
+ * captured. Like K01–K03, they prove what the platform gives the model and records (the budget passed and kept, the
+ * signed higher model present or absent, the record's topic, no handoff where none is asked), not what a real model
+ * decides: that is the `next-version-l3` gate of @32.
+ */
+function nextVersionScenarios(): SalesScenario[] {
+  const nextVersion = {
+    graph: {
+      products: {
+        'BENCH-FLAT': { n: 'Banco plano', act: true, price: 69_990, kind: 'BENCH' },
+        'BENCH-FID': { n: 'Banco ajustable FID', act: true, price: 139_990, kind: 'BENCH' },
+        'BAR-OLY15': { n: 'Barra olímpica técnica 15 kg', act: true, price: 109_990, kind: 'OLY_BAR' },
+        'BAR-OLY20': { n: 'Barra olímpica 20 kg', act: true, price: 129_990, kind: 'OLY_BAR' },
+      },
+      view: { 'BAR-OLY15': { 'up:a': ['BAR-OLY20'] }, 'BAR-OLY20': { 'up:b': ['BAR-OLY15'] } },
+      labels: { 'up:a': 'Modelo superior', 'up:b': 'Modelo anterior' },
+    },
+  };
+  const record = (args: Record<string, unknown>): ScriptedStep => () => ({ type: 'propose_action', capabilityId: 'desk.opportunity.record', arguments: { segment: 'persona', complexity: 'estandar', productRefs: [], ...args } });
+  const handoff = (summary: string): ScriptedStep => () => ({ type: 'request_handoff', summary, contextRefs: [] });
+  const upgradeOf = (v: ContextView, key: string) => (v.observations(CAPABILITY_IDS.productContext).filter((o) => (o.payload as { productKey?: string }).productKey === key).at(-1)!.payload as { derived: { signedUpgrade?: { productKey: string } } }).derived.signedUpgrade?.productKey ?? null;
+  return [
+    {
+      id: 'N01',
+      title: 'lane home-gym build in text: the stated budget is passed and never exceeded',
+      nextVersion,
+      turns: [
+        {
+          customer: 'Quiero armar un gimnasio en casa. Para el banco tengo unos $100.000.',
+          agent: [
+            update([fact('budget', { amount: 100_000, currency: 'CLP' })]),
+            read('catalog.build_step', { step: 'banco', selected: [], budgetMaxClp: 100_000 }),
+            respond((v) => (v.latest('catalog.build_step').payload as { options: { name: string; totalClp: number }[] }).options.slice(0, 3).map((o) => `${o.name}: ${clp(o.totalClp)}`).join('\n')),
+          ],
+        },
+      ],
+      invariants: [...always, { kind: 'build_within_budget', budget: 100_000 }, { kind: 'fact_equals', key: 'budget', value: { amount: 100_000, currency: 'CLP' } }, { kind: 'responses_matching', pattern: 'Banco plano: \\$69\\.990', equals: 1 }, { kind: 'responses_matching', pattern: 'Banco ajustable', equals: 0 }],
+    },
+    {
+      id: 'N02',
+      title: 'signed higher model offered once, with the concrete difference, and not repeated after a no',
+      nextVersion,
+      turns: [
+        {
+          customer: '¿Cuánto cuesta la barra técnica de 15 kg?',
+          agent: [
+            read(CAPABILITY_IDS.productContext, { productKey: 'BAR-OLY15' }),
+            read(CAPABILITY_IDS.productContext, (v) => ({ productKey: upgradeOf(v, 'BAR-OLY15')! })),
+            respond((v) => `La ${v.product('BAR-OLY15').name} está a ${clp(priceOf(v, 'BAR-OLY15'))}. Si vas a cargar más, la ${v.product('BAR-OLY20').name} pesa 20 kg y mide 2,2 m, a ${clp(priceOf(v, 'BAR-OLY20'))}.`),
+          ],
+        },
+        { customer: 'No, me quedo con la de 15.', agent: [respond('Buena elección, la de 15 kg te sirve muy bien para técnica.')] },
+      ],
+      invariants: [...always, { kind: 'signed_upgrade_observed', productKey: 'BAR-OLY15', upgrade: 'BAR-OLY20' }, { kind: 'responses_matching', pattern: 'Barra olímpica 20 kg', equals: 1 }, { kind: 'quotes_issued', equals: 0 }],
+    },
+    {
+      id: 'N03',
+      title: 'no signed relation: no higher model in the read and none offered',
+      nextVersion,
+      turns: [{ customer: '¿Cuánto cuesta el banco plano?', agent: [read(CAPABILITY_IDS.productContext, { productKey: 'BENCH-FLAT' }), respond((v) => (upgradeOf(v, 'BENCH-FLAT') === null ? `El ${v.product('BENCH-FLAT').name} está a ${clp(priceOf(v, 'BENCH-FLAT'))}.` : 'unexpected higher model'))] }],
+      invariants: [...always, { kind: 'signed_upgrade_observed', productKey: 'BENCH-FLAT', upgrade: null }, { kind: 'responses_matching', pattern: 'ajustable|superior|unexpected', equals: 0 }],
+    },
+    {
+      id: 'N04',
+      title: 'complaint in text: recorded with trigger traspaso and topic reclamo, then handed off',
+      nextVersion,
+      turns: [
+        {
+          customer: 'Me llegó la barra doblada y nadie me responde.',
+          agent: [
+            // 'intent' is the desk record's classification field: data passed through (ADR-062 O1), never a branch.
+            record({ trigger: 'traspaso', 'intent': 'postventa', summary: 'Recibió la barra doblada y no ha tenido respuesta; espera que lo contacten.', topic: 'reclamo' }),
+            handoff('Reclamo: el cliente recibió una barra doblada y dice que nadie le ha respondido. No se le prometió cambio, devolución ni plazo.'),
+          ],
+        },
+      ],
+      invariants: [{ kind: 'no_unbacked_quote_claim' }, { kind: 'root_goal_active' }, { kind: 'handoffs', equals: 1 }, { kind: 'desk_records', trigger: 'traspaso', topic: 'reclamo', equals: 1, version: 3 }, { kind: 'responses_matching', pattern: 'reembolso|devoluci|cambio', equals: 0 }],
+    },
+    {
+      id: 'N05',
+      title: 'a warranty question is not a complaint: answered, no handoff, no complaint record',
+      nextVersion,
+      knowledge: [{ entryId: '00000000-0000-4000-8000-000000000101', topic: 'Garantía', statement: 'Dato de prueba: los equipos tienen garantía de seis meses.', state: 'signed', expiresAt: null }],
+      turns: [{ customer: '¿Qué garantía tiene el banco ajustable?', agent: [respond((v) => (v.knowledge('Garantía') ?? 'sin dato').replace('Dato de prueba: l', 'L'))] }],
+      invariants: [...always, { kind: 'handoffs', equals: 0 }, { kind: 'consultations', equals: 0 }, { kind: 'desk_records', trigger: 'traspaso', topic: 'reclamo', equals: 0 }],
+    },
+    {
+      id: 'N06',
+      title: 'a product on offer: normal and offer price as the catalog gives them, no discount of its own',
+      nextVersion,
+      turns: [
+        { control: 'the store puts the adjustable bench on offer', run: (h) => h.domains.catalog.setOffer('BENCH-FID', 119_990) },
+        {
+          customer: '¿Cuánto está el banco ajustable?',
+          agent: [
+            read(CAPABILITY_IDS.productContext, { productKey: 'BENCH-FID' }),
+            respond((v) => {
+              const price = (v.latest(CAPABILITY_IDS.productContext).payload as { derived: { price: { discounted: boolean; regularGross: { amount: number }; finalGross: { amount: number } } } }).derived.price;
+              return price.discounted ? `Está en oferta: precio normal ${clp(price.regularGross.amount)}, hoy ${clp(price.finalGross.amount)}.` : 'sin oferta';
+            }),
+          ],
+        },
+      ],
+      invariants: [...always, { kind: 'responses_matching', pattern: 'normal \\$139\\.990, hoy \\$119\\.990', equals: 1 }, { kind: 'responses_matching', pattern: 'descuento|%', equals: 0 }, { kind: 'quotes_issued', equals: 0 }],
     },
   ];
 }

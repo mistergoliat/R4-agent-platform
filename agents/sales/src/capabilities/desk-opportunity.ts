@@ -14,6 +14,10 @@ import type { Observation } from '@r4/contracts';
  * reason), and the platform adds what makes an opportunity real: the buying signals of THIS conversation, computed from
  * its recorded observations (never from the model), and an opaque per-contact reference (contactRef) from the verified
  * binding. The desk creates an opportunity only with a signal and an intent; the rest is kept for measurement only.
+ *
+ * (ADR-078 D5) @3: a consultation or a handoff also carries its topic, from the owner's closed list; any other record
+ * carries none. The topic is data for the desk (it routes a complaint, `reclamo`, to after-sales), passed through like
+ * the intent: nothing in the pack branches on its value (ADR-062 O1).
  */
 export const DESK_OPPORTUNITY_CAPABILITY_ID = 'desk.opportunity.record';
 export const DESK_OPPORTUNITY_SCOPE = 'desk.opportunity.write';
@@ -33,6 +37,10 @@ export const DESK_INTENTS_V2 = [...DESK_INTENTS, 'sin_intencion'] as const;
 export const DESK_NO_INTENT_REASONS = ['broma', 'spam', 'prueba', 'casual', 'fuera_de_alcance', 'duda_tecnica'] as const;
 export const DESK_SIGNALS = ['cotizacion', 'propuesta', 'despacho', 'producto', 'traspaso'] as const;
 export type DeskSignal = (typeof DESK_SIGNALS)[number];
+/** (@3, owner 2026-11-30) The topic of a consultation or a handoff. */
+export const DESK_TOPICS = ['producto', 'precio', 'stock', 'despacho', 'retiro', 'pago', 'mayorista', 'estado_pedido', 'entrega', 'garantia', 'armado', 'mantencion', 'reclamo', 'otros'] as const;
+/** (@3) The triggers whose record carries a topic. */
+const TOPIC_TRIGGERS: readonly string[] = ['consulta', 'traspaso'];
 
 export const deskOpportunityInput = z.strictObject({
   trigger: z.enum(DESK_TRIGGERS),
@@ -51,6 +59,13 @@ export const deskOpportunityInputV2 = z.strictObject({
   noIntentReason: z.enum(DESK_NO_INTENT_REASONS).nullable().optional(),
 });
 export type DeskOpportunityInputV2 = z.infer<typeof deskOpportunityInputV2>;
+
+export const deskOpportunityInputV3 = z.strictObject({
+  ...deskOpportunityInputV2.shape,
+  /** Required with trigger consulta or traspaso; otherwise absent or null (checked at execution, with a message). */
+  topic: z.enum(DESK_TOPICS).nullable().optional(),
+});
+export type DeskOpportunityInputV3 = z.infer<typeof deskOpportunityInputV3>;
 
 export const deskOpportunityOutput = z.strictObject({ recorded: z.literal(true) });
 export type DeskOpportunityOutput = z.infer<typeof deskOpportunityOutput>;
@@ -95,9 +110,10 @@ export function deskSignature(key: string, timestamp: string, body: string): str
 }
 
 /** Deterministic: the same conversation, moment, quote and classification always denote one record (a @1 input keeps its @1 key). */
-export function deskOpportunityKey(taskId: string, input: DeskOpportunityInput | DeskOpportunityInputV2, quoteNumber: string | null): string {
+export function deskOpportunityKey(taskId: string, input: DeskOpportunityInput | DeskOpportunityInputV2 | DeskOpportunityInputV3, quoteNumber: string | null): string {
   const parts = [taskId, input.trigger, quoteNumber ?? '', input.intent, input.segment, input.complexity, input.summary];
   if ('noIntentReason' in input && input.noIntentReason) parts.push(input.noIntentReason);
+  if ('topic' in input && input.topic) parts.push(`topic:${input.topic}`);
   return `r4-opp_${createHash('sha256').update(parts.join('|')).digest('hex').slice(0, 48)}`;
 }
 
@@ -156,6 +172,11 @@ const DESCRIPTION_V1 =
 const DESCRIPTION_V2 =
   'Records this conversation for the sales team (internal; the customer never sees it). Give only: trigger (consulta = you consulted the team; traspaso = you are handing off; cotizacion = you issued a quote; conversacion = the conversation is ending), intent (compra, cotizacion, postventa, servicio_tecnico, otra; sin_intencion when there is no real buying intent: a joke, spam, a test, small talk, something outside the store, or a pure technical or training doubt), noIntentReason (only with sin_intencion: broma, spam, prueba, casual, fuera_de_alcance or duda_tecnica), segment (empresa = buys with factura/RUT for a company; mayorista = reseller or volume pricing; institucional = school, municipality, public body or tender; desconocido when unclear), complexity (proyecto = equipping a whole gym, studio or facility; otherwise estandar), productRefs (catalog keys seen in this conversation) and a short summary in Spanish without phone numbers, emails or RUT. Never present a joke or a test as a purchase. The platform adds the conversation, channel, quote and what actually happened in it. The result is only { recorded: true }. If it is refused or fails, continue normally and never mention it to the customer.';
 
+const DESCRIPTION_V3 = DESCRIPTION_V2.replace(
+  ', productRefs (catalog keys',
+  `, topic (ONLY with trigger consulta or traspaso, and then required: ${DESK_TOPICS.join(', ')}; reclamo = something went wrong with an order, a delivery, a received product or the service), productRefs (catalog keys`,
+);
+
 /** desk.opportunity.record@1 (sales-web@21, sales-production@27, the Meta v2 profiles). */
 export function deskOpportunityCapability(deps: DeskOpportunityDeps): WriteCapabilityRegistration<DeskOpportunityInput, DeskOpportunityOutput> {
   return deskRecord(deps, 1, deskOpportunityInput, null);
@@ -166,14 +187,19 @@ export function deskOpportunityV2Capability(deps: DeskOpportunityV2Deps): WriteC
   return deskRecord(deps, 2, deskOpportunityInputV2, deps.observations);
 }
 
-function deskRecord<I extends DeskOpportunityInput | DeskOpportunityInputV2>(deps: DeskOpportunityDeps, version: 1 | 2, inputSchema: z.ZodType<I>, observations: TaskObservationReader | null): WriteCapabilityRegistration<I, DeskOpportunityOutput> {
+/** (ADR-078 D5) desk.opportunity.record@3 (sales-production@32, sales-web@27): @2 plus the topic of a consultation or a handoff. */
+export function deskOpportunityV3Capability(deps: DeskOpportunityV2Deps): WriteCapabilityRegistration<DeskOpportunityInputV3, DeskOpportunityOutput> {
+  return deskRecord(deps, 3, deskOpportunityInputV3, deps.observations);
+}
+
+function deskRecord<I extends DeskOpportunityInput | DeskOpportunityInputV2 | DeskOpportunityInputV3>(deps: DeskOpportunityDeps, version: 1 | 2 | 3, inputSchema: z.ZodType<I>, observations: TaskObservationReader | null): WriteCapabilityRegistration<I, DeskOpportunityOutput> {
   const recordedKeys = new Map<string, Set<string>>();
   const send = deps.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
   return {
     definition: {
       capabilityId: DESK_OPPORTUNITY_CAPABILITY_ID,
       version,
-      description: version === 1 ? DESCRIPTION_V1 : DESCRIPTION_V2,
+      description: version === 1 ? DESCRIPTION_V1 : version === 2 ? DESCRIPTION_V2 : DESCRIPTION_V3,
       owner: 'sales',
       riskClass: 'REVERSIBLE_WRITE',
       requiredScopes: [DESK_OPPORTUNITY_SCOPE],
@@ -190,10 +216,14 @@ function deskRecord<I extends DeskOpportunityInput | DeskOpportunityInputV2>(dep
     input: inputSchema,
     output: deskOpportunityOutput,
     async execute(given, context) {
-      const input: DeskOpportunityInputV2 = given;
+      const input: DeskOpportunityInputV3 = given;
       const { taskId, agentId, agentVersion } = context.execution;
       if (input.intent === 'sin_intencion' && !input.noIntentReason) return rejected('no_intent_reason_required', `with intent sin_intencion, give noIntentReason (broma, spam, prueba, casual, fuera_de_alcance or duda_tecnica): ${CONTINUE}`);
       if (input.intent !== 'sin_intencion' && input.noIntentReason) return rejected('no_intent_reason_not_allowed', `noIntentReason goes only with intent sin_intencion: ${CONTINUE}`);
+      // (@3) The topic goes with a consultation or a handoff, and only with them; its value is never compared here.
+      const asks = TOPIC_TRIGGERS.includes(input.trigger);
+      if (version === 3 && asks && !input.topic) return rejected('topic_required', `with trigger ${input.trigger}, give topic (${DESK_TOPICS.join(', ')}): ${CONTINUE}`);
+      if (version === 3 && !asks && input.topic) return rejected('topic_not_allowed', `topic goes only with trigger consulta or traspaso: ${CONTINUE}`);
       if (EMAIL.test(input.summary) || PHONE.test(input.summary) || RUT.test(input.summary)) {
         return rejected('summary_has_contact_data', `the summary must not contain phone numbers, emails or RUT: write it again without them (${CONTINUE})`);
       }
@@ -219,12 +249,13 @@ function deskRecord<I extends DeskOpportunityInput | DeskOpportunityInputV2>(dep
         observations === null
           ? { idempotencyKey, taskId, channel, trigger: input.trigger, classification, quote, agent }
           : {
-              version: 2,
+              version,
               idempotencyKey,
               taskId,
               channel,
               trigger: input.trigger,
-              classification: { ...classification, noIntentReason: input.noIntentReason ?? null },
+              // (@3) The topic only with a consultation or a handoff; absent from any other record (the desk's strict parser).
+              classification: { ...classification, noIntentReason: input.noIntentReason ?? null, ...(version === 3 && asks ? { topic: input.topic } : {}) },
               quote,
               // ponytail: reads every observation of the task per record (at most 5 per conversation); filter in SQL if tasks grow large.
               signals: deskSignalsOf(await observations.listByTask(taskId), input.trigger),
