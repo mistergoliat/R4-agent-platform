@@ -5,7 +5,7 @@ import type { Logger } from 'pino';
 import { DomainError, type CatalogPort, type CheckoutConsentSource, type CheckoutService, type QuoteV2Service, type ShippingService } from '@r4-adapters/domains';
 import { identityVerificationSchemaIsCurrent } from '@r4-adapters/identity-verification';
 import { WHATSAPP_CHANNEL_ID, WhatsAppCallTranscriptAdapter, WhatsAppInboundAdapter, WhatsAppMediaDownloader, loadWhatsAppCallConfig, WhatsAppOutboundAdapter, describeWhatsAppConfig, loadWhatsAppCloudConfig, type FetchLike, type WhatsAppCloudConfig } from '@r4-adapters/whatsapp-cloud';
-import { GmailReplyNotifier, WebInboundAdapter, WebOutboundAdapter, describeWebChannelConfig, describeWebReplyNoticeConfig, loadWebChannelConfig, loadWebReplyNoticeConfig, type WebFetch } from '@r4-adapters/web';
+import { BrevoReplyNotifier, WebInboundAdapter, WebOutboundAdapter, describeWebChannelConfig, describeWebReplyNoticeConfig, loadWebChannelConfig, loadWebReplyNoticeConfig, type WebFetch } from '@r4-adapters/web';
 import { CapabilityRegistry, type CapabilityRegistration } from '@r4/capability-runtime';
 import { systemClock, type Clock, type Principal } from '@r4/contracts';
 import type { ModelProvider } from '@r4/model-gateway';
@@ -569,7 +569,7 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
       // (ADR-053 F2) The edge's bridge codes are recorded here; they are redeemed on WhatsApp.
       bridge: {},
       // (ADR-081 D3) «Someone replied» by email to a contact who left, with a link back to the conversation.
-      ...(notice ? { replyNotice: { notifier: new GmailReplyNotifier(notice) } } : {}),
+      ...(notice ? { replyNotice: { notifier: new BrevoReplyNotifier(notice) } } : {}),
       // (ADR-056 K4) A web profile that consults the team says so (no restart), worded by service hours like WhatsApp;
       // earlier ones keep «nobody can attend».
       humanRequestNotice: { text: SALES_NON_PAUSING_CONSULTATION_PROFILES.has(profileLabel(profile)) ? () => salesHumanRequestNotice(now()) : SALES_WEB_HUMAN_REQUEST_NOTICE_TEXT, profiles: [profileLabel(profile)] },
