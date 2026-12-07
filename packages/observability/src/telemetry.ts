@@ -140,6 +140,8 @@ export const TELEMETRY_EVENTS = [
   'conversation.binding.opened',
   'conversation.binding.closed',
   'conversation.idle_close.skipped',
+  'reply_notice.finished',
+  'reply_notice.expired',
   'contact.decided',
   'contact.failed',
   'outbound.created',
