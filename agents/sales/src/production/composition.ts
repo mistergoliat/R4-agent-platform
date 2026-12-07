@@ -5,7 +5,7 @@ import type { Logger } from 'pino';
 import { DomainError, type CatalogPort, type CheckoutConsentSource, type CheckoutService, type QuoteV2Service, type ShippingService } from '@r4-adapters/domains';
 import { identityVerificationSchemaIsCurrent } from '@r4-adapters/identity-verification';
 import { WHATSAPP_CHANNEL_ID, WhatsAppCallTranscriptAdapter, WhatsAppInboundAdapter, WhatsAppMediaDownloader, loadWhatsAppCallConfig, WhatsAppOutboundAdapter, describeWhatsAppConfig, loadWhatsAppCloudConfig, type FetchLike, type WhatsAppCloudConfig } from '@r4-adapters/whatsapp-cloud';
-import { WebInboundAdapter, WebOutboundAdapter, describeWebChannelConfig, loadWebChannelConfig, type WebFetch } from '@r4-adapters/web';
+import { BrevoReplyNotifier, WebInboundAdapter, WebOutboundAdapter, describeWebChannelConfig, describeWebReplyNoticeConfig, loadWebChannelConfig, loadWebReplyNoticeConfig, type WebFetch } from '@r4-adapters/web';
 import { CapabilityRegistry, type CapabilityRegistration } from '@r4/capability-runtime';
 import { systemClock, type Clock, type Principal } from '@r4/contracts';
 import type { ModelProvider } from '@r4/model-gateway';
@@ -544,6 +544,8 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
   const profile = salesWebProfile(config.policyProfile);
   if (!profile) throw new Error(`refusing the web gateway: R4_PROD_POLICY_PROFILE=${config.policyProfile} is not a Sales web profile (${SALES_WEB_PROFILES.map(profileLabel).join(', ')})`);
   const web = loadWebChannelConfig(options.env, { allowNetwork: config.allowNetwork });
+  // (ADR-081 D3) Off unless R4_WEB_REPLY_NOTICE=on; nothing is sent until a conversation has a notice address.
+  const notice = loadWebReplyNoticeConfig(options.env);
   const agent = salesAgentOf(profile);
   const now = options.now ?? (() => new Date());
   const budget = loadWebBudget(options.env);
@@ -554,7 +556,7 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
       startBudget: (log: (event: string, fields: Record<string, unknown>) => void) =>
         startWebBudgetReporter({ pool: options.pool, adapter: new WebOutboundAdapter(web, fetchOption), accountRef: web.accountRef, agentId: agent.agentId, config: budget, log, now, ...(notify ? { notify } : {}) }),
     } : {}),
-    describe: { ...describeWebChannelConfig(web), dailySpendCapUsd: budget ? String(budget.capUsd) : 'off', dailySpendCapAlerts: notify ? 'ntfy' : 'off' },
+    describe: { ...describeWebChannelConfig(web), ...describeWebReplyNoticeConfig(notice), dailySpendCapUsd: budget ? String(budget.capUsd) : 'off', dailySpendCapAlerts: notify ? 'ntfy' : 'off' },
     bindings: {
       production: options.production,
       profile,
@@ -566,6 +568,8 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
       contactObserved: salesObservedContact(options.pool, profile.channel.id),
       // (ADR-053 F2) The edge's bridge codes are recorded here; they are redeemed on WhatsApp.
       bridge: {},
+      // (ADR-081 D3) «Someone replied» by email to a contact who left, with a link back to the conversation.
+      ...(notice ? { replyNotice: { notifier: new BrevoReplyNotifier(notice) } } : {}),
       // (ADR-056 K4) A web profile that consults the team says so (no restart), worded by service hours like WhatsApp;
       // earlier ones keep «nobody can attend».
       humanRequestNotice: { text: SALES_NON_PAUSING_CONSULTATION_PROFILES.has(profileLabel(profile)) ? () => salesHumanRequestNotice(now()) : SALES_WEB_HUMAN_REQUEST_NOTICE_TEXT, profiles: [profileLabel(profile)] },
