@@ -2,7 +2,7 @@ import { PlatformError, sha256Hex, type CreateTaskRequestInput, type IdGenerator
 import { emitTelemetry, type StructuredLogger } from '@r4/observability';
 import type { TaskRuntime, TemporalRuntime } from '@r4/task-runtime';
 import { decideInboundAutonomy, type InboundAutonomyDecision } from './autonomy.js';
-import { canonicalInboundSchema, type CanonicalInbound, type HeaderBag, type InboundChannelAdapter } from './channel.js';
+import { canonicalInboundSchema, type CanonicalInbound, type ContactFeedbackEvent, type HeaderBag, type InboundChannelAdapter } from './channel.js';
 import type { AutonomyControls } from './controls.js';
 import type { ProductionConfig, ProductionSecrets } from './mode.js';
 import type { InboundInspector } from './inspection.js';
@@ -82,6 +82,12 @@ export interface ChannelIngressOptions {
    * both contacts. The input itself is unchanged (no continuity for the agent). Absent: exactly as before.
    */
   readonly bridge?: { readonly store: ContactLinkStore; readonly pattern?: RegExp };
+  /**
+   * (ADR-082 D1) The one rating that reaches the agent: a «mal» of the whole conversation. It becomes a system input
+   * framed by the pack (`frame`, the contact's comment or null), once per binding, only for a binding of one of
+   * `profiles` that is open, autonomous and owned by no person. Absent: no rating wakes anything (ADR-067 D1).
+   */
+  readonly badRating?: { readonly profiles: readonly string[]; readonly frame: (comment: string | null) => string };
 }
 
 interface ServedProfile {
@@ -226,9 +232,13 @@ export class ChannelIngress {
       presence += await this.#o.store.recordPresence(conversationKey(this.#o.secrets.identityHashKey, channel, p.accountRef, p.conversationRef), p.state, p.occurredAt);
     }
     // (ADR-067 D1) A rating is an Evaluation signal of the channel, never an input: nothing wakes, the agent never sees it.
+    // (ADR-082 D1) The one exception: a «mal» of the whole conversation, where the pack composed it.
     let feedback = 0;
     for (const f of parsed.feedback ?? []) {
-      feedback += await this.#o.store.recordFeedback(channel, conversationKey(this.#o.secrets.identityHashKey, channel, f.accountRef, f.conversationRef), f);
+      const key = conversationKey(this.#o.secrets.identityHashKey, channel, f.accountRef, f.conversationRef);
+      feedback += await this.#o.store.recordFeedback(channel, key, f);
+      // Also on a re-delivery: the input is idempotent by binding, so a crash between the two is healed by the edge's retry.
+      if (f.scope === 'conversation' && f.value === 'mal') await this.#badRating(channel, key, f, correlationId);
     }
     // (ADR-069 D2) A session transcript is a record of the conversation, never an input: nothing wakes, the agent never sees it.
     let transcripts = 0;
@@ -245,6 +255,43 @@ export class ChannelIngress {
       emitTelemetry(this.#o.logger, 'contact.bridge_code', { channel, outcome: recorded, correlationId });
     }
     return { status: 200, body: { ok: true, ...results, ...(parsed.presence ? { presence } : {}), ...(parsed.feedback ? { feedback } : {}), ...(parsed.transcripts ? { transcripts } : {}), ...(parsed.bridges ? { bridges } : {}), ...(adapter.returnsOutcomes ? { landed } : {}) } };
+  }
+
+  /**
+   * (ADR-082 D1) A bad rating of the conversation, as a system input to its open task. Never a hold, never a new task: a
+   * conversation without an open task, a person on it, a held or excluded binding or a profile that did not opt in only
+   * keeps the rating (ADR-067 D2). Once per binding: a second «mal», or the same one again, is the same input.
+   */
+  async #badRating(channel: string, key: string, f: ContactFeedbackEvent, correlationId: string): Promise<void> {
+    const rating = this.#o.badRating;
+    if (!rating) return;
+    const { store, controls, config, temporal, logger } = this.#o;
+    const binding = await store.findOpenBinding(channel, key);
+    const served = binding?.taskId ? this.#servedBy(binding) : null;
+    let outcome = 'woke';
+    if (!binding?.taskId || !served || !rating.profiles.includes(served.label)) outcome = 'not_composed';
+    else {
+      const state = await store.taskState(binding.taskId);
+      const decision = decideInboundAutonomy({
+        controls: await controls.state(), channel, deniedNow: config.rollout.denylist.includes(key), bindingAutonomous: binding.autonomy === 'autonomous',
+        unsupportedContent: false, unsupportedContentPolicy: served.profile.unsupportedContent,
+      });
+      if (!state || state.terminalIntent || state.status === 'completed' || state.status === 'cancelled' || state.status === 'failed') outcome = 'task_ended';
+      else if (state.humanOwned) outcome = 'human_owned';
+      else if (decision.kind === 'hold') outcome = `held:${decision.reason}`;
+      else {
+        try {
+          const input = { externalKey: `rating-bad:${binding.bindingId}`, content: rating.frame(f.comment), sourceRef: `channel:${channel}`, occurredAt: f.occurredAt };
+          const result = await temporal.submitInput(binding.taskId, input, { kind: 'system', ref: `channel:${channel}:rating` }, correlationId);
+          if (result.replayed) outcome = 'already_woken';
+        } catch (error) {
+          // A second «mal» with another comment is the same input key: the agent was already told once.
+          if (!(error instanceof PlatformError) || !['task_not_accepting_input', 'task_terminal', 'idempotency_key_reused'].includes(error.code)) throw error;
+          outcome = error.code === 'idempotency_key_reused' ? 'already_woken' : 'task_ended';
+        }
+      }
+    }
+    emitTelemetry(logger, 'feedback.bad_rating', { channel, taskId: binding?.taskId ?? null, outcome, correlationId });
   }
 
   /** Canonical inbound → durable input. Idempotent by the provider event identity. */

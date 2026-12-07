@@ -89,7 +89,7 @@ import { catalogBuildStepCapability, catalogReplacementsCapability, graphReader,
 import { catalogWithFacts, type ProductFactsSource } from './product-facts.js';
 import type { CatalogDiscoverPort } from '@r4-adapters/catalog-http';
 import { checkoutPurchaseStatusCapability, checkoutRequestLinkCapability, checkoutStartPurchaseCapability } from '../capabilities/checkout.js';
-import { SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_PROFILES, SALES_WEB_QUOTE_PROFILES, isSalesWebProfile, salesWebAgentVersion, salesWebProfile } from './profile-web.js';
+import { SALES_WEB_BAD_RATING_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_PROFILES, SALES_WEB_QUOTE_PROFILES, isSalesWebProfile, salesBadRatingFrame, salesWebAgentVersion, salesWebProfile } from './profile-web.js';
 import { LANE_CAPABILITY_IDS, SALES_WEB_AGENT_ID } from '../ids.js';
 import { MetaInboundAdapter, MetaOutboundAdapter, describeMetaChannelConfig, loadMetaChannelConfig, type MetaFetch, type MetaSurface } from '@r4-adapters/meta';
 import { SALES_META_PROFILES, isSalesMetaProfile, salesMetaAgentOf, salesMetaProfile } from './profile-meta.js';
@@ -576,6 +576,8 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
       contactObserved: salesObservedContact(options.pool, profile.channel.id),
       // (ADR-053 F2) The edge's bridge codes are recorded here; they are redeemed on WhatsApp.
       bridge: {},
+      // (ADR-082 D1) A «mal» of the conversation wakes the agent, only for a web profile whose definition reads it.
+      ...(SALES_WEB_BAD_RATING_PROFILES.has(profileLabel(profile)) ? { badRating: { profiles: [profileLabel(profile)], frame: salesBadRatingFrame } } : {}),
       retention: SALES_RETENTION,
       // (ADR-081 D3) «Someone replied» by email to a contact who left, with a link back to the conversation.
       ...(notice ? { replyNotice: { notifier: new BrevoReplyNotifier(notice) } } : {}),

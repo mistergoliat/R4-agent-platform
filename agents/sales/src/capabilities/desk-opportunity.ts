@@ -109,8 +109,14 @@ export function deskSignature(key: string, timestamp: string, body: string): str
   return createHmac('sha256', key).update(`${timestamp}.${body}`).digest('base64url');
 }
 
-/** Deterministic: the same conversation, moment, quote and classification always denote one record (a @1 input keeps its @1 key). */
+/**
+ * Deterministic: the same conversation, moment, quote and classification always denote one record (a @1 input keeps its @1
+ * key). (ADR-082, owner 2026-12-07) A handoff with a topic (@3) is one case per conversation and topic, whatever its
+ * wording: a repeated one is the same record (the desk replays it), so it never spends the conversation's record limit.
+ * The topic is part of the key, never compared to a value.
+ */
 export function deskOpportunityKey(taskId: string, input: DeskOpportunityInput | DeskOpportunityInputV2 | DeskOpportunityInputV3, quoteNumber: string | null): string {
+  if (input.trigger === 'traspaso' && 'topic' in input && input.topic) return `r4-opp_${createHash('sha256').update([taskId, input.trigger, quoteNumber ?? '', `topic:${input.topic}`].join('|')).digest('hex').slice(0, 48)}`;
   const parts = [taskId, input.trigger, quoteNumber ?? '', input.intent, input.segment, input.complexity, input.summary];
   if ('noIntentReason' in input && input.noIntentReason) parts.push(input.noIntentReason);
   if ('topic' in input && input.topic) parts.push(`topic:${input.topic}`);
