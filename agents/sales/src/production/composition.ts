@@ -1,3 +1,4 @@
+import { NOTICE_ADDRESS_CAPABILITY_ID, noticeAddressCapability } from '../capabilities/notice-address.js';
 import { QUOTE_EMAIL_CAPABILITY_ID, quoteEmailCapability } from '../capabilities/quote-email.js';
 import { DESK_DOMAIN, DESK_OPPORTUNITY_CAPABILITY_ID, deskOpportunityCapability, deskOpportunityV2Capability, deskOpportunityV3Capability, type DeskIngestConfig, type TaskObservationReader } from '../capabilities/desk-opportunity.js';
 import type pg from 'pg';
@@ -26,6 +27,7 @@ import {
   type ProductionConfig,
   type ProductionSecrets,
   type ProductionStore,
+  type ReplyNoticeStore,
 } from '@r4/live-ops';
 import type { WorkerBindings } from '@r4/worker';
 import type { GatewayBindings } from '@r4/channel-gateway';
@@ -165,6 +167,8 @@ export interface SalesProductionWorkerOptions {
   readonly deskIngest?: DeskIngestConfig & { readonly fetch?: (url: string, init: RequestInit) => Promise<Response> };
   /** (ADR-062) The task observations (PostgresObservationStore) desk.opportunity.record@2 computes the buying signals from; required by SALES_DESK_SIGNALS_PROFILES. */
   readonly taskObservations?: TaskObservationReader;
+  /** (ADR-081 N2) Where channel.notice_address.set records the address; absent (notice off): the capability refuses and the agent never promises the notice. */
+  readonly replyNotices?: Pick<ReplyNoticeStore, 'setNoticeAddress'>;
   /** (R4-J4-R4) The R4_CUSTOMER_* configuration of the worker; required when the selected profile composes Customer and identity verification (v8). */
   readonly customer?: {
     readonly env: Readonly<Record<string, string | undefined>>;
@@ -355,6 +359,8 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
       else capabilities.registerWrite(deskOpportunityV2Capability({ ...deskDeps, observations: options.taskObservations }));
     } else capabilities.registerWrite(deskOpportunityCapability(deskDeps));
   }
+  // (ADR-081 N2) The contact's notice address, accepted only when they wrote it in this conversation.
+  if (capabilityAvailability(profile, NOTICE_ADDRESS_CAPABILITY_ID).available) capabilities.registerWrite(noticeAddressCapability({ conversation: options.store, notices: options.replyNotices ?? null }));
   // (R4-J4-R4) v8: the Customer reads and the identity verification; every other profile leaves Customer UNAVAILABLE.
   const customerIdentity = isCustomerIdentityProfile(profile);
   if (customerIdentity) composeCustomerIdentity(profile, options, capabilities);

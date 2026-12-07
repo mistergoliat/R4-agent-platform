@@ -4,6 +4,7 @@ import { agentDefinitionSchema, type AgentDefinition } from '@r4/contracts';
 import { profileLabel, type ProductionProfile } from '@r4/live-ops';
 import { WEB_CHANNEL_ID, WEB_EDGE_CONTRACT_REF } from '@r4-adapters/web';
 import { AUTONOMOUS_QUOTE_CAPABILITY_IDS, CAPABILITY_IDS, LANE_CAPABILITY_IDS, SALES_WEB_AGENT_ID } from '../ids.js';
+import { CHANNEL_DOMAIN, NOTICE_ADDRESS_CAPABILITY_ID } from '../capabilities/notice-address.js';
 import { QUOTE_EMAIL_CAPABILITY_ID } from '../capabilities/quote-email.js';
 import { DESK_DOMAIN, DESK_INGEST_CONTRACT_REF, DESK_OPPORTUNITY_CAPABILITY_ID } from '../capabilities/desk-opportunity.js';
 import { QUOTE_CONTRACT_REF } from './profile-v4.js';
@@ -303,14 +304,31 @@ export const SALES_WEB_PROFILE_V27: ProductionProfile = Object.freeze({
   description: 'sales-web@26 with the signed higher model in product reads (offered once, with the concrete difference), complaints passed to after-sales with the purchase email, offers stated with both prices and desk.opportunity.record@3 (topic) (ADR-078). Everything else is the same as @26.',
 } satisfies ProductionProfile);
 
-/** (ADR-078 N3, owner 2026-12-05) Web profiles whose quote.create refuses to issue until the visitor wrote an email address. */
-export const SALES_WEB_EMAIL_REQUIRED_PROFILES: ReadonlySet<string> = new Set(['sales-web@27']);
-export const SALES_WEB_QUOTE_PROFILES: ReadonlySet<string> = new Set(['sales-web@19', 'sales-web@20', 'sales-web@21', 'sales-web@22', 'sales-web@23', 'sales-web@24', 'sales-web@25', 'sales-web@26', 'sales-web@27']);
+/**
+ * (ADR-081 N2, owner authorization 2026-12-07) sales-web@27 plus channel.notice_address.set@1, pinned to definition v28 =
+ * v27 with the after-sales block: a complaint, a warranty, an assembly or a maintenance asks for the order number and the
+ * purchase email, records the email for the «someone replied» notice and promises only what the notice result allows.
+ * Same channel and limits; @27 stays the rollback.
+ */
+export const SALES_WEB_PROFILE_V28: ProductionProfile = Object.freeze({
+  ...SALES_WEB_PROFILE_V27,
+  version: 28,
+  description: 'sales-web@27 whose after-sales cases (complaint, warranty, assembly, maintenance) ask for the order number and the purchase email, record that email for the notice that the team answered (ADR-081) and promise the notice only when it was recorded. Everything else is the same as @27.',
+  domains: {
+    ...SALES_WEB_PROFILE_V27.domains,
+    [CHANNEL_DOMAIN]: { status: 'INTERNAL', contractRef: null, note: 'the channel binding of the conversation: the notice address the contact wrote (ADR-081 D3a); no contact merge' },
+  },
+  capabilities: [...SALES_WEB_PROFILE_V27.capabilities, { capabilityId: NOTICE_ADDRESS_CAPABILITY_ID, domain: CHANNEL_DOMAIN, effect: 'write' as const, decision: 'ALLOW' as const }],
+} satisfies ProductionProfile);
 
-export const SALES_WEB_PROFILES: readonly ProductionProfile[] = Object.freeze([SALES_WEB_PROFILE_V1, SALES_WEB_PROFILE_V2, SALES_WEB_PROFILE_V3, SALES_WEB_PROFILE_V4, SALES_WEB_PROFILE_V5, SALES_WEB_PROFILE_V6, SALES_WEB_PROFILE_V7, SALES_WEB_PROFILE_V8, SALES_WEB_PROFILE_V9, SALES_WEB_PROFILE_V10, SALES_WEB_PROFILE_V11, SALES_WEB_PROFILE_V12, SALES_WEB_PROFILE_V13, SALES_WEB_PROFILE_V14, SALES_WEB_PROFILE_V15, SALES_WEB_PROFILE_V16, SALES_WEB_PROFILE_V17, SALES_WEB_PROFILE_V18, SALES_WEB_PROFILE_V19, SALES_WEB_PROFILE_V20, SALES_WEB_PROFILE_V21, SALES_WEB_PROFILE_V22, SALES_WEB_PROFILE_V23, SALES_WEB_PROFILE_V24, SALES_WEB_PROFILE_V25, SALES_WEB_PROFILE_V26, SALES_WEB_PROFILE_V27]);
+/** (ADR-078 N3, owner 2026-12-05) Web profiles whose quote.create refuses to issue until the visitor wrote an email address. */
+export const SALES_WEB_EMAIL_REQUIRED_PROFILES: ReadonlySet<string> = new Set(['sales-web@27', 'sales-web@28']);
+export const SALES_WEB_QUOTE_PROFILES: ReadonlySet<string> = new Set(['sales-web@19', 'sales-web@20', 'sales-web@21', 'sales-web@22', 'sales-web@23', 'sales-web@24', 'sales-web@25', 'sales-web@26', 'sales-web@27', 'sales-web@28']);
+
+export const SALES_WEB_PROFILES: readonly ProductionProfile[] = Object.freeze([SALES_WEB_PROFILE_V1, SALES_WEB_PROFILE_V2, SALES_WEB_PROFILE_V3, SALES_WEB_PROFILE_V4, SALES_WEB_PROFILE_V5, SALES_WEB_PROFILE_V6, SALES_WEB_PROFILE_V7, SALES_WEB_PROFILE_V8, SALES_WEB_PROFILE_V9, SALES_WEB_PROFILE_V10, SALES_WEB_PROFILE_V11, SALES_WEB_PROFILE_V12, SALES_WEB_PROFILE_V13, SALES_WEB_PROFILE_V14, SALES_WEB_PROFILE_V15, SALES_WEB_PROFILE_V16, SALES_WEB_PROFILE_V17, SALES_WEB_PROFILE_V18, SALES_WEB_PROFILE_V19, SALES_WEB_PROFILE_V20, SALES_WEB_PROFILE_V21, SALES_WEB_PROFILE_V22, SALES_WEB_PROFILE_V23, SALES_WEB_PROFILE_V24, SALES_WEB_PROFILE_V25, SALES_WEB_PROFILE_V26, SALES_WEB_PROFILE_V27, SALES_WEB_PROFILE_V28]);
 
 /** The sales-web definition version each web profile pins. */
-const SALES_WEB_AGENT_VERSIONS: Readonly<Record<string, number>> = Object.freeze({ 'sales-web@1': 1, 'sales-web@2': 2, 'sales-web@3': 3, 'sales-web@4': 4, 'sales-web@5': 5, 'sales-web@6': 6, 'sales-web@7': 7, 'sales-web@8': 8, 'sales-web@9': 9, 'sales-web@10': 10, 'sales-web@11': 11, 'sales-web@12': 12, 'sales-web@13': 13, 'sales-web@14': 14, 'sales-web@15': 15, 'sales-web@16': 16, 'sales-web@17': 17, 'sales-web@18': 18, 'sales-web@19': 19, 'sales-web@20': 20, 'sales-web@21': 21, 'sales-web@22': 22, 'sales-web@23': 23, 'sales-web@24': 24, 'sales-web@25': 25, 'sales-web@26': 26, 'sales-web@27': 27 });
+const SALES_WEB_AGENT_VERSIONS: Readonly<Record<string, number>> = Object.freeze({ 'sales-web@1': 1, 'sales-web@2': 2, 'sales-web@3': 3, 'sales-web@4': 4, 'sales-web@5': 5, 'sales-web@6': 6, 'sales-web@7': 7, 'sales-web@8': 8, 'sales-web@9': 9, 'sales-web@10': 10, 'sales-web@11': 11, 'sales-web@12': 12, 'sales-web@13': 13, 'sales-web@14': 14, 'sales-web@15': 15, 'sales-web@16': 16, 'sales-web@17': 17, 'sales-web@18': 18, 'sales-web@19': 19, 'sales-web@20': 20, 'sales-web@21': 21, 'sales-web@22': 22, 'sales-web@23': 23, 'sales-web@24': 24, 'sales-web@25': 25, 'sales-web@26': 26, 'sales-web@27': 27, 'sales-web@28': 28 });
 
 export function salesWebProfile(label: string): ProductionProfile | null {
   return SALES_WEB_PROFILES.find((p) => profileLabel(p) === label) ?? null;
