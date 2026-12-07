@@ -1,9 +1,9 @@
 # ADR-081 — Postventa en el chat web: el número de pedido, la orden en la ficha y el aviso «te respondieron» por correo
 
 - **Identificador:** `R4-WEB-AFTERSALES-01`
-- **Estado:** **Propuesto.** El owner pidió el ADR con las tres partes y dar prioridad al aviso por correo («dale, arma
-  el ADR con las tres partes. Démosle con el aviso por correo altiro», 2026-12-07). Ninguna fase está autorizada hasta
-  que el owner acepte este ADR.
+- **Estado:** **Aceptado** (fusionado el 2026-12-07: «dale, fusiona el #232 y parte con N1»). **N1 autorizada**; N2 y
+  N3 no. El owner pidió el ADR con las tres partes y dar prioridad al aviso por correo («dale, arma el ADR con las tres
+  partes. Démosle con el aviso por correo altiro», 2026-12-07).
 - **Fecha:** 2026-12-07.
 - **Mandato:** owner, 2026-12-07, después de probar un reclamo en el chat web con `sales-web@27`:
   - «Ahí debería decir que te van a responder por el mismo chat y que se le avisará por correo cuando le respondan».
@@ -151,7 +151,7 @@ Hechos del sistema:
 
 ## Fases
 
-Ninguna está autorizada todavía. Cada despliegue necesita el OK explícito del owner. El owner pidió priorizar el
+N1 autorizada el 2026-12-07; N2 y N3 no. Cada despliegue necesita el OK explícito del owner. El owner pidió priorizar el
 aviso.
 
 | Fase | Contenido | Dónde |
