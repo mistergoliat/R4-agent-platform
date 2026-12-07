@@ -99,8 +99,8 @@ const cases: readonly { next: ProductionProfile; prev: ProductionProfile; label:
   { next: SALES_WEB_PROFILE_V27, prev: SALES_WEB_PROFILE_V26, label: 'sales-web@27', prevLabel: 'sales-web@26', agent: { agentId: 'sales-web', version: 27 }, prevDef: () => loadSalesWebAgentDefinition(26), nextDef: () => loadSalesWebAgentDefinition(27), added: [], blocks: WEB_BLOCKS },
 ];
 
-it('the next-version profiles are exactly sales-production@32 and sales-web@27', () => {
-  expect([...SALES_NEXT_VERSION_PROFILES].sort()).toEqual(['sales-production@32', 'sales-web@27']);
+it('the next-version profiles are exactly sales-production@32 and sales-web@27 (and its successor sales-web@28)', () => {
+  expect([...SALES_NEXT_VERSION_PROFILES].sort()).toEqual(['sales-production@32', 'sales-web@27', 'sales-web@28']);
 });
 
 describe.each(cases)('$label: $prevLabel plus ADR-078', ({ next, prev, label, prevLabel, agent, prevDef, nextDef, added, blocks }) => {
@@ -240,7 +240,7 @@ describe('sales-web@27: no formal quote without the visitor\'s email (owner 2026
     expect(await run(false, ['sí'])).toMatchObject({ code: 'autonomy_disabled' });
   });
 
-  it('only sales-web@27 requires it', () => {
-    expect([...SALES_WEB_EMAIL_REQUIRED_PROFILES]).toEqual(['sales-web@27']);
+  it('only sales-web@27 and its successor @28 require it', () => {
+    expect([...SALES_WEB_EMAIL_REQUIRED_PROFILES]).toEqual(['sales-web@27', 'sales-web@28']);
   });
 });
