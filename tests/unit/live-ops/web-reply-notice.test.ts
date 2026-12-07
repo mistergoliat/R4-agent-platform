@@ -59,6 +59,19 @@ describe('notice message', () => {
     expect(replyNoticeContent('La Tienda', null, 'https://x/v').subject).toBe('El equipo te respondió en el chat de La Tienda');
     expect(replyNoticeContent('La Tienda', '<b>x</b>', 'https://x/v').html).not.toContain('<b>x</b>');
   });
+
+  it('the store look: preheader, highlighted escaped name, a button to the link, brand and site in the footer', () => {
+    const link = 'https://chat.example/volver?t=v1.a.b&x=1';
+    const { html, text } = replyNoticeContent('La Tienda', 'Ana & Co', link, 'tienda.example');
+    expect(html).toMatch(/<div style="display:none[^"]*">Ana &amp; Co te respondió en el chat de La Tienda<\/div>/);
+    expect(html).toContain('<strong style="color:#e6007e">Ana &amp; Co</strong>');
+    expect(replyNoticeContent('La Tienda', 'Ana <img src=x>', link).html).not.toContain('<img');
+    expect(html).toMatch(/<a href="https:\/\/chat\.example\/volver\?t=v1\.a\.b&amp;x=1" style="display:inline-block[^"]*">Volver a la conversación<\/a>/);
+    expect(html).toContain('La Tienda · <a href="https://tienda.example"');
+    expect(html).toContain('Este correo es un aviso automático: la respuesta está en el chat.');
+    expect(text).toContain(`\n${link}\n`);
+    expect(text.trimEnd().endsWith('La Tienda · tienda.example')).toBe(true);
+  });
 });
 
 describe('Brevo SMTP notifier', () => {

@@ -65,15 +65,48 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', 
 /** A display name, as a single safe line. */
 const cleanName = (s: string | null) => (s ?? '').replace(/[\r\n<>"]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
 
-/** The notice's subject, text and HTML: a fixed platform template. Exported for tests. */
-export function replyNoticeContent(brand: string, authorName: string | null, link: string): { subject: string; text: string; html: string } {
+/**
+ * The notice's subject, text and HTML: a fixed platform template in the store's look (table layout and inline styles,
+ * so mail clients render it). `site` is the store's domain (the sender's), shown in the footer. Exported for tests.
+ */
+export function replyNoticeContent(brand: string, authorName: string | null, link: string, site?: string): { subject: string; text: string; html: string } {
   const who = cleanName(authorName) || 'El equipo';
   const subject = `${who} te respondió en el chat de ${brand}`;
-  const text = `Hola:\n\n${who} te respondió en el chat de ${brand}. Para leer la respuesta y seguir la conversación, abre este enlace:\n\n${link}\n\nEl enlace abre solo tu conversación y sirve por 7 días. Si no escribiste en nuestro chat, ignora este correo.\n`;
-  const html = `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#222;line-height:1.5">`
-    + `<p>Hola:</p><p><b>${escapeHtml(who)}</b> te respondió en el chat de ${escapeHtml(brand)}. Para leer la respuesta y seguir la conversación:</p>`
-    + `<p><a href="${escapeHtml(link)}" style="display:inline-block;background:#e6007e;color:#fff;padding:12px 20px;border-radius:5px;text-decoration:none">Volver a la conversación</a></p>`
-    + `<p style="color:#666;font-size:13px">El enlace abre solo tu conversación y sirve por 7 días. Si no escribiste en nuestro chat, ignora este correo.</p></body></html>`;
+  const footer = site ? `${brand} · ${site}` : brand;
+  const text = [
+    'Hola:',
+    '',
+    `${who} te respondió en el chat de ${brand}.`,
+    '',
+    'Para leer la respuesta y seguir la conversación, abre este enlace:',
+    link,
+    '',
+    'El enlace abre solo tu conversación y sirve por 7 días.',
+    'Este correo es un aviso automático: la respuesta está en el chat. Si no escribiste en nuestro chat, ignora este correo.',
+    '',
+    footer,
+    '',
+  ].join('\n');
+  const font = 'font-family:Poppins,Arial,Helvetica,sans-serif';
+  const [w, b, l] = [escapeHtml(who), escapeHtml(brand), escapeHtml(link)];
+  const siteLink = site ? `<a href="https://${escapeHtml(site)}" style="color:#888888;text-decoration:none">${escapeHtml(site)}</a>` : '';
+  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(subject)}</title></head>`
+    + `<body style="margin:0;padding:0;background:#f2f2f2">`
+    + `<div style="display:none;max-height:0;overflow:hidden;opacity:0">${w} te respondió en el chat de ${b}</div>`
+    + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f2f2f2"><tr><td align="center" style="padding:24px 12px">`
+    + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:#ffffff;border-radius:8px">`
+    + `<tr><td style="padding:22px 32px;border-bottom:3px solid #e6007e;${font};font-size:22px;font-weight:700;color:#222222;letter-spacing:.3px">${b}</td></tr>`
+    + `<tr><td style="padding:28px 32px 8px;${font};font-size:16px;line-height:1.55;color:#333333">`
+    + `<p style="margin:0 0 14px">Hola:</p>`
+    + `<p style="margin:0 0 14px"><strong style="color:#e6007e">${w}</strong> te respondió en el chat de ${b}.</p>`
+    + `<p style="margin:0">Para leer la respuesta y seguir la conversación:</p></td></tr>`
+    + `<tr><td align="center" style="padding:22px 32px">`
+    + `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" bgcolor="#e6007e" style="border-radius:6px">`
+    + `<a href="${l}" style="display:inline-block;padding:15px 34px;${font};font-size:17px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:6px">Volver a la conversación</a>`
+    + `</td></tr></table></td></tr>`
+    + `<tr><td style="padding:0 32px 24px;${font};font-size:12px;line-height:1.5;color:#888888">Si el botón no funciona, copia este enlace en tu navegador:<br><a href="${l}" style="color:#888888;word-break:break-all">${l}</a><br>El enlace abre solo tu conversación y sirve por 7 días.</td></tr>`
+    + `<tr><td style="padding:16px 32px 22px;border-top:1px solid #eeeeee;${font};font-size:12px;line-height:1.5;color:#888888">Este correo es un aviso automático: la respuesta está en el chat. Si no escribiste en nuestro chat, ignora este correo.<br>${b}${site ? ` · ${siteLink}` : ''}</td></tr>`
+    + `</table></td></tr></table></body></html>`;
   return { subject, text, html };
 }
 
@@ -178,7 +211,7 @@ export class BrevoReplyNotifier implements ReplyNotifier {
     if (!MAILBOX.test(n.to)) throw new ReplyNoticeSendError('invalid_recipient', 'failed');
     const now = this.#now();
     const link = `${this.#config.resumeUrl}?t=${resumeToken(this.#config.resumeKey, n.conversationRef, new Date(now.getTime() + RESUME_TTL_MS))}`;
-    const message = replyNoticeMime(this.#config, n.to, replyNoticeContent(this.#config.brand, n.authorName, link), n.noticeId, now);
+    const message = replyNoticeMime(this.#config, n.to, replyNoticeContent(this.#config.brand, n.authorName, link, this.#config.from.address.split('@')[1]), n.noticeId, now);
     const socket = this.#connect();
     const state = { dotWritten: false };
     let timer: NodeJS.Timeout | undefined;
