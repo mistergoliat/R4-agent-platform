@@ -1,13 +1,14 @@
 import { createHmac } from 'node:crypto';
+import { connect, createServer, type AddressInfo, type Server } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { ReplyNoticeSendError } from '@r4/live-ops';
-import { BrevoReplyNotifier, describeWebReplyNoticeConfig, loadWebReplyNoticeConfig, replyNoticeContent, resumeToken, type WebReplyNoticeConfig } from '@r4-adapters/web';
+import { BrevoReplyNotifier, describeWebReplyNoticeConfig, loadWebReplyNoticeConfig, replyNoticeContent, replyNoticeMime, resumeToken, type WebReplyNoticeConfig } from '@r4-adapters/web';
 
-/** ADR-081 D3d/e: the signed link back to the conversation (edge contract) and the notice email through Brevo. */
+/** ADR-081 D3d/e: the signed link back to the conversation (edge contract) and the notice email through the Brevo SMTP relay. */
 const KEY = 'k'.repeat(40);
 const ENV = {
   R4_WEB_REPLY_NOTICE: 'on', R4_WEB_RESUME_KEY: KEY, R4_WEB_RESUME_URL: 'https://chat.example/volver', R4_REPLY_NOTICE_BRAND: 'La Tienda',
-  R4_MAIL_BREVO_API_KEY: 'xkeysib-secret', R4_MAIL_REPLY_TO: 'ventas@tienda.example', R4_MAIL_FROM_ADDRESS: 'avisos@tienda.example', R4_MAIL_FROM_NAME: 'La Tienda',
+  R4_MAIL_BREVO_SMTP_LOGIN: 'login@smtp-brevo.com', R4_MAIL_BREVO_SMTP_KEY: 'xsmtpsib-secret', R4_MAIL_REPLY_TO: 'ventas@tienda.example', R4_MAIL_FROM_ADDRESS: 'avisos@tienda.example', R4_MAIL_FROM_NAME: 'La Tienda',
 };
 const config = loadWebReplyNoticeConfig(ENV) as WebReplyNoticeConfig;
 
@@ -40,9 +41,9 @@ describe('notice configuration', () => {
     expect(loadWebReplyNoticeConfig({ R4_WEB_REPLY_NOTICE: 'off' })).toBeNull();
     expect(() => loadWebReplyNoticeConfig({ ...ENV, R4_WEB_RESUME_KEY: 'short' })).toThrow(/R4_WEB_RESUME_KEY/);
     expect(() => loadWebReplyNoticeConfig({ ...ENV, R4_WEB_RESUME_URL: 'http://chat.example/volver' })).toThrow(/https/);
-    expect(() => loadWebReplyNoticeConfig({ ...ENV, R4_MAIL_BREVO_API_KEY: '' })).toThrow(/R4_MAIL_BREVO_API_KEY/);
+    expect(() => loadWebReplyNoticeConfig({ ...ENV, R4_MAIL_BREVO_SMTP_KEY: '' })).toThrow(/R4_MAIL_BREVO_SMTP_KEY/);
     expect(() => loadWebReplyNoticeConfig({ ...ENV, R4_MAIL_REPLY_TO: 'nope' })).toThrow(/R4_MAIL_REPLY_TO/);
-    expect(JSON.stringify(describeWebReplyNoticeConfig(config))).not.toContain('xkeysib-secret');
+    expect(JSON.stringify(describeWebReplyNoticeConfig(config))).not.toContain('xsmtpsib-secret');
     expect(() => loadWebReplyNoticeConfig({ ...ENV, R4_WEB_REPLY_NOTICE: 'yes' })).toThrow(/on or off/);
   });
 });
@@ -60,34 +61,86 @@ describe('notice message', () => {
   });
 });
 
-describe('Brevo notifier', () => {
-  const calls: { url: string; headers: Record<string, string>; body: string }[] = [];
-  const fake = (send: () => Response | Promise<Response>) => (async (url: string | URL | Request, init?: RequestInit) => {
-    calls.push({ url: String(url), headers: init?.headers as Record<string, string>, body: String(init?.body ?? '') });
-    return send();
-  }) as typeof fetch;
+describe('Brevo SMTP notifier', () => {
   const notice = { noticeId: 'n-1', to: 'ana@mail.cl', authorName: 'Ana', conversationRef: 'ref_1' };
+  /** A local fake relay: answers each command with the scripted code (by phase), records what it got. */
+  async function relay(codes: Partial<Record<'greeting' | 'ehlo' | 'auth' | 'mail' | 'rcpt' | 'data' | 'dot', number | 'drop'>> = {}) {
+    const got: string[] = [];
+    let data = '';
+    const server: Server = createServer((sock) => {
+      let inData = false;
+      let buf = '';
+      const say = (phase: keyof typeof codes, ok: number) => {
+        const c = codes[phase] ?? ok;
+        if (c === 'drop') sock.destroy();
+        else sock.write(`${c} ${phase}\r\n`);
+      };
+      say('greeting', 220);
+      sock.on('data', (chunk) => {
+        buf += chunk.toString('latin1');
+        if (inData) {
+          const end = buf.indexOf('\r\n.\r\n');
+          if (end < 0) return;
+          data = buf.slice(0, end + 2);
+          buf = buf.slice(end + 5);
+          inData = false;
+          say('dot', 250);
+        }
+        let e: number;
+        while (!inData && (e = buf.indexOf('\r\n')) >= 0) {
+          const line = buf.slice(0, e);
+          buf = buf.slice(e + 2);
+          got.push(line);
+          const verb = line.split(' ')[0]!.toUpperCase();
+          if (verb === 'EHLO') { sock.write('250-relay\r\n'); say('ehlo', 250); }
+          else if (verb === 'AUTH') say('auth', 235);
+          else if (verb === 'MAIL') say('mail', 250);
+          else if (verb === 'RCPT') say('rcpt', 250);
+          else if (verb === 'DATA') { inData = true; say('data', 354); }
+          else if (verb === 'QUIT') { sock.end('221 bye\r\n'); }
+        }
+      });
+      sock.on('error', () => undefined);
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    return { got, data: () => data, close: () => server.close(), connect: () => connect(port, '127.0.0.1') };
+  }
 
-  it('sends one transactional email with the sender, the reply-to and a link signed for that conversation', async () => {
-    calls.length = 0;
-    const n = new BrevoReplyNotifier(config, { fetch: fake(() => new Response(JSON.stringify({ messageId: '<m-1@brevo>' }), { status: 201 })), now: () => new Date('2026-12-07T17:00:00Z') });
-    expect(await n.send(notice)).toEqual({ providerRef: '<m-1@brevo>' });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.url).toBe('https://api.brevo.com/v3/smtp/email');
-    expect(calls[0]!.headers['api-key']).toBe('xkeysib-secret');
-    const body = JSON.parse(calls[0]!.body) as { sender: unknown; to: unknown; replyTo: unknown; subject: string; textContent: string };
-    expect(body.sender).toEqual({ name: 'La Tienda', email: 'avisos@tienda.example' });
-    expect(body.to).toEqual([{ email: 'ana@mail.cl' }]);
-    expect(body.replyTo).toEqual({ email: 'ventas@tienda.example' });
-    expect(body.subject).toBe('Ana te respondió en el chat de La Tienda');
-    const link = /https:\/\/chat\.example\/volver\?t=(v1\.[A-Za-z0-9_.-]+)/.exec(body.textContent)![1]!;
+  it('authenticates with the SMTP login and key and sends one MIME message with a link signed for that conversation', async () => {
+    const r = await relay();
+    const n = new BrevoReplyNotifier(config, { connect: r.connect, now: () => new Date('2026-12-07T17:00:00Z') });
+    expect(await n.send(notice)).toEqual({ providerRef: 'brevo-smtp' });
+    r.close();
+    expect(r.got.slice(0, 1)).toEqual(['EHLO tienda.example']);
+    expect(Buffer.from(r.got[1]!.replace('AUTH PLAIN ', ''), 'base64').toString()).toBe('\0login@smtp-brevo.com\0xsmtpsib-secret');
+    expect(r.got.slice(2, 5)).toEqual(['MAIL FROM:<avisos@tienda.example>', 'RCPT TO:<ana@mail.cl>', 'DATA']);
+    const msg = r.data();
+    expect(msg).toMatch(/^From: La Tienda <avisos@tienda\.example>\r\nTo: <ana@mail\.cl>\r\nReply-To: <ventas@tienda\.example>\r\nSubject: =\?UTF-8\?B\?/);
+    expect(msg.split('\r\n').every((l) => l.length <= 998)).toBe(true);
+    const text = Buffer.from(/text\/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n--/.exec(msg)![1]!.replace(/\r\n/g, ''), 'base64').toString('utf8');
+    expect(text).toContain('Ana te respondió en el chat de La Tienda');
+    const link = /https:\/\/chat\.example\/volver\?t=(v1\.[A-Za-z0-9_.-]+)/.exec(text)![1]!;
     expect(edgeVerifies(link, KEY, new Date('2026-12-07T17:00:00Z'))?.r).toBe('ref_1');
   });
 
-  it('a 4xx is a failure, a 5xx or a lost connection is unknown (never retried)', async () => {
-    const outcome = async (send: () => Response | Promise<Response>) => new BrevoReplyNotifier(config, { fetch: fake(send) }).send(notice).then(() => 'sent', (e: unknown) => (e instanceof ReplyNoticeSendError ? `${e.outcome}:${e.code}` : 'other'));
-    expect(await outcome(() => new Response('{}', { status: 401 }))).toBe('failed:brevo_401');
-    expect(await outcome(() => new Response('{}', { status: 503 }))).toBe('unknown:brevo_503');
-    expect(await outcome(() => Promise.reject(new Error('socket hang up')))).toBe('unknown:send_unconfirmed');
+  it('before the final dot anything is failed; after it a rejection is failed and a drop is unknown (never retried)', async () => {
+    const outcome = async (codes: Parameters<typeof relay>[0]) => {
+      const r = await relay(codes);
+      const result = await new BrevoReplyNotifier(config, { connect: r.connect, timeoutMs: 2_000 }).send(notice).then(() => 'sent', (e: unknown) => (e instanceof ReplyNoticeSendError ? `${e.outcome}:${e.code}` : String(e)));
+      r.close();
+      return result;
+    };
+    expect(await outcome({ auth: 535 })).toBe('failed:smtp_auth_535');
+    expect(await outcome({ rcpt: 550 })).toBe('failed:smtp_rcpt_550');
+    expect(await outcome({ mail: 'drop' })).toBe('failed:smtp_unavailable');
+    expect(await outcome({ dot: 554 })).toBe('failed:smtp_dot_554');
+    expect(await outcome({ dot: 'drop' })).toBe('unknown:send_unconfirmed');
+    await expect(new BrevoReplyNotifier(config).send({ ...notice, to: 'a@b.cl, c@d.cl' })).rejects.toMatchObject({ outcome: 'failed', code: 'invalid_recipient' });
+  });
+
+  it('a header never carries a line break from the configuration or a name', () => {
+    const mime = replyNoticeMime({ ...config, from: { ...config.from, name: 'La\r\nBcc: x@y.z' } }, 'ana@mail.cl', replyNoticeContent('La Tienda', 'Ana', 'https://x/v'), 'n\r\nBcc: y', new Date());
+    expect(mime.split('\r\n\r\n')[0]).not.toMatch(/^Bcc:/m);
   });
 });
