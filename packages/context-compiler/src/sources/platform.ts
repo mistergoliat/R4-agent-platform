@@ -141,6 +141,8 @@ export const goalSource: ContextSource = new MappingSource(PLATFORM_SOURCE_IDS.g
  *     takeover/release note) — CONVERSATIONAL with human provenance, never truth
  *   - the waits between runs and how each ended, with the agent's stated reason
  *   - goal changes the platform refused, so the agent can recover
+ *   - (ADR-079) actions the platform refused to run for a recorded decision
+ *     (budget, skipped, `$from` mismatch), for agents that enable replyFirst
  *   - (R4-J4-R7-2) a silent closing the platform asked the agent to
  *     reconsider, naming the conversational input that has no reply
  *
@@ -193,6 +195,22 @@ export const interactionSource: ContextSource = new MappingSource(PLATFORM_SOURC
         authority: 'OBSERVED',
         temporality: 'point_in_time',
         content: { event: 'temporal.decision.rejected', decisionType: decision.type, code: step.error.code, text: step.error.message },
+        provenance: { recordType: 'agent_run_step', recordId: step.stepId },
+        createdAt: step.createdAt,
+        observedAt: step.createdAt,
+        taskId: task.taskId,
+      });
+    }
+    // (ADR-079) An action the platform refused to run for a recorded decision (no write budget, skipped after an
+    // earlier one did not succeed, a `$from` value that does not fit): nothing executed, so the agent never assumes
+    // it happened. Only agents that enable the extensions produce them. Capability, code and reason; never arguments.
+    if (agent.replyFirst && decision.type === 'propose_action' && 'capabilityId' in decision && step.origin === 'platform' && step.outcome === 'refused' && step.error) {
+      items.push({
+        itemId: `action_refusal:${step.stepId}`,
+        kind: 'episode',
+        authority: 'OBSERVED',
+        temporality: 'point_in_time',
+        content: { event: 'action.not_executed', capabilityId: decision.capabilityId, code: step.error.code, text: step.error.message },
         provenance: { recordType: 'agent_run_step', recordId: step.stepId },
         createdAt: step.createdAt,
         observedAt: step.createdAt,

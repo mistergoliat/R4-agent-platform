@@ -99,7 +99,7 @@
 
 ### D3 — Una excepción acotada en los triggers
 
-- **Migración Core `0035_conversation_retention`:**
+- **Migración Core `0039_conversation_retention`:**
   - agrega `channel_conversation_bindings.redacted_at`;
   - agrega `r4_retention_redacts(old, new, columnas)`. Solo es verdadera si:
     - la transacción hizo `set local r4.redaction = 'retention'`;
@@ -189,4 +189,4 @@ Estas reglas son parte de la decisión, pero no se implementan en el código de 
   - la poda de respaldos y la rotación de logs en el servidor (D6);
   - revisar que los logs actuales no guarden texto de mensajes;
   - la misma regla en el desk, Cotizaciones y el buzón.
-- **Despliegue:** la cabeza del esquema Core pasa a `0035_conversation_retention`. Gateways y workers se actualizan juntos, como en cada migración.
+- **Despliegue:** la cabeza del esquema Core pasa a `0039_conversation_retention`. Gateways y workers se actualizan juntos, como en cada migración.

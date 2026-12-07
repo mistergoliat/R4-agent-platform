@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 const configSchema = z.object({
   R4_DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, 'must be a postgres:// connection string'),
+  R4_QA_DATABASE_URL: z.string().regex(/^postgres(ql)?:\/\//, 'must be a postgres:// connection string').optional(),
   R4_HTTP_HOST: z.string().min(1).default('127.0.0.1'),
   R4_HTTP_PORT: z.coerce.number().int().min(0).max(65535).default(8080),
   R4_LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
@@ -17,6 +18,8 @@ const configSchema = z.object({
 
 export interface ApiConfig {
   readonly databaseUrl: string;
+  /** ADR-080 D1: the QA database, read with a SELECT-only role; absent = no /v1/qa/ routes. */
+  readonly qaDatabaseUrl?: string;
   readonly host: string;
   readonly port: number;
   readonly logLevel: z.infer<typeof configSchema>['R4_LOG_LEVEL'];
@@ -44,6 +47,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): ApiConfig {
   const c = parsed.data;
   return {
     databaseUrl: c.R4_DATABASE_URL,
+    ...(c.R4_QA_DATABASE_URL ? { qaDatabaseUrl: c.R4_QA_DATABASE_URL } : {}),
     host: c.R4_HTTP_HOST,
     port: c.R4_HTTP_PORT,
     logLevel: c.R4_LOG_LEVEL,

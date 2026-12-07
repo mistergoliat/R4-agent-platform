@@ -5,6 +5,8 @@ import { systemClock, type Clock } from '@r4/contracts';
 import type { ModelProvider } from '@r4/model-gateway';
 import type { WorkerBindings } from '@r4/worker';
 import { catalogCapabilities } from './capabilities/catalog.js';
+import { catalogBuildStepCapability, catalogReplacementsCapability, graphReader, signedUpgradeOf, type GraphSource } from './capabilities/catalog-build-step.js';
+import { deskOpportunityV3Capability, type DeskOpportunityV2Deps } from './capabilities/desk-opportunity.js';
 import { customerCapability } from './capabilities/customer.js';
 import { quoteCapability } from './capabilities/quote.js';
 import { shippingCapability } from './capabilities/shipping.js';
@@ -30,6 +32,10 @@ export interface SalesCompositionOptions {
   readonly clock?: Clock;
   /** (ADR-076) The signed store knowledge entries to put in the context; absent: none (as before). */
   readonly storeKnowledge?: StoreKnowledgeRead;
+  /** (ADR-078) The signed store graph: the build reads and the signed higher model in product reads; absent: none (as before). */
+  readonly storeGraph?: GraphSource;
+  /** (ADR-078) desk.opportunity.record@3 with these dependencies; absent: not registered (as before). */
+  readonly desk?: DeskOpportunityV2Deps;
 }
 
 export interface SalesComposition {
@@ -51,13 +57,19 @@ export function composeSales(options: SalesCompositionOptions): SalesComposition
   const store = new PostgresSalesStore(options.pool);
   const { customers, catalog, shipping, quotes } = options.domains;
   const capabilities = new CapabilityRegistry();
-  const [catalogSearch, productContext] = catalogCapabilities(catalog);
+  const graph = options.storeGraph ? graphReader(options.storeGraph) : null;
+  const [catalogSearch, productContext] = catalogCapabilities(catalog, graph ? { upgrades: (key) => signedUpgradeOf(graph(), key) } : {});
   capabilities.register(customerCapability(customers, store));
   capabilities.register(catalogSearch);
   capabilities.register(productContext);
   capabilities.register(shippingCapability(shipping, catalog));
   capabilities.registerWrite(workspaceCapability({ store, catalog, clock }));
   capabilities.registerWrite(quoteCapability({ store, quotes }));
+  if (options.storeGraph) {
+    capabilities.register(catalogBuildStepCapability(catalog, options.storeGraph));
+    capabilities.register(catalogReplacementsCapability(catalog, options.storeGraph));
+  }
+  if (options.desk) capabilities.registerWrite(deskOpportunityV3Capability(options.desk));
   return {
     store,
     capabilities,

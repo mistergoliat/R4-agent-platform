@@ -12,6 +12,7 @@ import {
   runFailureRecoveryOf,
   runStatusForTermination,
   runStepSchema,
+  isSingleActionDecision,
   type RunStepOrigin,
   type JsonValue,
   type RunFailureRecovery,
@@ -26,6 +27,7 @@ import {
   type DerivedSummaryContent,
   type Goal,
   type IdGenerator,
+  type InputContext,
   type JsonObject,
   type LeaseToken,
   type Observation,
@@ -157,6 +159,8 @@ export interface RecordStepCommand {
   readonly outcome: Exclude<RunStepOutcome, 'observed'>;
   readonly error?: { readonly code: string; readonly message: string } | null;
   readonly usage: { readonly inputTokens: number; readonly outputTokens: number };
+  /** Telemetry of the model call behind this step (latency, cached input tokens); null/absent without one. */
+  readonly modelCall?: { readonly latencyMs: number; readonly cachedInputTokens: number | null } | null;
   /** R4-C2: the snapshot of (run, iteration) the model call was made with. */
   readonly contextSnapshotId?: string | null;
   /** `platform` for a token-free step the kernel records itself (the turn-closing WAIT_FOR_INPUT); default `model`. */
@@ -437,6 +441,18 @@ export class ExecutionRuntime {
     return released;
   }
 
+  /**
+   * (ADR-079 D2) The context the task's latest input carried, verifying
+   * ownership first; null without one (or without the temporal persistence).
+   * Read only for an agent that declares a prepared read.
+   */
+  async latestInputContext(token: LeaseToken): Promise<InputContext | null> {
+    return this.#store.transaction(async (uow) => {
+      const { task } = await this.#owned(uow, token);
+      return (await uow.temporal?.latestInputContext(task.taskId)) ?? null;
+    });
+  }
+
   /** Loads the durable execution state, verifying ownership first. */
   async loadExecution(token: LeaseToken): Promise<DurableExecution> {
     return this.#store.transaction(async (uow) => {
@@ -464,7 +480,9 @@ export class ExecutionRuntime {
    * this task.
    */
   async recordStep(token: LeaseToken, command: RecordStepCommand): Promise<RunStep> {
-    if (command.outcome !== 'pending' && command.outcome !== 'recorded') {
+    // ADR-079: the platform may refuse an action it runs for a recorded decision (no budget, …) without ending the run.
+    const platformRefusal = command.outcome === 'refused' && command.origin === 'platform' && command.decision?.type === 'propose_action';
+    if (command.outcome !== 'pending' && command.outcome !== 'recorded' && !platformRefusal) {
       throw new PlatformError('validation', 'terminal_step_requires_finish', `a "${command.outcome}" step ends the run: record it with finishExecution`);
     }
     if (command.decision?.type === 'complete') {
@@ -742,7 +760,7 @@ export class ExecutionRuntime {
       throw new PlatformError('conflict', 'iteration_conflict', `expected iteration ${steps.length + 1}, got ${command.iteration}`);
     }
     const executesRead = command.decision?.type === 'read_capability' && command.outcome === 'pending';
-    const proposal = command.decision?.type === 'propose_action' && command.outcome === 'pending' ? command.decision : null;
+    const proposal = isSingleActionDecision(command.decision) && command.outcome === 'pending' ? command.decision : null;
     const step = parseOrThrow(runStepSchema, {
       stepId: this.#ids.next(),
       runId: run.runId,
@@ -758,6 +776,7 @@ export class ExecutionRuntime {
       proposalId: proposal ? this.#ids.next() : null,
       origin: command.origin ?? 'model',
       usage: { inputTokens: command.usage.inputTokens, outputTokens: command.usage.outputTokens },
+      modelCall: (command.origin ?? 'model') === 'platform' || !command.modelCall ? null : { latencyMs: command.modelCall.latencyMs, cachedInputTokens: command.modelCall.cachedInputTokens },
       correlationId: task.correlationId,
       createdAt: timestamp,
       completedAt: command.outcome === 'pending' ? null : timestamp,

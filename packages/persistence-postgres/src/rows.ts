@@ -147,6 +147,8 @@ export function agentDefinitionFromRow(row: Row): RegisteredAgentDefinition {
     evaluationProfile: (row.evaluation_profile as RegisteredAgentDefinition['evaluationProfile']) ?? null,
     contentHash: row.content_hash as string,
     registeredAt: iso(row.registered_at),
+    // ADR-079: present only for a definition that declares it.
+    ...(row.reply_first ? { replyFirst: row.reply_first } : {}),
   };
 }
 
@@ -222,6 +224,7 @@ export function stepFromRow(row: Row): RunStep {
     proposalId: (row.proposal_id as string | null) ?? null,
     origin: ((row.origin as string | undefined) ?? 'model') as RunStep['origin'],
     usage: { inputTokens: row.input_tokens as number, outputTokens: row.output_tokens as number },
+    modelCall: row.model_latency_ms == null ? null : { latencyMs: row.model_latency_ms as number, cachedInputTokens: (row.cached_input_tokens as number | null) ?? null },
     correlationId: row.correlation_id as string,
     createdAt: iso(row.created_at),
     completedAt: isoOrNull(row.completed_at),

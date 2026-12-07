@@ -79,6 +79,17 @@ export const SALES_WEB_DESK_ACTION_POLICY: ActionPolicyConfigurationInput = Obje
   },
 } satisfies ActionPolicyConfigurationInput);
 
+/** (ADR-081 N2) sales-web@28: the web desk policy plus channel.notice_address.set (the platform accepts only an address the contact wrote). */
+export const SALES_WEB_NOTICE_ACTION_POLICY: ActionPolicyConfigurationInput = Object.freeze({
+  policyId: 'sales-web-quote-policy',
+  version: 3,
+  riskClasses: DEFAULT_ACTION_POLICY.riskClasses,
+  capabilities: {
+    ...SALES_WEB_DESK_ACTION_POLICY.capabilities,
+    'channel.notice_address.set': { autonomy: 'allow' },
+  },
+} satisfies ActionPolicyConfigurationInput);
+
 /** (ADR-062 O1) sales-production@27: the autonomous policy @26 runs plus desk.opportunity.record. */
 export const SALES_PRODUCTION_DESK_ACTION_POLICY: ActionPolicyConfigurationInput = Object.freeze({
   policyId: 'sales-production-desk-policy',
@@ -106,7 +117,7 @@ export const SALES_META_DESK_ACTION_POLICY: ActionPolicyConfigurationInput = Obj
  * autonomous action policy): @5 (quote.create@3, model-attested request), @6 (R4-J3E-B: quote.create@4,
  * customer confirmation read from the conversation) and @7 (R4-J3E-C1: quote.create@5, the exact Sales-rendered offer).
  */
-export const SALES_AUTONOMOUS_QUOTE_PROFILES: ReadonlySet<string> = new Set(['sales-production@5', 'sales-production@6', 'sales-production@7', 'sales-production@8', 'sales-production@12', 'sales-production@14', 'sales-production@15', 'sales-production@16', 'sales-production@17', 'sales-production@18', 'sales-production@19', 'sales-production@20', 'sales-production@21', 'sales-production@22', 'sales-production@23', 'sales-production@24', 'sales-production@25', 'sales-production@26', 'sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31', 'sales-web@19', 'sales-web@20', 'sales-web@21', 'sales-web@22', 'sales-web@23', 'sales-web@24', 'sales-web@25', 'sales-web@26']);
+export const SALES_AUTONOMOUS_QUOTE_PROFILES: ReadonlySet<string> = new Set(['sales-production@5', 'sales-production@6', 'sales-production@7', 'sales-production@8', 'sales-production@12', 'sales-production@14', 'sales-production@15', 'sales-production@16', 'sales-production@17', 'sales-production@18', 'sales-production@19', 'sales-production@20', 'sales-production@21', 'sales-production@22', 'sales-production@23', 'sales-production@24', 'sales-production@25', 'sales-production@26', 'sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31', 'sales-production@32', 'sales-web@19', 'sales-web@20', 'sales-web@21', 'sales-web@22', 'sales-web@23', 'sales-web@24', 'sales-web@25', 'sales-web@26', 'sales-web@27', 'sales-web@28']);
 
 export function isAutonomousQuoteProfile(profile: ProductionProfile): boolean {
   return SALES_AUTONOMOUS_QUOTE_PROFILES.has(profileLabel(profile));

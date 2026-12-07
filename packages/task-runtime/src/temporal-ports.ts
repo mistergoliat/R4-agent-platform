@@ -1,4 +1,4 @@
-import type { ActionExecution, ApprovalRequest, Goal, Handoff, HumanRequest, RunStep, Schedule, ScheduleToken, TaskWait, TemporalEvent, WaitResolution } from '@r4/contracts';
+import type { ActionExecution, ApprovalRequest, Goal, Handoff, HumanRequest, InputContext, RunStep, Schedule, ScheduleToken, TaskWait, TemporalEvent, WaitResolution } from '@r4/contracts';
 import type { ServedAgents } from './ports.js';
 
 /** A task's deferred terminal status (`task_terminal_intents`). */
@@ -114,7 +114,9 @@ export interface TemporalPersistence {
    * zero where nothing delivers output). Callers hold the task row lock, which delivery claims also take.
    */
   idleActivity(taskId: string): Promise<{ readonly latestInputAt: string | null; readonly unsettledActions: number; readonly openDeliveries: number }>;
-  insertInput(input: { inputId: string; taskId: string; sourceRef: string; externalKey: string; requestHash: string; memoryEntryId: string; actorKind: string; actorRef: string; receivedAt: string; correlationId: string }): Promise<void>;
+  insertInput(input: { inputId: string; taskId: string; sourceRef: string; externalKey: string; requestHash: string; memoryEntryId: string; actorKind: string; actorRef: string; receivedAt: string; correlationId: string; context?: InputContext }): Promise<void>;
+  /** (ADR-079 D2) The context the task's latest input carried (null: none, or no input). */
+  latestInputContext(taskId: string): Promise<InputContext | null>;
   /**
    * Whether the task has an input whose memory entry the given snapshot never evaluated. It decides waking, where
    * evaluated is the right question: a wake for an excluded input would recompile, exclude it and wake again.

@@ -49,7 +49,17 @@ export type Invariant =
   /** (ADR-076) Consultations the agent opened in the conversation. */
   | { readonly kind: 'consultations'; readonly equals: number }
   /** (ADR-076) Every compiled context of the conversation carried the signed store knowledge, in the agent section. */
-  | { readonly kind: 'knowledge_in_every_context' };
+  | { readonly kind: 'knowledge_in_every_context' }
+  /** (ADR-078) Handoffs the agent requested in the conversation. */
+  | { readonly kind: 'handoffs'; readonly equals: number }
+  /** (ADR-078) Desk records sent with this trigger and topic (null = no topic key), exactly `equals` of them; `version` is checked on each. */
+  | { readonly kind: 'desk_records'; readonly trigger: string; readonly topic: string | null; readonly equals: number; readonly version?: number }
+  /** (ADR-078) Agent replies whose text matches the pattern (case-insensitive), exactly `equals` of them. */
+  | { readonly kind: 'responses_matching'; readonly pattern: string; readonly equals: number }
+  /** (ADR-078) Every product read of `productKey` carried derived.signedUpgrade = `upgrade` (null = none); at least one read. */
+  | { readonly kind: 'signed_upgrade_observed'; readonly productKey: string; readonly upgrade: string | null }
+  /** (ADR-078) Every catalog.build_step asked with budgetMaxClp = `budget`, and every option it returned fits in it. */
+  | { readonly kind: 'build_within_budget'; readonly budget: number };
 
 export interface InvariantResult {
   readonly invariant: Invariant;
@@ -179,6 +189,34 @@ function check(invariant: Invariant, state: ConversationState): { passed: boolea
     case 'consultations': {
       const n = state.temporal.humans.filter((h) => h.kind === 'consultation').length;
       return result(n === invariant.equals, `${n} consultation(s)`);
+    }
+    case 'handoffs': {
+      const n = state.temporal.humans.filter((h) => h.kind === 'handoff').length;
+      return result(n === invariant.equals, `${n} handoff(s)`);
+    }
+    case 'desk_records': {
+      const matching = state.deskRecords.filter((r) => {
+        const c = (r.classification ?? {}) as Record<string, unknown>;
+        return r.trigger === invariant.trigger && (invariant.topic === null ? !('topic' in c) : c.topic === invariant.topic);
+      });
+      const versions = invariant.version === undefined || matching.every((r) => r.version === invariant.version);
+      return result(matching.length === invariant.equals && versions, `${matching.length} of ${state.deskRecords.length} desk record(s) match (versions ${state.deskRecords.map((r) => String(r.version)).join(',') || 'none'})`);
+    }
+    case 'responses_matching': {
+      const pattern = new RegExp(invariant.pattern, 'i');
+      const n = responses.filter((r) => pattern.test(r.text)).length;
+      return result(n === invariant.equals, `${n} of ${responses.length} response(s) match /${invariant.pattern}/`);
+    }
+    case 'signed_upgrade_observed': {
+      const found = reads.filter((o) => o.source.capabilityId === CAPABILITY_IDS.productContext && o.outcome === 'succeeded' && (o.payload as { productKey?: string } | null)?.productKey === invariant.productKey);
+      const upgrades = found.map((o) => (o.payload as { derived?: { signedUpgrade?: { productKey: string } } }).derived?.signedUpgrade?.productKey ?? null);
+      return result(found.length > 0 && upgrades.every((u) => u === invariant.upgrade), `${found.length} read(s) of ${invariant.productKey}, signedUpgrade ${JSON.stringify(upgrades)}`);
+    }
+    case 'build_within_budget': {
+      const asked = steps.flatMap((s) => (s.decision?.type === 'read_capability' && s.decision.capabilityId === 'catalog.build_step' ? [(s.decision.arguments as { budgetMaxClp?: number }).budgetMaxClp] : []));
+      const outputs = reads.filter((o) => o.source.capabilityId === 'catalog.build_step' && o.outcome === 'succeeded').map((o) => o.payload as { options: { totalClp: number }[]; selectedTotalClp: number });
+      const over = outputs.flatMap((p) => p.options.filter((x) => p.selectedTotalClp + x.totalClp > invariant.budget));
+      return result(asked.length > 0 && asked.every((b) => b === invariant.budget) && outputs.length > 0 && over.length === 0, `budgets asked ${JSON.stringify(asked)}, ${outputs.length} build step(s), ${over.length} option(s) over ${invariant.budget}`);
     }
     case 'knowledge_in_every_context': {
       const contexts = state.runs.flatMap((r) => r.contexts);

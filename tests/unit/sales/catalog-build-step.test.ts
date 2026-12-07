@@ -163,3 +163,21 @@ describe('catalog.build_step', () => {
     expect(unitKg('Par Discos Olímpicos 45 lb')).toBeCloseTo(40.8, 1);
   });
 });
+
+describe('catalog.build_step and the signed higher model (ADR-078)', () => {
+  it('an up relation (either side) never counts as a fit: a bar whose only relation is up to a rack still sees every rack', async () => {
+    const withUp = { ...graph, view: { ...graph.view, P13: { 'up:a': ['P2'] }, P2: { ...graph.view.P2, 'up:b': ['P13'] } } };
+    const upFile = join(mkdtempSync(join(tmpdir(), 'build-step-up-')), 'graph.json');
+    writeFileSync(upFile, JSON.stringify(withUp));
+    const up = catalogBuildStepCapability(catalog, upFile);
+    const out = await up.handler(up.input.parse({ step: 'rack', selected: [{ productKey: 'P13', quantity: 1 }], budgetMaxClp: 5_000_000 }), { signal: new AbortController().signal, execution: { correlationId: 'c', taskId: 't' } } as never);
+    expect(out.options.map((o) => o.productKey)).toEqual(['P1', 'P2']);
+    // The same pair as a fit relation does constrain: the guard is about up only.
+    const asFit = { ...graph, view: { ...graph.view, P13: { 'rb:b': ['P2'] } } };
+    const fitFile = join(mkdtempSync(join(tmpdir(), 'build-step-fit-')), 'graph.json');
+    writeFileSync(fitFile, JSON.stringify(asFit));
+    const fit = catalogBuildStepCapability(catalog, fitFile);
+    const constrained = await fit.handler(fit.input.parse({ step: 'rack', selected: [{ productKey: 'P13', quantity: 1 }], budgetMaxClp: 5_000_000 }), { signal: new AbortController().signal, execution: { correlationId: 'c', taskId: 't' } } as never);
+    expect(constrained.options.map((o) => o.productKey)).toEqual(['P2']);
+  });
+});

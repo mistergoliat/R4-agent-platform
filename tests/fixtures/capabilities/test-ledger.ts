@@ -160,6 +160,8 @@ export interface TestLedgerCapabilityOptions {
   readonly requiredScopes?: string[];
   readonly timeoutMs?: number;
   readonly faults?: TestLedgerFaults;
+  /** (ADR-079 D3) Output fields a later action of a sequence may reference. */
+  readonly referenceableOutputFields?: string[];
   /** Counts handler calls (all attempts, including replays). */
   readonly calls?: { execute: number; reconcile: number; keys: string[]; contexts: WriteHandlerContext[] };
 }
@@ -183,6 +185,7 @@ export function testLedgerCapability(pool: Pool, options: TestLedgerCapabilityOp
       timeoutMs: options.timeoutMs ?? 2_000,
       freshnessTtlMs: null,
       auditLevel: 'full',
+      ...(options.referenceableOutputFields ? { referenceableOutputFields: options.referenceableOutputFields } : {}),
     },
     recovery: options.recovery ?? 'idempotent_replay',
     input: setTestRecordInput,

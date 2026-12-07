@@ -8,7 +8,7 @@ import { SALES_DOMAINS, SALES_PRODUCTION_PROFILE } from './profile.js';
 import { SALES_PRODUCTION_PROFILE_V2_CANDIDATE } from './profile-v2.js';
 import { SALES_PRODUCTION_PROFILE_V3 } from './profile-v3.js';
 import { SALES_PRODUCTION_PROFILE_V4 } from './profile-v4.js';
-import { SALES_META_DESK_ACTION_POLICY, SALES_PRODUCTION_AUTONOMOUS_ACTION_POLICY, SALES_PRODUCTION_DESK_ACTION_POLICY, SALES_PRODUCTION_PROFILE_V5, SALES_WEB_DESK_ACTION_POLICY, SALES_WEB_QUOTE_ACTION_POLICY, salesProductionActionPolicy } from './profile-v5.js';
+import { SALES_META_DESK_ACTION_POLICY, SALES_PRODUCTION_AUTONOMOUS_ACTION_POLICY, SALES_PRODUCTION_DESK_ACTION_POLICY, SALES_PRODUCTION_PROFILE_V5, SALES_WEB_DESK_ACTION_POLICY, SALES_WEB_NOTICE_ACTION_POLICY, SALES_WEB_QUOTE_ACTION_POLICY, salesProductionActionPolicy } from './profile-v5.js';
 import { SALES_PRODUCTION_PROFILE_V6 } from './profile-v6.js';
 import { SALES_PRODUCTION_PROFILE_V7 } from './profile-v7.js';
 import { SALES_PRODUCTION_V15_ACTION_POLICY, isCheckoutLaneProfile } from './profile-v15.js';
@@ -86,9 +86,11 @@ export function salesActionPolicyFor(profile: ProductionProfile): ActionPolicyCo
   // (ADR-057 C4) The web quote profile (a string, not an import: profile-web imports this pack's earlier profiles).
   if (['sales-web@19', 'sales-web@20'].includes(profileLabel(profile))) return SALES_WEB_QUOTE_ACTION_POLICY;
   // (ADR-062 O1) sales-web@21 also records opportunities in the sales desk.
-  if (['sales-web@21', 'sales-web@22', 'sales-web@23', 'sales-web@24', 'sales-web@25', 'sales-web@26'].includes(profileLabel(profile))) return SALES_WEB_DESK_ACTION_POLICY;
+  if (['sales-web@21', 'sales-web@22', 'sales-web@23', 'sales-web@24', 'sales-web@25', 'sales-web@26', 'sales-web@27'].includes(profileLabel(profile))) return SALES_WEB_DESK_ACTION_POLICY;
+  // (ADR-081 N2) sales-web@28 also records the contact's notice address.
+  if (profileLabel(profile) === 'sales-web@28') return SALES_WEB_NOTICE_ACTION_POLICY;
   // (ADR-062 O1, all channels) The WhatsApp lane @27 and the Meta v2 profiles also record opportunities.
-  if (['sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31'].includes(profileLabel(profile))) return SALES_PRODUCTION_DESK_ACTION_POLICY;
+  if (['sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31', 'sales-production@32'].includes(profileLabel(profile))) return SALES_PRODUCTION_DESK_ACTION_POLICY;
   if (['sales-instagram@2', 'sales-facebook@2', 'sales-instagram@3', 'sales-instagram@4', 'sales-facebook@3', 'sales-facebook@4'].includes(profileLabel(profile))) return SALES_META_DESK_ACTION_POLICY;
   return isCustomerIdentityProfile(profile) ? SALES_PRODUCTION_V8_ACTION_POLICY : salesProductionActionPolicy(profile);
 }
@@ -176,6 +178,8 @@ export const SALES_PRODUCTION_AGENT_VERSIONS: Readonly<Record<string, SalesAgent
   'sales-production@30': 30,
   // (ADR-076, signed store knowledge) @31 = @30 pinned to definition v31 (v30 plus the signed store knowledge rule) and composed with the knowledge; @30 stays the rollback.
   'sales-production@31': 31,
+  // (ADR-078 N3) @32 = @31 plus the build reads over the signed graph, the signed higher model and desk.opportunity.record@3, pinned to definition v32; @31 stays the rollback.
+  'sales-production@32': 32,
   // (R4 Checkout integration) The E3 checkout sandbox lane profile: a lane profile only.
   'sales-production@15': 15,
 });

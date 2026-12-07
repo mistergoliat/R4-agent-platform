@@ -22,6 +22,9 @@ export interface RunStepTrace {
   readonly capabilityId: string | null;
   readonly inputTokens: number;
   readonly outputTokens: number;
+  /** (ADR-080 D5) The model call's own latency and the input tokens the provider served from its cache; null for platform steps and steps before migration 0036. */
+  readonly modelLatencyMs: number | null;
+  readonly cachedInputTokens: number | null;
   readonly createdAt: string;
   readonly completedAt: string | null;
   /** createdAt − (previous step's completedAt, or the run's startedAt for the first step): context + model call for model steps. */
@@ -124,7 +127,7 @@ export class PostgresConsoleReads {
         this.#pool,
         `select step_id, iteration, origin, outcome, error_code, decision_type,
                 case when decision_type in ('read_capability', 'propose_action') then decision->>'capabilityId' end as capability_id,
-                input_tokens, output_tokens, created_at, completed_at
+                input_tokens, output_tokens, model_latency_ms, cached_input_tokens, created_at, completed_at
            from agent_run_steps where run_id = $1 order by iteration limit 500`,
         [runId],
       )
@@ -135,6 +138,7 @@ export class PostgresConsoleReads {
         stepId: r.step_id as string, iteration: r.iteration as number, origin: r.origin as RunStepTrace['origin'], outcome: r.outcome as RunStepTrace['outcome'],
         errorCode: (r.error_code as string | null) ?? null, decisionType: (r.decision_type as string | null) ?? null, capabilityId: (r.capability_id as string | null) ?? null,
         inputTokens: r.input_tokens as number, outputTokens: r.output_tokens as number,
+        modelLatencyMs: (r.model_latency_ms as number | null) ?? null, cachedInputTokens: (r.cached_input_tokens as number | null) ?? null,
         createdAt: iso(r.created_at), completedAt: r.completed_at == null ? null : iso(r.completed_at),
         decideMs: ms(previousEnd, r.created_at), executeMs: ms(r.created_at, r.completed_at),
       };

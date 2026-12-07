@@ -1,5 +1,5 @@
 -- ADR-070 D3: the Sales pack's append-only tables accept the Core retention redaction
--- (public.r4_retention_redacts, Core migration 0035) on their customer-content columns only.
+-- (public.r4_retention_redacts, Core migration 0039) on their customer-content columns only.
 -- Ids, keys, hashes, versions, outcomes, measurements and times never change; DELETE stays refused.
 create or replace function sales.forbid_mutation() returns trigger language plpgsql as $$
 begin

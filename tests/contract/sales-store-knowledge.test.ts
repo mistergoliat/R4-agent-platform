@@ -93,8 +93,8 @@ const cases: readonly { next: ProductionProfile; prev: ProductionProfile; label:
   { next: SALES_FACEBOOK_PROFILE_V4, prev: SALES_FACEBOOK_PROFILE_V3, label: 'sales-facebook@4', prevLabel: 'sales-facebook@3', agent: { agentId: 'sales-facebook', version: 4 }, prevDef: () => loadSalesMetaAgentDefinition('sales-facebook', 3), nextDef: () => loadSalesMetaAgentDefinition('sales-facebook', 4) },
 ];
 
-it('exactly one knowledge profile per Sales channel (web, WhatsApp lane, Instagram, Facebook)', () => {
-  expect([...SALES_STORE_KNOWLEDGE_PROFILES].sort()).toEqual(['sales-facebook@4', 'sales-instagram@4', 'sales-production@31', 'sales-web@26']);
+it('the knowledge profiles: one per Sales channel, plus their ADR-078 successors (sales-production@32, sales-web@27)', () => {
+  expect([...SALES_STORE_KNOWLEDGE_PROFILES].sort()).toEqual(['sales-facebook@4', 'sales-instagram@4', 'sales-production@31', 'sales-production@32', 'sales-web@26', 'sales-web@27', 'sales-web@28']);
 });
 
 describe.each(cases)('$label: $prevLabel with the signed store knowledge', ({ next, prev, label, prevLabel, agent, prevDef, nextDef }) => {
@@ -162,6 +162,6 @@ describe('sales-production@31: the lane successor of @30', () => {
   it('lane only, never a production profile; first in the cohort lanes', () => {
     expect(() => selectedSalesProductionProfile(env('sales-production@31').config)).toThrow(/not a Sales production profile/);
     expect(selectedSalesProductionProfile(env('sales-production@31').config, { lane: true })).toBe(SALES_PRODUCTION_PROFILE_V31);
-    expect(SALES_COHORT_LANE_PROFILES[0]).toBe('sales-production@31');
+    expect(SALES_COHORT_LANE_PROFILES.slice(0, 2)).toEqual(['sales-production@32', 'sales-production@31']);
   });
 });

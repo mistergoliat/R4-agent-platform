@@ -73,6 +73,12 @@ export type PreparedContext =
   /** What the context policy requires does not fit its budget: no model call is possible. */
   | { readonly kind: 'budget_exhausted'; readonly limit: number; readonly required: number };
 
+/** What one model call took: its latency and the input tokens the provider served from its cache (null = not reported). */
+export interface ModelCallTelemetry {
+  readonly latencyMs: number;
+  readonly cachedInputTokens: number | null;
+}
+
 export interface StepRecord {
   readonly runId: string;
   readonly iteration: number;
@@ -80,9 +86,14 @@ export interface StepRecord {
   readonly outcome: 'pending' | 'recorded' | 'refused' | 'invalid' | 'model_failed';
   readonly error: { readonly code: string; readonly message: string } | null;
   readonly usage: { readonly inputTokens: number; readonly outputTokens: number };
-  /** The ContextSnapshot the step's model call was made with (always set by the kernel). */
+  /** Telemetry of the model call behind this step (latency, cached input tokens); null/absent without one. */
+  readonly modelCall?: ModelCallTelemetry | null;
+  /** The ContextSnapshot the step's model call was made with (always set by the kernel); ADR-079: for a platform step, the one of the call that drafted it. */
   readonly contextSnapshotId?: string | null;
-  /** `platform` for a token-free step the kernel records itself (the turn-closing WAIT_FOR_INPUT); default `model`. */
+  /**
+   * `platform` for a token-free step the kernel records itself (the turn-closing WAIT_FOR_INPUT; ADR-079: an action or a
+   * reply it performs for a recorded decision); default `model`.
+   */
   readonly origin?: 'model' | 'platform';
   /**
    * (R4-J1E-R2.2) For the turn-closing wait: the snapshot of the model call

@@ -44,11 +44,11 @@ export const STABLE_CONTEXT_PREAMBLE =
 
 /** 'cache' layout split in two: the stable sections (system) and the rest of the document (user), in RENDER_SECTION_ORDER. */
 function splitStable(context: CompiledContext): { stable: string | null; rest: string } {
-  const pick = (names: readonly ContextSection[]) => Object.fromEntries(names.flatMap((name) => {
+  const pick = (names: readonly ContextSection[], render: (item: CompiledContextItem) => Record<string, unknown> = renderItem) => Object.fromEntries(names.flatMap((name) => {
     const items = context.sections[name] ?? [];
-    return items.length > 0 ? [[name, items.map(renderItem)]] : [];
+    return items.length > 0 ? [[name, items.map(render)]] : [];
   }));
-  const stableSections = pick(STABLE_CONTEXT_SECTIONS);
+  const stableSections = pick(STABLE_CONTEXT_SECTIONS, renderStableItem);
   const stable = Object.keys(stableSections).length > 0 ? JSON.stringify({ schemaVersion: context.schemaVersion, sections: stableSections }) : null;
   const document = {
     schemaVersion: context.schemaVersion,
@@ -122,6 +122,16 @@ export function renderContext(context: CompiledContext, order: RenderOrder = 'co
     iteration: context.scope.iteration,
   };
   return `Structured context (compiled by the platform; authority and freshness per item). Decide the next step.\n${JSON.stringify(document)}`;
+}
+
+/**
+ * (2026-12-04, harness latency audit) A stable item without its createdAt. The definition, knowledge and capability
+ * items take the task's creation time, so with it the system prefix differed between conversations and the provider
+ * cache served it only from the second call of each one. The snapshot keeps the field; only this rendering drops it.
+ */
+function renderStableItem(item: CompiledContextItem): Record<string, unknown> {
+  const { createdAt: _perTask, ...rendered } = renderItem(item);
+  return rendered;
 }
 
 function renderItem(item: CompiledContextItem): Record<string, unknown> {

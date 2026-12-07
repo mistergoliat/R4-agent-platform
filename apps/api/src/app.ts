@@ -1,4 +1,4 @@
-import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   PlatformError,
@@ -16,7 +16,7 @@ import {
 import type { AgentRegistry } from '@r4/agent-registry';
 import type { TaskRuntime, TemporalRuntime } from '@r4/task-runtime';
 import type { ProductionOperator } from '@r4/live-ops';
-import { ARTIFACT_PROPOSAL_STATES, INCIDENT_SIGNATURE, type PostgresAgentDrafts, type PostgresArtifactFacts, type PostgresArtifacts, type PostgresConsoleReads, type PostgresContactLinks, type PostgresFeedback, type PostgresIncidents, type PostgresTranscripts, type PostgresInsights, type PostgresKnowledge } from '@r4/persistence-postgres';
+import { ARTIFACT_PROPOSAL_STATES, INCIDENT_SIGNATURE, type PostgresAgentDrafts, type PostgresArtifactFacts, type PostgresArtifacts, type PostgresConsoleReads, type PostgresContactLinks, type PostgresContactStore, type PostgresFeedback, type PostgresIncidents, type PostgresTranscripts, type PostgresInsights, type PostgresKnowledge } from '@r4/persistence-postgres';
 import { resolveCorrelationId, runWithCorrelation } from '@r4/observability';
 import { toErrorResponse } from './errors.js';
 import { unauthenticatedPrincipalResolver, type PrincipalResolver } from './principal.js';
@@ -52,6 +52,8 @@ export interface AppDependencies {
   readonly incidents?: PostgresIncidents;
   /** (ADR-067) Contact satisfaction ratings (read). */
   readonly feedback?: PostgresFeedback;
+  /** (ADR-055) What the contact gate decided: every message on the platform's own initiative (read). */
+  readonly contact?: Pick<PostgresContactStore, 'decisions'>;
   /** (ADR-053 F2) Links between contacts (the person) and the seller's or console's link/revoke. */
   readonly contactLinks?: PostgresContactLinks;
   /** (ADR-069) Session (call) transcripts (read). */
@@ -66,9 +68,27 @@ export interface AppDependencies {
   readonly artifacts?: PostgresArtifacts;
   /** (ADR-058 D10) Facts a person answered for an artifact kind (read; signed operator writes with artifact.curate). */
   readonly facts?: PostgresArtifactFacts;
+  /** ADR-080: the conversation reads of the QA database (read-only, never mixed with production). Absent = no /v1/qa/ routes. */
+  readonly qa?: QaReads;
   /** ADR-050: 'disabled' refuses unauthenticated callers on POST /v1/tasks and /v1/tasks/:id/inputs. Default 'enabled'. */
   readonly anonymousWrites?: 'enabled' | 'disabled';
 }
+
+/**
+ * ADR-080 D2: the six reads of one conversation, on the QA database. Each mirrors its production route and uses the
+ * same read classes; nothing here writes.
+ */
+export interface QaReads {
+  conversations(limit?: number): Promise<unknown>;
+  task(taskId: string): Promise<object>;
+  thread(taskId: string, after?: string): Promise<object>;
+  outboundForTask(taskId: string): Promise<unknown>;
+  run(runId: string): Promise<object>;
+  runSteps(runId: string): Promise<object>;
+}
+
+/** ADR-080 D2: the header (and body field) that marks every QA answer. */
+export const ENVIRONMENT_HEADER = 'r4-environment';
 
 /** (ADR-049 Phase 2) Local days of the activity read. */
 export const CONSOLE_TIME_ZONE = 'America/Santiago';
@@ -220,6 +240,26 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
       human(request);
     };
     const executionParams = z.strictObject({ id: uuidSchema });
+
+    if (deps.qa) {
+      // ADR-080: QA conversations, read-only, behind the same guard as their production pair. Every answer is marked qa.
+      const qa = deps.qa;
+      const qaThreadQuery = z.strictObject({ after: z.string().min(1).max(200).optional() });
+      const qaListQuery = z.strictObject({ limit: z.coerce.number().int().min(1).max(500).optional() });
+      const qaRead = (request: FastifyRequest, reply: FastifyReply, read: () => Promise<object>) =>
+        inContext(request, async () => {
+          reader(request);
+          const body = await read();
+          void reply.header(ENVIRONMENT_HEADER, 'qa');
+          return { ...body, environment: 'qa' };
+        });
+      app.get('/v1/qa/conversations', (request, reply) => qaRead(request, reply, async () => ({ conversations: await qa.conversations(parse(qaListQuery, request.query, 'query').limit) })));
+      app.get('/v1/qa/tasks/:id', (request, reply) => qaRead(request, reply, () => qa.task(parse(taskParams, request.params, 'path').id)));
+      app.get('/v1/qa/tasks/:id/thread', (request, reply) => qaRead(request, reply, () => qa.thread(parse(taskParams, request.params, 'path').id, parse(qaThreadQuery, request.query, 'query').after)));
+      app.get('/v1/qa/tasks/:id/outbound', (request, reply) => qaRead(request, reply, async () => ({ outbound: await qa.outboundForTask(parse(taskParams, request.params, 'path').id) })));
+      app.get('/v1/qa/runs/:id', (request, reply) => qaRead(request, reply, () => qa.run(parse(runParams, request.params, 'path').id)));
+      app.get('/v1/qa/runs/:id/steps', (request, reply) => qaRead(request, reply, () => qa.runSteps(parse(runParams, request.params, 'path').id)));
+    }
     const responseKeyBody = z.strictObject({ responseKey: z.string().min(1).max(256) });
 
     // Canonical inbound input (any channel adapter): the caller is the resolved principal.
@@ -387,6 +427,19 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
         inContext(request, async () => {
           reader(request);
           return feedback.summary(parse(feedbackQuery, request.query, 'query').days);
+        }),
+      );
+    }
+
+    if (deps.contact) {
+      // ADR-055: the contact gate's decisions (service reader or operator). No contact key or address; the text is the
+      // platform's or the pack's own message, returned as data.
+      const contact = deps.contact;
+      const decisionsQuery = z.strictObject({ days: z.coerce.number().int().min(1).max(31).default(7) });
+      app.get('/v1/contact/decisions', (request) =>
+        inContext(request, async () => {
+          reader(request);
+          return contact.decisions(parse(decisionsQuery, request.query, 'query').days);
         }),
       );
     }

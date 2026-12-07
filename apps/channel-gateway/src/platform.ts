@@ -4,10 +4,11 @@ import type { Logger } from 'pino';
 import { PlatformError, systemClock, uuidV7Generator, type Clock, type IdGenerator } from '@r4/contracts';
 import { AgentRegistry } from '@r4/agent-registry';
 import { createLogger } from '@r4/observability';
-import { PostgresAgentDefinitionStore, PostgresContactLinks, PostgresContactStore, PostgresExecutionStore, PostgresProductionStore, PostgresRetention, PostgresTaskRuntimeStore, PostgresTranscripts, PostgresWorkerPresenceStore, checkDatabaseReadiness, coreSchemaHead, createPool, migrationStatus, type Pool, type RetentionPack } from '@r4/persistence-postgres';
+import { PostgresAgentDefinitionStore, PostgresContactLinks, PostgresContactStore, PostgresReplyNotices, PostgresExecutionStore, PostgresProductionStore, PostgresRetention, PostgresTaskRuntimeStore, PostgresTranscripts, PostgresWorkerPresenceStore, checkDatabaseReadiness, coreSchemaHead, createPool, migrationStatus, type Pool, type RetentionPack } from '@r4/persistence-postgres';
 import {
   AutonomyControls,
   CaseIdleCloser,
+  ReplyNoticeSweep,
   ChannelIngress,
   ContactSweep,
   DeliveryDispatcher,
@@ -24,6 +25,7 @@ import {
   type ConversationTaskFactory,
   type InboundChannelAdapter,
   type OutboundChannelAdapter,
+  type ReplyNotifier,
   type ProductionConfig,
   type ProductionProfile,
   type ProductionSecrets,
@@ -65,6 +67,8 @@ export interface GatewayBindings {
   readonly bridge?: { readonly pattern?: RegExp };
   /** (ADR-070) The pack's own tables the conversation-retention job anonymizes with Core's (absent: Core tables only). */
   readonly retention?: RetentionPack;
+  /** (ADR-081 D3) The channel's «someone replied» notifier (absent: no notice is ever sent). */
+  readonly replyNotice?: { readonly notifier: ReplyNotifier };
 }
 
 export interface GatewayOverrides {
@@ -97,6 +101,8 @@ export interface GatewayPlatform {
 const MAX_WEBHOOK_BYTES = 1024 * 1024;
 /** Pacing of the idle-case sweep only: which cases are idle is decided on the database temporal clock. */
 const IDLE_SWEEP_MS = 60_000;
+/** (ADR-081 D3) How often contacts due a «someone replied» notice are looked for. */
+const REPLY_NOTICE_SWEEP_MS = 30_000;
 /** (ADR-069 D4) Pacing of the session-transcript purge: retention is in days, an hourly pass keeps it to the hour. */
 const TRANSCRIPT_PURGE_MS = 3_600_000;
 /** (ADR-070 D4) The conversation-retention job runs at start and then daily (retention is in months). */
@@ -175,6 +181,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
     });
     const workingSignals = config.workingSignal ? new WorkingSignals({ adapters: bindings.outbound, store, logger }) : null;
     const idleClose = production.caseIdleCloseHours ? new CaseIdleCloser({ store, temporal, channel: profile.channel.id, idleForMs: production.caseIdleCloseHours * 3_600_000, logger }) : null;
+    const replyNotice = bindings.replyNotice ? new ReplyNoticeSweep({ store: new PostgresReplyNotices(pool), notifier: bindings.replyNotice.notifier, channel: profile.channel.id, logger }) : null;
     // The pack's own contact (opt-out words and its source) needs R4_PROD_CONTACT_MODE; observed sources do not.
     const mainContact = production.contactMode && bindings.contact ? { ...bindings.contact, mode: production.contactMode } : null;
     const contacts = mainContact || bindings.contactObserved ? new PostgresContactStore(pool) : null;
@@ -228,6 +235,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
           caseIdleCloseHours: production.caseIdleCloseHours ?? null,
           retention: config.retention?.mode ?? 'off',
           contact: mainContact ? mainContact.mode : null,
+          replyNotice: replyNotice !== null,
           inspection: inspection ? { id: inspection.inspector.id, version: inspection.inspector.version, mode: inspection.mode, degradedReason: inspection.degradedReason } : null,
         },
       };
@@ -273,6 +281,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
     let contactTimer: NodeJS.Timeout | null = null;
     let purgeTimer: NodeJS.Timeout | null = null;
     let retentionTimer: NodeJS.Timeout | null = null;
+    let noticeTimer: NodeJS.Timeout | null = null;
     let started = false;
     return {
       app, pool, ingress, delivery, controls, logger, inspection, workingSignals, idleClose, contact,
@@ -328,6 +337,16 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
           sweep();
           retentionTimer = setInterval(sweep, RETENTION_SWEEP_MS);
         }
+        if (replyNotice) {
+          let notifying = false;
+          noticeTimer = setInterval(() => {
+            if (notifying) return;
+            notifying = true;
+            replyNotice.sweep()
+              .catch((error: unknown) => logger.warn({ err: error instanceof Error ? error.message : String(error) }, 'reply notice sweep failed'))
+              .finally(() => (notifying = false));
+          }, REPLY_NOTICE_SWEEP_MS);
+        }
       },
       async close() {
         if (resumeTimer) clearInterval(resumeTimer);
@@ -335,6 +354,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
         if (contactTimer) clearInterval(contactTimer);
         if (purgeTimer) clearInterval(purgeTimer);
         if (retentionTimer) clearInterval(retentionTimer);
+        if (noticeTimer) clearInterval(noticeTimer);
         if (signalTimer) clearInterval(signalTimer);
         if (started && config.dispatch) await dispatcher.stop();
         await inspection?.stop();

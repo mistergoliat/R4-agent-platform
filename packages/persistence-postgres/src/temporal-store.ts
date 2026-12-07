@@ -6,6 +6,7 @@ import {
   type ApprovalRequest,
   type Handoff,
   type HumanRequest,
+  type InputContext,
   type Schedule,
   type ScheduleToken,
   type TaskWait,
@@ -193,10 +194,17 @@ export class PostgresTemporalPersistence implements TemporalPersistence {
   }
 
   async insertInput(i: Parameters<TemporalPersistence['insertInput']>[0]): Promise<void> {
+    // ADR-079 D2: `context` is written only by an input that carries one; every other input is inserted as before.
+    const context = i.context === undefined ? [] : [JSON.stringify(i.context)];
     await this.client.query(
-      'insert into task_inputs (input_id, task_id, external_key, source_ref, actor_kind, actor_ref, request_hash, memory_entry_id, received_at, correlation_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
-      [i.inputId, i.taskId, i.externalKey, i.sourceRef, i.actorKind, i.actorRef, i.requestHash, i.memoryEntryId, i.receivedAt, i.correlationId],
+      `insert into task_inputs (input_id, task_id, external_key, source_ref, actor_kind, actor_ref, request_hash, memory_entry_id, received_at, correlation_id${context.length ? ', context' : ''}) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10${context.length ? ', $11::jsonb' : ''})`,
+      [i.inputId, i.taskId, i.externalKey, i.sourceRef, i.actorKind, i.actorRef, i.requestHash, i.memoryEntryId, i.receivedAt, i.correlationId, ...context],
     );
+  }
+
+  async latestInputContext(taskId: string): Promise<InputContext | null> {
+    const r = await this.client.query<{ context: InputContext | null }>('select context from task_inputs where task_id = $1 order by received_at desc, input_id desc limit 1', [taskId]);
+    return r.rows[0]?.context ?? null;
   }
 
   async hasUnseenInput(taskId: string, snapshotId: string | null): Promise<boolean> {
@@ -310,7 +318,7 @@ export class PostgresTemporalPersistence implements TemporalPersistence {
 
   async interactionRecords(taskId: string): Promise<InteractionRecords> {
     const steps = await this.client.query<Row>(
-      "select * from agent_run_steps where task_id = $1 and decision_type in ('respond', 'wait', 'request_consultation', 'request_handoff', 'manage_goal') order by created_at, step_id",
+      "select * from agent_run_steps where task_id = $1 and (decision_type in ('respond', 'wait', 'request_consultation', 'request_handoff', 'manage_goal') or (decision_type = 'propose_action' and origin = 'platform' and outcome = 'refused')) order by created_at, step_id",
       [taskId],
     );
     const responses = await this.client.query<Row>('select * from temporal_events where task_id = $1 and response_key is not null order by occurred_at, event_id', [taskId]);

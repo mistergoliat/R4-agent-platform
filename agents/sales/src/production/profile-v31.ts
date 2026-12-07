@@ -19,7 +19,7 @@ export const SALES_QUOTE_LANE_V31_PROFILE_LABEL = 'sales-production@31';
  * (ADR-076) The profiles composed with the signed store knowledge, one per channel. Every other profile (their bases
  * included) composes exactly as before. Strings, not imports: profile-web and profile-meta import this pack's profiles.
  */
-export const SALES_STORE_KNOWLEDGE_PROFILES: ReadonlySet<string> = new Set(['sales-web@26', SALES_QUOTE_LANE_V31_PROFILE_LABEL, 'sales-instagram@4', 'sales-facebook@4']);
+export const SALES_STORE_KNOWLEDGE_PROFILES: ReadonlySet<string> = new Set(['sales-web@26', 'sales-web@27', 'sales-web@28', SALES_QUOTE_LANE_V31_PROFILE_LABEL, 'sales-production@32', 'sales-instagram@4', 'sales-facebook@4']);
 
 /** What must be true before @31 is activated on the lane: what @30 requires, plus the knowledge cases with the real model. */
 export const SALES_PRODUCTION_PROFILE_V31_GATE = Object.freeze([

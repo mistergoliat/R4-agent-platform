@@ -215,7 +215,7 @@ export class SalesFixture {
     const step: RunStep = {
       stepId: this.#id(), runId: this.#current.run.runId, taskId: this.task.taskId, iteration, leaseGeneration: 1, decision, outcome,
       error: extra.error ?? null, invocationId: extra.invocationId ?? null, observationId: extra.observationId ?? null, contextSnapshotId: snapshot.snapshotId, proposalId: extra.proposalId ?? null, origin: 'model',
-      usage, correlationId: this.task.correlationId, createdAt: at, completedAt: outcome === 'pending' ? null : at,
+      usage, modelCall: null, correlationId: this.task.correlationId, createdAt: at, completedAt: outcome === 'pending' ? null : at,
     };
     this.#current.steps.push(step);
     const u = this.#current.run.usage;
@@ -233,7 +233,7 @@ export class SalesFixture {
     const step: RunStep = {
       stepId: this.#id(), runId: this.#current.run.runId, taskId: this.task.taskId, iteration: this.#current.steps.length + 1, leaseGeneration: 1, decision, outcome: 'recorded',
       error: null, invocationId: null, observationId: null, contextSnapshotId: null, proposalId: null, origin: 'platform',
-      usage: { inputTokens: 0, outputTokens: 0 }, correlationId: this.task.correlationId, createdAt: at, completedAt: at,
+      usage: { inputTokens: 0, outputTokens: 0 }, modelCall: null, correlationId: this.task.correlationId, createdAt: at, completedAt: at,
     };
     this.#current.steps.push(step);
     return step;

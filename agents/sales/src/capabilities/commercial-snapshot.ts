@@ -83,7 +83,7 @@ export interface CommercialSnapshot {
 
 /** Owner evidence behind a snapshot (outside the hash). */
 export interface CommercialEvidence {
-  readonly lines: readonly { readonly itemKey: string; readonly asOf: string; readonly validUntil: string | null; readonly pricingReference: string | null; readonly availableQuantity: number | null; readonly promotionEndsAt?: string }[];
+  readonly lines: readonly { readonly itemKey: string; readonly asOf: string; readonly validUntil: string | null; readonly pricingReference: string | null; readonly availableQuantity: number | null; readonly promotionEndsAt?: string | null }[];
   readonly shipping: { readonly asOf: string; readonly reference: string | null } | null;
   /** The earliest instant any owner fact behind the snapshot stops being current (Catalog validity; Shipping R4 bound). */
   readonly validUntil: string | null;
@@ -153,7 +153,7 @@ export async function buildCommercialSnapshot(deps: { readonly catalog: CatalogP
   const lines: CommercialSnapshotLine[] = [];
   const evidenceLines: CommercialEvidence['lines'][number][] = [];
   /** (v3) The end of each quoted promotional price, kept as evidence (outside the hash). */
-  const promotionEnds = new Map<number, string>();
+  const promotionEnds = new Map<number, string | null>();
   for (const [index, selected] of state.items.entries()) {
     const at = { line: index + 1, itemKey: selected.productId };
     const item = await deps.catalog.getItemContext({ itemKey: selected.productId, quantity: selected.quantity }, options);
@@ -237,8 +237,7 @@ export async function buildCommercialSnapshot(deps: { readonly catalog: CatalogP
       unitPrice,
       amounts: quoteV2ChargeAmounts(unitPrice, String(selected.quantity)),
     });
-    const promotionEndsAt = promotionEnds.get(index);
-    evidenceLines.push({ itemKey: selected.productId, asOf: item.freshness.asOf, validUntil: item.freshness.validUntil, pricingReference: OPAQUE_REFERENCE.test(item.pricing.engineVersion) ? item.pricing.engineVersion : null, availableQuantity: item.availability.availableQuantity, ...(promotionEndsAt ? { promotionEndsAt } : {}) });
+    evidenceLines.push({ itemKey: selected.productId, asOf: item.freshness.asOf, validUntil: item.freshness.validUntil, pricingReference: OPAQUE_REFERENCE.test(item.pricing.engineVersion) ? item.pricing.engineVersion : null, availableQuantity: item.availability.availableQuantity, ...(promotionEnds.has(index) ? { promotionEndsAt: promotionEnds.get(index) ?? null } : {}) });
   }
 
   let shipping: CommercialSnapshotShipping | null = null;
