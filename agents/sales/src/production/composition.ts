@@ -93,6 +93,7 @@ import { SALES_WEB_BAD_RATING_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES
 import { LANE_CAPABILITY_IDS, SALES_WEB_AGENT_ID } from '../ids.js';
 import { MetaInboundAdapter, MetaOutboundAdapter, describeMetaChannelConfig, loadMetaChannelConfig, type MetaFetch, type MetaSurface } from '@r4-adapters/meta';
 import { SALES_META_PROFILES, isSalesMetaProfile, salesMetaAgentOf, salesMetaProfile } from './profile-meta.js';
+import { SALES_RETENTION } from './retention.js';
 
 /** (ADR-046) The agent (identity and pinned definition version) a Sales profile runs: `sales-web@N` for web profiles, `sales@vN` otherwise. */
 export function salesAgentOf(profile: ProductionProfile): { readonly agentId: string; readonly version: number } {
@@ -530,6 +531,7 @@ export function composeSalesGateway(options: SalesGatewayOptions): { bindings: G
       contactObserved: salesObservedContact(options.pool, WHATSAPP_CHANNEL_ID),
       // (ADR-053 F2) A web visitor who follows on WhatsApp brings the code the web chat gave them: both contacts link.
       bridge: { pattern: SALES_BRIDGE_CODE_PATTERN },
+      retention: SALES_RETENTION,
       // (R4-J4-R4) v8 never runs without the inbound inspector, requested in full (ADR-040).
       ...(isCustomerIdentityProfile(profile) ? { inspection: salesGatewayInspection(profile, options.env, { transport: options.identityFetch, allowedHosts: options.allowedHosts }) } : {}),
     },
@@ -576,6 +578,7 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
       bridge: {},
       // (ADR-082 D1) A «mal» of the conversation wakes the agent, only for a web profile whose definition reads it.
       ...(SALES_WEB_BAD_RATING_PROFILES.has(profileLabel(profile)) ? { badRating: { profiles: [profileLabel(profile)], frame: salesBadRatingFrame } } : {}),
+      retention: SALES_RETENTION,
       // (ADR-081 D3) «Someone replied» by email to a contact who left, with a link back to the conversation.
       ...(notice ? { replyNotice: { notifier: new BrevoReplyNotifier(notice) } } : {}),
       // (ADR-056 K4) A web profile that consults the team says so (no restart), worded by service hours like WhatsApp;
@@ -611,6 +614,7 @@ export function composeSalesMetaGateway(options: Omit<SalesGatewayOptions, 'fetc
       humanRequestNotice: { text: () => salesHumanRequestNotice(now()), profiles: [profileLabel(profile)] },
       // (ADR-077 T3) The follow-up without a quote of this channel, observed only: nothing is sent.
       contactObserved: salesObservedContact(options.pool, surface),
+      retention: SALES_RETENTION,
     },
   };
 }

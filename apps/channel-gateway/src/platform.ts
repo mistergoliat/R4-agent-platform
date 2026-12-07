@@ -4,7 +4,7 @@ import type { Logger } from 'pino';
 import { PlatformError, systemClock, uuidV7Generator, type Clock, type IdGenerator } from '@r4/contracts';
 import { AgentRegistry } from '@r4/agent-registry';
 import { createLogger } from '@r4/observability';
-import { PostgresAgentDefinitionStore, PostgresContactLinks, PostgresContactStore, PostgresReplyNotices, PostgresExecutionStore, PostgresProductionStore, PostgresTaskRuntimeStore, PostgresTranscripts, PostgresWorkerPresenceStore, checkDatabaseReadiness, coreSchemaHead, createPool, migrationStatus, type Pool } from '@r4/persistence-postgres';
+import { PostgresAgentDefinitionStore, PostgresContactLinks, PostgresContactStore, PostgresReplyNotices, PostgresExecutionStore, PostgresProductionStore, PostgresRetention, PostgresTaskRuntimeStore, PostgresTranscripts, PostgresWorkerPresenceStore, checkDatabaseReadiness, coreSchemaHead, createPool, migrationStatus, type Pool, type RetentionPack } from '@r4/persistence-postgres';
 import {
   AutonomyControls,
   CaseIdleCloser,
@@ -65,6 +65,8 @@ export interface GatewayBindings {
    * `pattern` (the pack's wording, first group = the code), its texts redeem codes given in another channel. Absent: as before.
    */
   readonly bridge?: { readonly pattern?: RegExp };
+  /** (ADR-070) The pack's own tables the conversation-retention job anonymizes with Core's (absent: Core tables only). */
+  readonly retention?: RetentionPack;
   /** (ADR-081 D3) The channel's «someone replied» notifier (absent: no notice is ever sent). */
   readonly replyNotice?: { readonly notifier: ReplyNotifier };
   /** (ADR-082 D1) A «mal» of the conversation wakes the agent, for these profiles, with the pack's frame (absent: no rating wakes anything). */
@@ -105,6 +107,8 @@ const IDLE_SWEEP_MS = 60_000;
 const REPLY_NOTICE_SWEEP_MS = 30_000;
 /** (ADR-069 D4) Pacing of the session-transcript purge: retention is in days, an hourly pass keeps it to the hour. */
 const TRANSCRIPT_PURGE_MS = 3_600_000;
+/** (ADR-070 D4) The conversation-retention job runs at start and then daily (retention is in months). */
+const RETENTION_SWEEP_MS = 86_400_000;
 
 /**
  * Composition root of the channel gateway (R4-I) — the only process that talks
@@ -232,6 +236,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
           dispatcher: config.dispatch,
           workingSignal: workingSignals !== null,
           caseIdleCloseHours: production.caseIdleCloseHours ?? null,
+          retention: config.retention?.mode ?? 'off',
           contact: mainContact ? mainContact.mode : null,
           replyNotice: replyNotice !== null,
           inspection: inspection ? { id: inspection.inspector.id, version: inspection.inspector.version, mode: inspection.mode, degradedReason: inspection.degradedReason } : null,
@@ -278,6 +283,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
     let idleTimer: NodeJS.Timeout | null = null;
     let contactTimer: NodeJS.Timeout | null = null;
     let purgeTimer: NodeJS.Timeout | null = null;
+    let retentionTimer: NodeJS.Timeout | null = null;
     let noticeTimer: NodeJS.Timeout | null = null;
     let started = false;
     return {
@@ -318,6 +324,22 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
           .catch((error: unknown) => logger.warn({ err: error instanceof Error ? error.message : String(error) }, 'session transcript purge failed'));
         purge();
         purgeTimer = setInterval(purge, TRANSCRIPT_PURGE_MS);
+        // (ADR-070 D4) Conversations past retention are anonymized (idempotent: several gateways may run it). Counts only in the log.
+        const retention = config.retention;
+        if (retention && retention.mode !== 'off') {
+          const job = new PostgresRetention(pool, bindings.retention ? [bindings.retention] : []);
+          let sweeping = false;
+          const sweep = () => {
+            if (sweeping) return;
+            sweeping = true;
+            job.sweep({ channels: retention.channels, dryRun: retention.mode === 'dry_run' })
+              .then((batches) => { for (const b of batches) logger.info({ event: 'retention.batch', mode: retention.mode, conversations: b.conversations, rows: b.rows, applied: b.applied }, 'conversation retention batch'); })
+              .catch((error: unknown) => logger.warn({ err: error instanceof Error ? error.message : String(error) }, 'conversation retention failed'))
+              .finally(() => (sweeping = false));
+          };
+          sweep();
+          retentionTimer = setInterval(sweep, RETENTION_SWEEP_MS);
+        }
         if (replyNotice) {
           let notifying = false;
           noticeTimer = setInterval(() => {
@@ -334,6 +356,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
         if (idleTimer) clearInterval(idleTimer);
         if (contactTimer) clearInterval(contactTimer);
         if (purgeTimer) clearInterval(purgeTimer);
+        if (retentionTimer) clearInterval(retentionTimer);
         if (noticeTimer) clearInterval(noticeTimer);
         if (signalTimer) clearInterval(signalTimer);
         if (started && config.dispatch) await dispatcher.stop();

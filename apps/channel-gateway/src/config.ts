@@ -15,6 +15,10 @@ const configSchema = z.object({
   R4_GATEWAY_RESUME_AFTER_MS: z.coerce.number().int().min(1000).default(30_000),
   /** Working signal (read receipt + typing indicator) while an autonomous turn runs. Off unless explicitly on. */
   R4_GATEWAY_WORKING_SIGNAL: z.enum(['on', 'off']).default('off'),
+  /** (ADR-070 D4) Conversation retention: off (default), dry_run (counts only) or on (anonymizes). */
+  R4_RETENTION_MODE: z.enum(['off', 'dry_run', 'on']).default('off'),
+  /** (ADR-070 D4) Channels the retention job covers, comma-separated; unset = every channel. */
+  R4_RETENTION_CHANNELS: z.string().regex(/^\s*[a-z][a-z0-9_.-]{0,63}(\s*,\s*[a-z][a-z0-9_.-]{0,63})*\s*$/, 'must be a comma-separated list of channel ids').optional(),
 });
 
 export interface GatewayConfig {
@@ -28,6 +32,8 @@ export interface GatewayConfig {
   readonly resumeAfterMs: number;
   /** Working signal while an autonomous turn runs (absent = off). */
   readonly workingSignal?: boolean;
+  /** (ADR-070) The daily conversation-retention job (absent = off). `channels` null = every channel. */
+  readonly retention?: { readonly mode: 'off' | 'dry_run' | 'on'; readonly channels: readonly string[] | null };
 }
 
 /** Process configuration (no production decisions here: those come from the proven production config). */
@@ -45,5 +51,6 @@ export function loadGatewayConfig(env: Readonly<Record<string, string | undefine
     dispatch: c.R4_GATEWAY_DISPATCH === 'true',
     resumeAfterMs: c.R4_GATEWAY_RESUME_AFTER_MS,
     workingSignal: c.R4_GATEWAY_WORKING_SIGNAL === 'on',
+    retention: { mode: c.R4_RETENTION_MODE, channels: c.R4_RETENTION_CHANNELS ? c.R4_RETENTION_CHANNELS.split(',').map((x) => x.trim()) : null },
   };
 }
