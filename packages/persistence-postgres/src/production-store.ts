@@ -536,7 +536,16 @@ export class PostgresProductionStore implements ProductionStore {
       // one stable ownership and inbound frontier.
       await c.query('select task_id from agent_tasks where task_id = $1 for update', [outbound.taskId]);
       const now = iso((await c.query<{ now: Date }>('select clock_timestamp() as now')).rows[0]!.now);
-      const binding = bindingFromRow((await c.query<Row>('select * from channel_conversation_bindings where binding_id = $1', [outbound.bindingId])).rows[0]!);
+      const bindingRow = (await c.query<Row>('select * from channel_conversation_bindings where binding_id = $1', [outbound.bindingId])).rows[0]!;
+      const binding = bindingFromRow(bindingRow);
+      // (ADR-070 D2) An anonymized conversation's address is a hash: nothing is ever sent to it.
+      if (bindingRow.redacted_at !== null) {
+        const cancelled = (await c.query<Row>(
+          `update outbound_messages set status = 'cancelled', cancel_reason = 'conversation_closed', hold_reason = null, next_attempt_at = null, updated_at = clock_timestamp() where outbound_id = $1 returning *`,
+          [outbound.outboundId],
+        )).rows[0]!;
+        return { kind: 'cancelled', outbound: outboundFromRow(cancelled), reason: 'conversation_closed' };
+      }
       const task = (await taskStateOf(c, outbound.taskId))!;
       const controls = controlsState((await c.query<Row>('select * from autonomy_controls')).rows);
       let supersededByNewerInput = false;
