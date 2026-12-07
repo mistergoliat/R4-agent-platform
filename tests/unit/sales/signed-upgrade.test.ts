@@ -58,6 +58,9 @@ describe('catalog.get_product_context with the signed graph', () => {
     expect(view.status === 'found' && 'signedUpgrade' in view.derived).toBe(false);
     expect(catalogCapabilities(new FixtureCatalog(), {})[1].definition.description).not.toContain('signedUpgrade');
     expect(catalogCapabilities(new FixtureCatalog(), { stockCount: true, upgrades })[1].definition.description.endsWith(SIGNED_UPGRADE_NOTE)).toBe(true);
+    // The batch read returns the same field, so it carries the same note (only with the signed graph).
+    expect(catalogProductsContextCapability(new FixtureCatalog(), { upgrades }).definition.description.endsWith(SIGNED_UPGRADE_NOTE)).toBe(true);
+    expect(catalogProductsContextCapability(new FixtureCatalog(), {}).definition.description).not.toContain('signedUpgrade');
     // Same capability version with or without it.
     expect(catalogCapabilities(new FixtureCatalog(), { stockCount: true, upgrades })[1].definition.version).toBe(catalogCapabilities(new FixtureCatalog(), { stockCount: true })[1].definition.version);
   });
