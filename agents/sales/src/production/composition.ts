@@ -1,5 +1,6 @@
 import { NOTICE_ADDRESS_CAPABILITY_ID, noticeAddressCapability } from '../capabilities/notice-address.js';
 import { QUOTE_EMAIL_CAPABILITY_ID, quoteEmailCapability } from '../capabilities/quote-email.js';
+import { CUSTOMER_HISTORY_DOMAIN, OWNED_AND_SUGGESTED_CAPABILITY_ID, ownedAndSuggestedCapability, type OwnedAndSuggestedDeps } from '../capabilities/customer-owned-and-suggested.js';
 import { DESK_DOMAIN, DESK_OPPORTUNITY_CAPABILITY_ID, deskOpportunityCapability, deskOpportunityV2Capability, deskOpportunityV3Capability, type DeskIngestConfig, type TaskObservationReader } from '../capabilities/desk-opportunity.js';
 import type pg from 'pg';
 import type { Logger } from 'pino';
@@ -48,6 +49,7 @@ import { SALES_QUOTE_LANE_V29_PROFILE_LABEL } from './profile-v29.js';
 import { SALES_QUOTE_LANE_V30_PROFILE_LABEL } from './profile-v30.js';
 import { SALES_QUOTE_LANE_V31_PROFILE_LABEL, SALES_STORE_KNOWLEDGE_PROFILES } from './profile-v31.js';
 import { SALES_NEXT_VERSION_PROFILES, SALES_QUOTE_LANE_V32_PROFILE_LABEL } from './profile-v32.js';
+import { SALES_QUOTE_LANE_V33_PROFILE_LABEL } from './profile-v33.js';
 import { salesConsultationExpiry } from './service-hours.js';
 import { PostgresSalesStore } from '../workspace/store.js';
 import { SALES_DOMAINS } from './profile.js';
@@ -170,6 +172,8 @@ export interface SalesProductionWorkerOptions {
   readonly taskObservations?: TaskObservationReader;
   /** (ADR-081 N2) Where channel.notice_address.set records the address; absent (notice off): the capability refuses and the agent never promises the notice. */
   readonly replyNotices?: Pick<ReplyNoticeStore, 'setNoticeAddress'>;
+  /** (ADR-083) Customer Profile owned products and the opportunity engine (CustomerHistoryHttpClient); absent: customer.owned_and_suggested answers that there is no history. */
+  readonly customerHistory?: NonNullable<OwnedAndSuggestedDeps['history']>;
   /** (R4-J4-R4) The R4_CUSTOMER_* configuration of the worker; required when the selected profile composes Customer and identity verification (v8). */
   readonly customer?: {
     readonly env: Readonly<Record<string, string | undefined>>;
@@ -362,6 +366,13 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
   }
   // (ADR-081 N2) The contact's notice address, accepted only when they wrote it in this conversation.
   if (capabilityAvailability(profile, NOTICE_ADDRESS_CAPABILITY_ID).available) capabilities.registerWrite(noticeAddressCapability({ conversation: options.store, notices: options.replyNotices ?? null }));
+  // (ADR-083) What the customer already owns and its compatible complement: only where the conversation's recipient is a
+  // phone Meta verified (WhatsApp). Without the services it still composes and answers that there is no history.
+  const customerHistory = capabilityAvailability(profile, OWNED_AND_SUGGESTED_CAPABILITY_ID).available;
+  if (customerHistory) {
+    if (profile.channel.id !== WHATSAPP_CHANNEL_ID) throw new Error(`refusing production composition: ${profileLabel(profile)} grants ${OWNED_AND_SUGGESTED_CAPABILITY_ID} outside WhatsApp (no verified phone)`);
+    capabilities.register(ownedAndSuggestedCapability({ bindings: options.store, channel: WHATSAPP_CHANNEL_ID, history: options.customerHistory ?? null, onOutcome: (event) => options.logger.info({ event: 'sales.owned_and_suggested', ...event }, 'owned and suggested read') }));
+  }
   // (R4-J4-R4) v8: the Customer reads and the identity verification; every other profile leaves Customer UNAVAILABLE.
   const customerIdentity = isCustomerIdentityProfile(profile);
   if (customerIdentity) composeCustomerIdentity(profile, options, capabilities);
@@ -376,6 +387,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
       ...(customerIdentity ? [{ domain: SALES_DOMAINS.customer, bindingKind: 'real' as const }, { domain: SALES_DOMAINS.identity, bindingKind: 'real' as const }] : []),
       ...(checkoutReal ? [{ domain: SALES_DOMAINS.checkout, bindingKind: 'real' as const }] : []),
       ...(deskReal ? [{ domain: DESK_DOMAIN, bindingKind: 'real' as const }] : []),
+      ...(customerHistory ? [{ domain: CUSTOMER_HISTORY_DOMAIN, bindingKind: 'real' as const }] : []),
     ],
     capabilities.list().map((c) => c.capabilityId),
   );
@@ -487,7 +499,7 @@ export const SALES_RUN_FAILURE_FALLBACK_TEXT = salesRunFailureNotice(SALES_IN_HO
 export const SALES_HUMAN_REQUEST_NOTICE_TEXT = salesHumanRequestNotice(SALES_IN_HOURS_REFERENCE);
 
 /** The profiles whose conversations get that notice: only the F1 quote lane candidate (@13 and the others unchanged). */
-export const SALES_HUMAN_REQUEST_NOTICE_PROFILES: readonly string[] = Object.freeze([SALES_QUOTE_LANE_V17_PROFILE_LABEL, SALES_QUOTE_LANE_V18_PROFILE_LABEL, 'sales-production@19', 'sales-production@20', 'sales-production@21', 'sales-production@22', 'sales-production@23', 'sales-production@24', 'sales-production@25', 'sales-production@26', 'sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31', 'sales-production@32']);
+export const SALES_HUMAN_REQUEST_NOTICE_PROFILES: readonly string[] = Object.freeze([SALES_QUOTE_LANE_V17_PROFILE_LABEL, SALES_QUOTE_LANE_V18_PROFILE_LABEL, 'sales-production@19', 'sales-production@20', 'sales-production@21', 'sales-production@22', 'sales-production@23', 'sales-production@24', 'sales-production@25', 'sales-production@26', 'sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31', 'sales-production@32', 'sales-production@33']);
 
 /**
  * (ADR-046) The web chat's own notices. No person attends it yet: they say so, show the store contact ([[contacto]],
@@ -672,7 +684,7 @@ export function salesGatewayLane(env: Readonly<Record<string, string | undefined
  * @25 (owner feedback on the live @24 relay test: follow-up consultations, official contacts) succeeds @24, its rollback.
  * @26 (owner decisions 2026-11-23: asymmetric safety rule, options on every consultation, general help) succeeds @25, its rollback.
  */
-export const SALES_COHORT_LANE_PROFILES: readonly string[] = Object.freeze([SALES_QUOTE_LANE_V32_PROFILE_LABEL, SALES_QUOTE_LANE_V31_PROFILE_LABEL, SALES_QUOTE_LANE_V30_PROFILE_LABEL, SALES_QUOTE_LANE_V29_PROFILE_LABEL, SALES_QUOTE_LANE_V28_PROFILE_LABEL, SALES_QUOTE_LANE_V27_PROFILE_LABEL, SALES_QUOTE_LANE_V26_PROFILE_LABEL, SALES_QUOTE_LANE_V25_PROFILE_LABEL, SALES_QUOTE_LANE_V24_PROFILE_LABEL, SALES_QUOTE_LANE_V23_PROFILE_LABEL, SALES_QUOTE_LANE_V22_PROFILE_LABEL, SALES_QUOTE_LANE_V21_PROFILE_LABEL]);
+export const SALES_COHORT_LANE_PROFILES: readonly string[] = Object.freeze([SALES_QUOTE_LANE_V33_PROFILE_LABEL, SALES_QUOTE_LANE_V32_PROFILE_LABEL, SALES_QUOTE_LANE_V31_PROFILE_LABEL, SALES_QUOTE_LANE_V30_PROFILE_LABEL, SALES_QUOTE_LANE_V29_PROFILE_LABEL, SALES_QUOTE_LANE_V28_PROFILE_LABEL, SALES_QUOTE_LANE_V27_PROFILE_LABEL, SALES_QUOTE_LANE_V26_PROFILE_LABEL, SALES_QUOTE_LANE_V25_PROFILE_LABEL, SALES_QUOTE_LANE_V24_PROFILE_LABEL, SALES_QUOTE_LANE_V23_PROFILE_LABEL, SALES_QUOTE_LANE_V22_PROFILE_LABEL, SALES_QUOTE_LANE_V21_PROFILE_LABEL]);
 
 /**
  * (ADR-045 amendment 1) With R4_PROD_ROLLOUT_PERCENT > 0 the WhatsApp gateway serves the cohort only through an
@@ -743,7 +755,7 @@ export function loadQuoteRecovery(env: Readonly<Record<string, string | undefine
 }
 
 /** (M3, owner mandate 2026-11-18) The only profiles on which R4_SALES_QUOTE_RECOVERY takes effect. */
-export const SALES_QUOTE_RECOVERY_PROFILES: ReadonlySet<string> = new Set([SALES_QUOTE_LANE_V22_PROFILE_LABEL, SALES_QUOTE_LANE_V23_PROFILE_LABEL, SALES_QUOTE_LANE_V24_PROFILE_LABEL, SALES_QUOTE_LANE_V25_PROFILE_LABEL, SALES_QUOTE_LANE_V26_PROFILE_LABEL, SALES_QUOTE_LANE_V27_PROFILE_LABEL, SALES_QUOTE_LANE_V28_PROFILE_LABEL, SALES_QUOTE_LANE_V29_PROFILE_LABEL, SALES_QUOTE_LANE_V30_PROFILE_LABEL, SALES_QUOTE_LANE_V31_PROFILE_LABEL, SALES_QUOTE_LANE_V32_PROFILE_LABEL]);
+export const SALES_QUOTE_RECOVERY_PROFILES: ReadonlySet<string> = new Set([SALES_QUOTE_LANE_V22_PROFILE_LABEL, SALES_QUOTE_LANE_V23_PROFILE_LABEL, SALES_QUOTE_LANE_V24_PROFILE_LABEL, SALES_QUOTE_LANE_V25_PROFILE_LABEL, SALES_QUOTE_LANE_V26_PROFILE_LABEL, SALES_QUOTE_LANE_V27_PROFILE_LABEL, SALES_QUOTE_LANE_V28_PROFILE_LABEL, SALES_QUOTE_LANE_V29_PROFILE_LABEL, SALES_QUOTE_LANE_V30_PROFILE_LABEL, SALES_QUOTE_LANE_V31_PROFILE_LABEL, SALES_QUOTE_LANE_V32_PROFILE_LABEL, SALES_QUOTE_LANE_V33_PROFILE_LABEL]);
 
 /**
  * (M3) Whether the quote-recovery source is composed: enabled, an allowed profile, and a REAL Quote V2 binding. On any

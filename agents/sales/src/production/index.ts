@@ -30,6 +30,7 @@ export * from './profile-v29.js';
 export * from './profile-v30.js';
 export * from './profile-v31.js';
 export * from './profile-v32.js';
+export * from './profile-v33.js';
 export * from './profile-v15.js';
 export * from './shipping-plan.js';
 export * from './topology.js';
