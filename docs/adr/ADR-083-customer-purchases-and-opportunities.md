@@ -12,6 +12,10 @@
     disco compatible, no otra barra».
   - Owner, 2026-12-08: «cuando existan oportunidades que sean similares, que sean una especie de campaña. Así podemos
     enviar los mensajes, mails o lo que sea a los clientes específicos y podemos ver su rendimiento, retorno, costo».
+  - Owner, 2026-12-08, segunda vuelta: «ver cómo integraríamos todas las acciones que hemos realizado al cliente, desde
+    la generación de la oportunidad, hasta todas las compras que ha realizado con nosotros para recién ahí integrarlas al
+    motor de oportunidades»; «quita mi criterio comercial por ahora, como una otra prueba para ver si mejoran las
+    oportunidades»; «propón alguna vista […] para que se pueda ver el detalle del cliente, así como un CRM formal».
 - **Autoridad superior:**
   - Constitución: la salida del modelo no es confiable; las escrituras requieren ejecución gobernada; el Core no
     contiene conceptos de un dominio.
@@ -135,7 +139,69 @@ Lo que cambió y hace posible cerrarlas:
 Quedan propuestas, sin construir, y se construyen solo con la aprobación del owner:
 
 - en la app de Ventas, la ficha del cliente con sus compras de tienda y de SAP, y las sugerencias del motor;
-- en la consola, la pantalla «Campañas»: clientes, canal sugerido, grupo de control y resultado.
+- en la consola, la pantalla «Campañas»: clientes, canal sugerido, grupo de control y resultado;
+- en la consola, «Clientes», el registro formal: lista con búsqueda y filtros, y una ficha con el recorrido completo
+  (D8). La consola es la vista completa y de administración; la app de Ventas muestra la parte comercial que el
+  vendedor necesita.
+
+### D8. El recorrido del cliente vive en el Perfil de cliente
+
+- **Una sola línea de tiempo por cliente**, ordenada por fecha, con todo lo que pasó con él: sus compras de tienda y de
+  SAP (D1), las oportunidades que generó el motor, los mensajes que se le enviaron y cómo terminaron (respondió,
+  rechazó), sus casos de postventa y, cuando la mesa de ventas lo exponga, lo que gestionaron los vendedores.
+- **Cada fuente sigue siendo de su dueño** y se lee en solo lectura. El Perfil las une con el mismo cliente unificado
+  de D2. Un mensaje que no se puede atribuir a un solo cliente se cuenta, pero no se le asigna a nadie.
+- **Permiso propio** («ver el recorrido»), separado de los de D3. El recorrido no se le entrega a un modelo: Pesín no lo
+  recibe.
+- **Al motor le llega lo mínimo:** en el archivo nocturno, por cada cliente, la fecha, el origen y el resultado de cada
+  mensaje. Nunca el texto del mensaje.
+- **Fuentes que faltan, a la vista:** la mesa de ventas todavía no expone sus oportunidades ni solicitudes por cliente;
+  el recorrido lo dice («no conectada») en vez de mostrar un hueco.
+
+### D9. El motor no pisa a quien ya se contactó
+
+- **Silencio después de un mensaje.** Si al cliente se le escribió hace menos de 14 días, por cualquier origen (por
+  ejemplo, un recordatorio de mantención), esa noche no entra a ninguna campaña.
+- **Silencio después de un rechazo.** Si rechazó un mensaje hace menos de 180 días, tampoco.
+- **Una campaña principal por cliente:** la de su mejor oportunidad. Un envío usa solo las principales, así nadie recibe
+  más de un mensaje por corrida aunque esté en varias campañas.
+- **El historial es parcial y se dice.** Solo se conocen los mensajes de las fuentes conectadas; la oportunidad queda
+  provisional con «historial de contacto parcial».
+- **Pendiente:** que una oportunidad abierta en la mesa (un vendedor ya la está trabajando) también detenga al motor,
+  cuando la mesa exponga su lectura.
+
+### D10. Cómo se mide una campaña, y cómo se prueba una regla antes de usarla
+
+- **Resultado de una campaña** = lo que compran los contactados menos lo que compra el grupo de control (D5), en el
+  mismo plazo, del producto sugerido o de su tipo. Con el costo del envío da el retorno.
+- **Los envíos que ya existen** (recordatorios de mantención y mensajes de postventa) no tienen grupo de control. Se
+  muestran con su respuesta y lo que el cliente compró después, sin atribuirles la venta. Para medirlos de verdad, cada
+  envío nuevo debería dejar su grupo de control.
+- **Prueba hacia atrás antes de cambiar una regla:** se elige una fecha pasada, cada variante sugiere con lo que el
+  cliente tenía ese día, y las compras reales de los meses siguientes dicen cuál acertó más. Solo conteos agregados.
+
+### D11. Prueba sin el criterio comercial: el grafo dice qué es compatible, la compra conjunta dice qué ofrecer
+
+- **Qué se quita (política v3):** «solo relaciones revisadas», el orden fijo de áreas y la selección de áreas. Entran
+  todas las relaciones de complemento del grafo firmado, también las que esperan revisión.
+- **Qué decide en su lugar:** un candidato queda solo si se compró junto con algo que el cliente tiene en al menos dos
+  pedidos distintos, y se ordena por esa frecuencia. Esto cambia dos puntos de D4 bajo v3: «solo relaciones revisadas»
+  y «otros clientes también compraron solo ordena».
+- **Qué se mantiene:** nunca reemplazo, versión ni modelo superior; nunca otro del mismo tipo; «con uno basta»; stock;
+  y las reglas de contacto de D9.
+- **Una relación sin revisar no llega a una conversación.** Sirve para armar campañas, que el owner revisa antes de
+  cualquier envío, pero la lectura por cliente (la que usaría Pesín) devuelve solo relaciones revisadas.
+- **El grafo se va puliendo solo:** cada versión firmada nueva (curador, ADR-058) entra en la corrida de la noche
+  siguiente, sin cambiar código.
+- **Es reversible:** la política se elige en cada corrida; volver a la anterior es un cambio de un parámetro.
+- **Resultado de la prueba hacia atrás (D10), 2026-12-08, varias fechas de corte:** con v3 el motor encuentra algo
+  que ofrecer a bastante más clientes y acierta alrededor del doble que con las reglas anteriores, tanto el producto
+  exacto como su tipo. Sugerir solo por compra conjunta, sin grafo, acierta todavía más, pero no sabe si el producto
+  calza; casi toda esa ventaja viene de clientes que compran otro peso del mismo tipo (más mancuernas, más discos), que
+  la regla «nunca otro del mismo tipo» bloquea a propósito. Eso queda como campaña propuesta («completa tu set»), no
+  como cambio de regla.
+- **Estado:** v3 corre cada noche en modo sombra, sin contactar a nadie. Volver a las reglas anteriores es quitar un
+  parámetro de la corrida.
 
 ## Fases
 
@@ -148,6 +214,10 @@ Quedan propuestas, sin construir, y se construyen solo con la aprobación del ow
 | P5 | Activar la versión de Pesín que usa la lectura | **No autorizada** |
 | P6 | Construir las pantallas | **No autorizada** |
 | P7 | Enviar campañas y medirlas | **No autorizada** |
+| P8 | Recorrido del cliente en el Perfil y contactos en el archivo nocturno (D8) | Autorizada |
+| P9 | Reglas de contacto, campaña principal y política v3 en el motor, en modo sombra (D9, D11) | Autorizada como prueba |
+| P10 | Pantallas «Clientes» y rendimiento de campañas, en el lienzo (D7) | Autorizada como propuesta |
+| P11 | Que la mesa exponga lo que gestionan los vendedores, para el recorrido y para D9 | **No autorizada** |
 
 ## Evaluación (va con cada fase)
 
@@ -161,6 +231,11 @@ Quedan propuestas, sin construir, y se construyen solo con la aprobación del ow
   que la respuesta al modelo no contiene referencia, claves ni montos; prueba de que las versiones web no tienen la
   capacidad; examen con el modelo real, con casos de «qué le sirve a lo que tengo», de cliente sin historial y de
   cliente que pide su lista de compras.
+
+- **P8:** pruebas de que cada fuente del recorrido exige su permiso, de que una fuente caída se informa como tal y no
+  como «sin datos», y de que el archivo nocturno no lleva texto de mensajes.
+- **P9:** pruebas de las ventanas de silencio, de una sola campaña principal por cliente y de que la lectura por
+  cliente no devuelve relaciones sin revisar; la prueba hacia atrás de D10 comparando v3 con las reglas anteriores.
 
 ## Fuera de alcance
 
