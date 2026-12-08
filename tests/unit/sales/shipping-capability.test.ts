@@ -64,6 +64,23 @@ describe('order basis resolution from the Catalog owner (never from the model)',
       await expect(resolveOrderBasis(d.catalog, [{ productId: 'BAR-OLY20', quantity: 1 }, { productId, quantity: 1 }]), productId).rejects.toMatchObject({ category: 'validation', code });
     }
   });
+
+  it('treats a 0 kg product weight (the store default when nobody filled it) as no weight, never as free shipping', async () => {
+    const { d } = setup();
+    const catalog = new Proxy(d.catalog, {
+      get(target, prop) {
+        if (prop === 'getProductContext') {
+          return async (...args: Parameters<typeof target.getProductContext>) => {
+            const product = await target.getProductContext(...args);
+            return product.status === 'found' && args[0] === 'COLLARS' ? { ...product, facts: { ...product.facts, weightKg: 0 } } : product;
+          };
+        }
+        const value: unknown = Reflect.get(target, prop);
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    await expect(resolveOrderBasis(catalog, [{ productId: 'BAR-OLY20', quantity: 1 }, { productId: 'COLLARS', quantity: 1 }])).rejects.toMatchObject({ category: 'validation', code: 'shipping_item_weight_unavailable' });
+  });
 });
 
 describe('I. referenceLowestGross (reference "from" helper, outside the adapter)', () => {
