@@ -16,7 +16,7 @@ export interface ResolvedOrderBasis {
  * weight or price ever comes from the model:
  *
  * - weight: the owner's product-level `facts.weightKg` × quantity, summed in
- *   whole grams (no floating-point drift); null weight fails closed;
+ *   whole grams (no floating-point drift); null or 0 weight fails closed;
  * - declared value: the owner's effective unit `finalGross` for that quantity
  *   tier × quantity, summed — the gross product subtotal, shipping excluded.
  *   Catalog pricing is used as given, never recomputed; cart/quote-wide
@@ -34,8 +34,10 @@ export async function resolveOrderBasis(catalog: CatalogPort, items: readonly Sh
     productKeys.map(async (productKey) => {
       const product = await catalog.getProductContext(productKey, options);
       if (product.status !== 'found') throw new DomainError('validation', 'shipping_item_not_found', 'a selected item is not in the catalog', { productKey });
-      if (product.facts.weightKg === null) throw new DomainError('validation', 'shipping_item_weight_unavailable', 'the catalog has no weight for a selected product', { productKey });
-      weights.set(productKey, product.facts.weightKg);
+      // The store keeps an unfilled weight as 0, not null: 0 is "no weight" too, or the product would ship for free.
+      const weightKg = product.facts.weightKg;
+      if (weightKg === null || weightKg <= 0) throw new DomainError('validation', 'shipping_item_weight_unavailable', 'the catalog has no weight for a selected product', { productKey });
+      weights.set(productKey, weightKg);
     }),
   );
   let grams = 0;
