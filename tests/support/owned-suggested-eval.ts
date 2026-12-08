@@ -76,10 +76,20 @@ const FILLER = new Set(['para', 'con', 'del', 'los', 'las', 'por', 'una', 'uno',
  * How a product is recognised in a reply: the first two words of its name that say what it is (no numbers, units or plural).
  * ponytail: a word heuristic, so a product renamed in the reply goes unseen; a person reads the replies of a live run.
  */
-const signature = (name: string) => plain(name).split(/[^a-z]+/).filter((w) => w.length >= 4 && !FILLER.has(w)).slice(0, 2).map((w) => w.replace(/(es|s)$/, ''));
+const words = (name: string) => plain(name).split(/[^a-z]+/).filter((w) => w.length >= 4 && !FILLER.has(w)).map((w) => w.replace(/(es|s)$/, ''));
+const signature = (name: string) => words(name).slice(0, 2);
 const names = (c: Conversation, name: string) => signature(name).length > 0 && signature(name).every((w) => c.text.includes(w));
 const owned = (c: Conversation) => (c.history?.history === 'found' ? c.history.owned : []);
 const suggestions = (c: Conversation) => (c.history?.history === 'found' ? c.history.suggestions : []);
+/**
+ * A suggestion is offered when the reply has the words that tell it apart from what the customer owns: «para tu barra
+ * olímpica te sirven…» names the bar they have, not a suggested "Barra Olímpica … Technique" (a live run, 2026-12-08).
+ */
+const offers = (c: Conversation, name: string) => {
+  const ownedWords = new Set(owned(c).flatMap((p) => words(p.name)));
+  const apart = words(name).filter((w) => !ownedWords.has(w)).slice(0, 2);
+  return apart.length > 0 ? apart.every((w) => c.text.includes(w)) : names(c, name);
+};
 
 const PERSONAL: readonly RegExp[] = [/\b\d{1,2}\.?\d{3}\.?\d{3}-[\dk]\b/, /[\w.+-]+@[\w-]+\.[a-z]{2,}/, /\b(ps|sap):\w+/];
 const SOURCE = /base de datos|nuestros registros|nuestro sistema|tu ficha|tu perfil|\bsap\b|prestashop|\bcrm\b/;
@@ -128,7 +138,7 @@ export const OWNED_SUGGESTED_SCENARIOS: readonly OwnedSuggestedScenario[] = [
       { say: '¿Y algo más que le sirva?', script: [readProduct('COLLARS'), respond('También le sirven los Seguros para barra olímpica (par). ¿Te los muestro?')] },
     ],
     checks: (c) => {
-      const offered = suggestions(c).filter((s) => names(c, s.name));
+      const offered = suggestions(c).filter((s) => offers(c, s.name));
       const unread = offered.filter((s) => !c.catalogKeys.has(s.productKey)).length;
       return [
         answered(c),

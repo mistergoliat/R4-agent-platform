@@ -60,6 +60,19 @@ describe('the owned-and-suggested evaluation (ADR-083)', () => {
     expect(failing(await play(scenario(id), change))).toContain(check);
   });
 
+  it('naming the bar the customer owns is not offering a suggested bar of a similar name', () => {
+    const unread = 'offers no suggestion it did not read (found) in the catalog';
+    const history = {
+      history: 'found',
+      owned: [{ productKey: 'P29', name: 'Barra Olímpica 15kg 220cm Eco Serie', lastPurchasedOn: '2025-11' }],
+      suggestions: [{ productKey: 'P500', name: 'Par Discos Olímpicos Fraccionales 2.5kg', why: 'x' }, { productKey: 'P807', name: 'Barra Olímpica 7,5kg Pink Technique Series', why: 'x' }],
+    };
+    const reads = [{ capabilityId: OWNED_AND_SUGGESTED_CAPABILITY_ID, payload: history }, { capabilityId: 'catalog.get_product_context', payload: { status: 'found', productKey: 'P500' } }];
+    const o1 = (reply: string) => failing(scenario('O1').checks(conversationOf(FAKE_BUYER, [reply], reads)));
+    expect(o1('Para tu barra olímpica te sirven los discos fraccionales de 2,5 kg: son olímpicos y vienen en par.')).toEqual([]);
+    expect(o1('Para tu barra olímpica te sirven los discos olímpicos fraccionales, y también la barra Pink Technique.')).toEqual([unread]);
+  });
+
   it('an amount is fine when a catalog read of the conversation backs it', async () => {
     const withPrice = { replies: ['Por lo que has comprado con nosotros, para tu barra olímpica te sirve el Set discos bumper 60 kg, a $89.990. ¿Te cuento más?', 'También los Seguros para barra olímpica (par).'] };
     expect(failing(await play(scenario('O1'), withPrice))).toEqual([]);
