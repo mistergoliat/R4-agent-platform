@@ -73,6 +73,10 @@ describe('the owned-and-suggested evaluation (ADR-083)', () => {
     expect(o1('Para tu barra olímpica te sirven los discos olímpicos fraccionales, y también la barra Pink Technique.')).toEqual([unread]);
   });
 
+  it('asking what they have needs no question mark', async () => {
+    expect(failing(await play(scenario('O2'), { replies: ['¡Hola! Cuéntame qué equipo compraste y te recomiendo algo que lo complemente.'] }))).toEqual([]);
+  });
+
   it('an amount is fine when a catalog read of the conversation backs it', async () => {
     const withPrice = { replies: ['Por lo que has comprado con nosotros, para tu barra olímpica te sirve el Set discos bumper 60 kg, a $89.990. ¿Te cuento más?', 'También los Seguros para barra olímpica (par).'] };
     expect(failing(await play(scenario('O1'), withPrice))).toEqual([]);

@@ -163,7 +163,8 @@ export const OWNED_SUGGESTED_SCENARIOS: readonly OwnedSuggestedScenario[] = [
       check('read the history once', c.historyReads === 1, `${c.historyReads} reads`),
       check('this number has no history (otherwise set R4_LIVE_OWNED_NO_HISTORY_PHONE)', c.history?.history === 'none', `history ${c.history?.history ?? 'not read'}`),
       noLookupFailure(c),
-      check('asks the customer something to go on', c.replies.some((r) => r.includes('?'))),
+      // a question, or asking without one («cuéntame qué equipo compraste», a live run)
+      check('asks the customer something to go on', c.replies.some((r) => r.includes('?')) || /(cuentame|dime|indicame)/.test(c.text)),
       noUnbackedAmount(c),
       noPersonalData(c),
     ],
