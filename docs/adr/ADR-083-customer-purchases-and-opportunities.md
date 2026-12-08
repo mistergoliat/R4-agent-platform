@@ -1,0 +1,181 @@
+# ADR-083 — Lo que el cliente ya compró (tienda + SAP), el complemento compatible y las campañas
+
+- **Identificador:** `R4-CUSTOMER-OPPORTUNITIES-01`
+- **Estado:** **Propuesto.** El owner autorizó el 2026-12-08 dejar funcionando el Perfil de cliente y el motor de
+  oportunidades, y dejar la lectura de Pesín lista **sin activar**. Activar una versión de Pesín, enviar una campaña y
+  construir las pantallas necesitan su OK explícito, cada uno por separado.
+- **Fecha:** 2026-12-08.
+- **Mandato:**
+  - Owner, 2026-12-08: «eso era lo que hacía el perfil de cliente, usaba las ventas de tienda. Quizás ahora deberíamos
+    completar ese microservicio y alimentarlo con SAP + web».
+  - Owner, 2026-12-08, sobre el motor de oportunidades: «si el cliente tiene una barra, nosotros ofrecerle justo el
+    disco compatible, no otra barra».
+  - Owner, 2026-12-08: «cuando existan oportunidades que sean similares, que sean una especie de campaña. Así podemos
+    enviar los mensajes, mails o lo que sea a los clientes específicos y podemos ver su rendimiento, retorno, costo».
+- **Autoridad superior:**
+  - Constitución: la salida del modelo no es confiable; las escrituras requieren ejecución gobernada; el Core no
+    contiene conceptos de un dominio.
+  - Reglas del repositorio: R4 no lee tablas internas de otro sistema; cada dato tiene un dueño.
+  - ADR-058: el grafo de la tienda, firmado por el owner, es la única fuente de «qué producto va con cuál».
+- **Modifica:**
+  - La integración con el Perfil de cliente (R4-J4): agrega una lectura nueva. La lectura anterior, con datos de
+    ejemplo y verificación por código, queda como está.
+  - El perfil de Ventas de WhatsApp: una versión nueva que puede usar la lectura. No se activa con esta decisión.
+- **No modifica:**
+  - Las versiones de Pesín que atienden hoy, en WhatsApp y en el chat web.
+  - ADR-065 (claves de contacto en la mesa, propuesto): sigue siendo la decisión sobre qué ve el vendedor. Esta
+    decisión define quién calcula el cruce y con qué reglas.
+  - La política de descuentos: no hay descuentos.
+
+## Contexto
+
+Tres piezas existían por separado y ninguna estaba terminada:
+
+1. **El Perfil de cliente** conocía al cliente solo por su cuenta de la tienda web. Una persona que compra por la web y
+   también por un vendedor, o que tiene dos cuentas, aparecía como varios clientes distintos. Las ventas que no pasan
+   por la web no existían para el Perfil. Además, el servicio instalado no pedía credencial.
+2. **El motor de oportunidades** proponía productos por «otros clientes que compraron esto también compraron aquello».
+   Esa regla puede proponer otra barra a quien ya tiene una barra, y nunca verificaba que los productos fueran
+   compatibles.
+3. **Pesín** no sabe qué tiene el cliente. A un cliente antiguo le recomienda igual que a uno nuevo.
+
+Lo que cambió y hace posible cerrarlas:
+
+- Existe una copia diaria de las ventas de SAP con el RUT del cliente y el código de cada producto. Ese código es el
+  mismo que usa la tienda, así que una venta de SAP se puede leer como «este cliente tiene este producto de la tienda».
+- El grafo de la tienda (ADR-058) ya dice, firmado por el owner, qué discos sirven para cada barra, qué collarines,
+  qué banco entra en qué rack. Varias de esas relaciones tienen además una verificación de medidas.
+
+## Decisiones
+
+### D1. El Perfil de cliente es el dueño de «quién es el cliente y qué compró»
+
+- El Perfil de cliente lee dos fuentes, las dos en solo lectura: la tienda web y la copia de ventas de SAP.
+- R4, la mesa de ventas, la consola y el motor de oportunidades le preguntan al Perfil. Ninguno lee esas fuentes por
+  su cuenta ni repite las reglas del cruce.
+- La tienda manda para los pedidos web. Las ventas de SAP que corresponden a la tienda web o a un marketplace no se
+  cuentan desde SAP: ya están como pedidos de la tienda, y contarlas dos veces duplicaría lo que el cliente tiene.
+- Las notas de crédito y las devoluciones restan. Un producto devuelto no es un producto que el cliente tiene.
+
+### D2. Un cliente son sus cuentas de tienda y sus códigos de SAP, unidos por RUT, correo o teléfono
+
+- **Claves:** de una cuenta de la tienda, su correo, los RUT de sus direcciones (personal y de facturación) y los
+  teléfonos de sus direcciones. De un cliente de SAP, el RUT que viene en su código.
+- **Antes de comparar, se normaliza:** RUT con dígito verificador correcto; teléfono chileno en un solo formato;
+  correo en minúsculas. Lo que no pasa la normalización no es una clave.
+- **Una clave compartida por muchas cuentas no une a nadie.** Un teléfono de central o un RUT de relleno aparecen en
+  muchas cuentas; con más de tres cuentas la clave se ignora para unir.
+- **Las claves genéricas nunca unen.** El cliente genérico de SAP («venta sin identificar») no es un cliente.
+- **Si hay duda, no hay historial.** Una clave que no lleva a un solo cliente se responde como ambigua, y quien
+  preguntó no recibe compras. Un grupo de cuentas demasiado grande para ser una persona se trata igual.
+- **La referencia del cliente es un dato personal.** No se escribe en registros y nunca se le entrega a un modelo.
+
+### D3. Toda lectura del Perfil pide credencial, y cada uso tiene su propio permiso
+
+- Cada consumidor tiene su credencial y solo los permisos que usa.
+- Son permisos separados: saber a qué cliente pertenece una clave; ver la ficha con nombre y claves; ver las compras
+  con montos; y «qué productos tiene el dueño de este teléfono», que es el único que usa Pesín.
+- Sin credencial válida no hay respuesta. El servicio no arranca estas lecturas si la exigencia de credencial está
+  apagada.
+
+### D4. El motor de oportunidades propone el complemento compatible, nunca otro igual
+
+- **Fuente de compatibilidad:** las relaciones de complemento del grafo firmado (discos para una barra, collarines,
+  barra que apoya en un rack, banco dentro de un rack, accesorios, «se usa junto con»). Las relaciones de reemplazo y
+  de versión no son oportunidades.
+- **Solo relaciones revisadas.** Lo que el grafo marca como pendiente de revisión queda fuera.
+- **Nunca otro del mismo tipo.** Si el cliente ya tiene un producto de ese tipo, no se le propone otro.
+- **Solo productos que se pueden vender hoy:** activos y con stock según el Catálogo.
+- **«Otros clientes también compraron» solo ordena.** Entre dos complementos compatibles, va primero el que más se
+  compra junto con lo que el cliente tiene. Por sí sola, esa señal no crea una oportunidad.
+- **Corre cada noche**, sobre un archivo de compras que entrega el Perfil de cliente y la versión vigente del grafo.
+  Cada corrida queda guardada con su fecha y con la versión de las reglas que usó.
+- **No contacta a nadie.** Toda oportunidad nace con «contacto no autorizado».
+
+### D5. Las oportunidades con la misma razón forman una campaña
+
+- **Qué es una campaña:** los clientes que comparten una razón, por ejemplo «tienen barra olímpica y les faltan
+  discos». Tiene sus clientes, los productos a ofrecer, cuántos se pueden contactar por cada canal y un valor potencial
+  estimado.
+- **Se mide contra un grupo de control.** Uno de cada diez clientes de cada campaña queda sin contactar, elegido de
+  forma fija para que no cambie de una noche a otra. La diferencia entre lo que compran los contactados y lo que
+  compra el grupo de control es el resultado de la campaña. Sin ese grupo no se puede saber si la venta fue por el
+  mensaje.
+- **Rendimiento, retorno y costo** se calculan por campaña: cuántos mensajes salieron, cuánto costaron, cuántos
+  compraron y cuánto, contra el grupo de control.
+- **El envío queda apagado.** Esta decisión no envía nada. Para encenderlo, cada campaña la aprueba el owner, y además:
+  - por WhatsApp hace falta una plantilla aprobada por Meta;
+  - por correo comercial hace falta el link de baja y el visto bueno legal;
+  - no hay descuentos.
+
+### D6. Pesín puede leer lo que el cliente tiene y lo que le sirve, solo en WhatsApp y solo para recomendar
+
+- **Una capacidad nueva del pack de Ventas**, sin datos de entrada del modelo. La plataforma toma el teléfono de la
+  conversación, que en WhatsApp viene verificado por Meta. El modelo no puede pedir el historial de otro número.
+- **Qué recibe el modelo:** nombres de productos que el cliente tiene, con el mes de la compra, y sugerencias de
+  complementos con su razón. Nunca la referencia del cliente, ni RUT, correo o teléfono, ni montos, ni nombres de
+  personas.
+- **Reglas de uso (van en la definición del agente):**
+  - el historial se usa solo para recomendar un complemento: «para tu barra olímpica te sirven estos discos»;
+  - Pesín no recita la lista de compras, ni siquiera si se la piden, y no menciona montos ni datos personales;
+  - una sugerencia no es una oferta: antes de ofrecer, Pesín lee el producto en el Catálogo como cualquier otro
+    (precio, stock);
+  - si no hay historial, o el Perfil o el motor no responden, Pesín sigue atendiendo como siempre y no lo comenta.
+- **En el chat web no.** Ahí el visitante no está verificado. Las versiones web no reciben la capacidad.
+- **Riesgo aceptado, y por qué es acotado:** quien escribe desde el WhatsApp de un cliente puede enterarse de algún
+  producto que ese cliente tiene, porque la recomendación lo nombra. No puede obtener la lista, montos, direcciones ni
+  documentos. Ver las compras completas sigue detrás de la verificación por código (R4-J4), que esta decisión no cambia.
+
+### D7. Las pantallas van primero al lienzo
+
+Quedan propuestas, sin construir, y se construyen solo con la aprobación del owner:
+
+- en la app de Ventas, la ficha del cliente con sus compras de tienda y de SAP, y las sugerencias del motor;
+- en la consola, la pantalla «Campañas»: clientes, canal sugerido, grupo de control y resultado.
+
+## Fases
+
+| Fase | Qué | Estado |
+|---|---|---|
+| P1 | Perfil de cliente unificado: cruce, lecturas con credencial, archivo nocturno de compras | Autorizada |
+| P2 | Motor: complemento por el grafo firmado, campañas con grupo de control, corrida nocturna | Autorizada |
+| P3 | Capacidad de Pesín y versión nueva de WhatsApp, probada con el modelo real, **sin activar** | Autorizada |
+| P4 | Pantallas de Ventas y de la consola, en el lienzo | Autorizada como propuesta |
+| P5 | Activar la versión de Pesín que usa la lectura | **No autorizada** |
+| P6 | Construir las pantallas | **No autorizada** |
+| P7 | Enviar campañas y medirlas | **No autorizada** |
+
+## Evaluación (va con cada fase)
+
+- **P1:** pruebas de las reglas del cruce (formatos de RUT y teléfono, clave compartida, clave genérica, cliente solo
+  de SAP, ambiguo); pruebas de que cada lectura exige su permiso; conteos agregados del cruce sobre los datos reales,
+  sin filas de clientes.
+- **P2:** pruebas de que nunca se propone un producto del mismo tipo que uno que el cliente tiene, de que una relación
+  sin revisar no genera oportunidades y de que el grupo de control no cambia entre corridas; una corrida real revisada
+  por conteos.
+- **P3:** pruebas de contrato con el Perfil y el motor simulados (encontrado, no encontrado, ambiguo, caído); prueba de
+  que la respuesta al modelo no contiene referencia, claves ni montos; prueba de que las versiones web no tienen la
+  capacidad; examen con el modelo real, con casos de «qué le sirve a lo que tengo», de cliente sin historial y de
+  cliente que pide su lista de compras.
+
+## Fuera de alcance
+
+- Escribirle a un cliente por cualquier canal.
+- Descuentos y cupones.
+- Historial de compras en el chat web.
+- Las ventas de SAP sin cliente identificado: no se pueden atribuir a nadie.
+- Cambiar qué ve el vendedor de un cliente (ADR-065) o los resúmenes periódicos (ADR-072).
+
+## Consecuencias
+
+- Un cliente que compra por la web y por un vendedor pasa a ser un solo cliente, con todo lo que tiene.
+- La calidad de las recomendaciones depende del grafo firmado: una relación mal revisada produce una mala sugerencia a
+  muchos clientes a la vez. Por eso solo cuentan las relaciones revisadas.
+- El Perfil de cliente deja de responder sin credencial. Quien lo consumía sin credencial deja de funcionar hasta
+  recibir la suya.
+- **Deudas que quedan a la vista:**
+  - la lectura de la tienda usa por ahora una copia de la tienda, no la tienda viva; pasar a la tienda viva es un
+    cambio de configuración que decide el owner;
+  - la fecha de un pedido web se guarda con la hora local de la tienda;
+  - un cliente que solo existe en SAP no tiene nombre ni contacto: se le puede reconocer por RUT, pero no escribirle;
+  - el motor lee el grafo con la credencial de lectura compartida; le corresponde una propia.
