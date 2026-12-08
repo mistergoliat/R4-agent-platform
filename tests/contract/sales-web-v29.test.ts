@@ -82,7 +82,7 @@ describe('sales-web@29: sales-web@28 plus the bad rating (ADR-082 M2)', () => {
   });
 
   it('only @29 opts in to the wake, and only its web gateway composes it (with the pack frame)', () => {
-    expect([...SALES_WEB_BAD_RATING_PROFILES]).toEqual(['sales-web@29']);
+    expect([...SALES_WEB_BAD_RATING_PROFILES]).toEqual(['sales-web@29', 'sales-web@30']);
     const next = gateway('sales-web@29').badRating;
     expect(next?.profiles).toEqual(['sales-web@29']);
     expect(next?.frame(null)).toBe(salesBadRatingFrame(null));

@@ -94,7 +94,7 @@ const cases: readonly { next: ProductionProfile; prev: ProductionProfile; label:
 ];
 
 it('the knowledge profiles: one per Sales channel, plus their ADR-078 successors (sales-production@32, sales-web@27)', () => {
-  expect([...SALES_STORE_KNOWLEDGE_PROFILES].sort()).toEqual(['sales-facebook@4', 'sales-instagram@4', 'sales-production@31', 'sales-production@32', 'sales-web@26', 'sales-web@27', 'sales-web@28', 'sales-web@29']);
+  expect([...SALES_STORE_KNOWLEDGE_PROFILES].sort()).toEqual(['sales-facebook@4', 'sales-instagram@4', 'sales-production@31', 'sales-production@32', 'sales-web@26', 'sales-web@27', 'sales-web@28', 'sales-web@29', 'sales-web@30']);
 });
 
 describe.each(cases)('$label: $prevLabel with the signed store knowledge', ({ next, prev, label, prevLabel, agent, prevDef, nextDef }) => {
