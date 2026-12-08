@@ -85,6 +85,10 @@ Lo que cambió y hace posible cerrarlas:
   de versión no son oportunidades.
 - **Solo relaciones revisadas.** Lo que el grafo marca como pendiente de revisión queda fuera.
 - **Nunca otro del mismo tipo.** Si el cliente ya tiene un producto de ese tipo, no se le propone otro.
+- **Con uno basta.** En las relaciones cuyo otro extremo es una barra o un rack (la barra de un disco, de un rack o de
+  un collarín; el rack de una barra), si el cliente ya tiene uno de los productos que el grafo relaciona, esa relación
+  no propone nada: quien tiene discos y una barra no recibe otra barra, aunque el grafo la clasifique como otro tipo
+  (una barra de técnica) o no la clasifique. Más discos para su barra sí se pueden proponer.
 - **Solo productos que se pueden vender hoy:** activos y con stock según el Catálogo.
 - **«Otros clientes también compraron» solo ordena.** Entre dos complementos compatibles, va primero el que más se
   compra junto con lo que el cliente tiene. Por sí sola, esa señal no crea una oportunidad.
