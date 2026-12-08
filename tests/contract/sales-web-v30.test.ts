@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import { createSilentLogger } from '@r4/observability';
+import { loadProductionConfig, profileFingerprint, profileLabel, type ProductionStore } from '@r4/live-ops';
+import { FixtureCatalog, FixtureQuoteV2Service, FixtureShipping, type CatalogPort, type QuoteV2Service, type ShippingService } from '@r4-adapters/domains';
+import type { CatalogDiscoverPort } from '@r4-adapters/catalog-http';
+import { CANARY_PROFILES } from '@r4-sales/agent/canary';
+import {
+  SALES_AUTONOMOUS_QUOTE_PROFILES,
+  SALES_CONFIRMED_INTENT_PROFILES,
+  SALES_DESK_SIGNALS_PROFILES,
+  SALES_DETERMINISTIC_OFFER_PROFILES,
+  SALES_F1_CANARY_LIMITS,
+  SALES_F1_SHIPPING_PROFILES,
+  SALES_INTENT_ACCEPTANCE_PROFILES,
+  SALES_NEXT_VERSION_PROFILES,
+  SALES_NON_PAUSING_CONSULTATION_PROFILES,
+  SALES_QUOTE_DOCUMENT_PROFILES,
+  SALES_QUOTE_RECOVERY_PROFILES,
+  SALES_STOCK_COUNT_PROFILES,
+  SALES_STORE_KNOWLEDGE_PROFILES,
+  SALES_VARIANT_AVAILABILITY_PROFILES,
+  SALES_WEB_BAD_RATING_PROFILES,
+  SALES_WEB_EMAIL_REQUIRED_PROFILES,
+  SALES_WEB_PROFILES,
+  SALES_WEB_PROFILE_V29,
+  SALES_WEB_PROFILE_V30,
+  SALES_WEB_QUOTE_PROFILES,
+  composeSalesProductionWorker,
+  composeSalesWebGateway,
+  loadSalesWebAgentDefinition,
+  salesActionPolicyFor,
+  salesAgentOf,
+} from '@r4-sales/agent/production';
+
+/**
+ * (owner authorization 2026-12-07) sales-web@30 = sales-web@29 pinned to definition v30: the after-sales split of the
+ * store (complaints and warranty to Postventa; assembly, maintenance, repairs and spare parts, their quote included, to
+ * SAC), by the handoff topic and the record intent. Same capabilities, policy and controls, the bad-rating wake included.
+ */
+const prodEnv = (profile: string) => ({ R4_EXECUTION_MODE: 'production', R4_PROD_POLICY_PROFILE: profile, R4_PROD_ROLLOUT_PERCENT: '0', R4_PROD_IDENTITY_HASH_KEY: 'x'.repeat(40), R4_PROD_ALLOW_NETWORK: 'false' });
+const noStore = { readControls: () => Promise.reject(new Error('unused')), thread: () => Promise.reject(new Error('unused')) } as unknown as ProductionStore;
+const http = <T extends object>(port: T) => Object.assign(Object.create(port) as T, { bindingKind: 'http' });
+const discover: CatalogDiscoverPort = { discoverConfigured: true, discover: () => Promise.reject(new Error('unused')) };
+const noDb = { query: () => Promise.reject(new Error('no db')) } as never;
+const options = (profile: string) => ({
+  pool: noDb, store: noStore, production: loadProductionConfig(prodEnv(profile)),
+  modelProvider: { providerId: 'none', invoke: () => Promise.reject(new Error('unused')) }, logger: createSilentLogger(),
+  catalog: Object.assign(new FixtureCatalog() as CatalogPort, { bindingKind: 'http' }), catalogDiscover: discover, shipping: http(new FixtureShipping() as ShippingService),
+  quotes: http(new FixtureQuoteV2Service() as QuoteV2Service), autonomousQuoteLimits: SALES_F1_CANARY_LIMITS,
+  deskIngest: { url: 'http://127.0.0.1:3201/api/r4/opportunities', key: 'k'.repeat(40) },
+  taskObservations: { listByTask: () => Promise.resolve([]) },
+  storeKnowledge: () => Promise.resolve([]),
+  storeGraph: { get: () => ({ products: {}, view: {}, labels: {} }) },
+});
+const ids = (profile: string) => composeSalesProductionWorker(options(profile)).bindings.capabilities.list().map((c) => `${c.capabilityId}@${c.version}`).sort();
+const gateway = (profile: string) => {
+  const env = { ...prodEnv(profile), R4_WEB_ACCOUNT_REF: 'shop-test', R4_WEB_SHARED_SECRET: 'w'.repeat(40), R4_WEB_EDGE_URL: 'http://127.0.0.1:1' };
+  return composeSalesWebGateway({ pool: noDb, production: loadProductionConfig(env), env }).bindings;
+};
+
+describe('sales-web@30: sales-web@29 plus the after-sales split (owner 2026-12-07)', () => {
+  it('the same profile as @29 but its version: same channel, domains and capabilities; its own fingerprint and definition', () => {
+    const { version: _a, description: _b, ...next } = SALES_WEB_PROFILE_V30;
+    const { version: _c, description: _d, ...prev } = SALES_WEB_PROFILE_V29;
+    expect(next).toEqual(prev);
+    expect(profileFingerprint(SALES_WEB_PROFILE_V30)).not.toBe(profileFingerprint(SALES_WEB_PROFILE_V29));
+    expect(salesAgentOf(SALES_WEB_PROFILE_V30)).toEqual({ agentId: 'sales-web', version: 30 });
+  });
+
+  it("composes exactly @29's capabilities under @29's action policy", () => {
+    expect(ids('sales-web@30')).toEqual(ids('sales-web@29'));
+    expect(salesActionPolicyFor(SALES_WEB_PROFILE_V30)).toEqual(salesActionPolicyFor(SALES_WEB_PROFILE_V29));
+  });
+
+  it('inherits every label-keyed control of @29, the bad-rating wake included; not a canary profile', () => {
+    const sets = [SALES_DESK_SIGNALS_PROFILES, SALES_AUTONOMOUS_QUOTE_PROFILES, SALES_CONFIRMED_INTENT_PROFILES, SALES_DETERMINISTIC_OFFER_PROFILES, SALES_VARIANT_AVAILABILITY_PROFILES, SALES_QUOTE_DOCUMENT_PROFILES, SALES_INTENT_ACCEPTANCE_PROFILES, SALES_F1_SHIPPING_PROFILES, SALES_STOCK_COUNT_PROFILES, SALES_QUOTE_RECOVERY_PROFILES, SALES_NON_PAUSING_CONSULTATION_PROFILES, SALES_STORE_KNOWLEDGE_PROFILES, SALES_NEXT_VERSION_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_QUOTE_PROFILES, SALES_WEB_BAD_RATING_PROFILES];
+    for (const set of sets) expect(set.has('sales-web@30'), [...set].join(',')).toBe(set.has('sales-web@29'));
+    expect(SALES_WEB_PROFILES.map(profileLabel)).toContain('sales-web@30');
+    expect(CANARY_PROFILES.map(profileLabel)).not.toContain('sales-web@30');
+    expect(gateway('sales-web@30').badRating?.profiles).toEqual(['sales-web@30']);
+  });
+
+  it('definition v30 = v29 with only the after-sales split: one sentence widened, one added, the intents and one topic redefined', () => {
+    const a = loadSalesWebAgentDefinition(29);
+    const b = loadSalesWebAgentDefinition(30);
+    const { instructions: ia, version: _va, description: _da, ...ra } = a;
+    const { instructions: ib, version: _vb, description: _db, ...rb } = b;
+    expect(rb).toEqual(ra);
+    const before = ia.split('\n');
+    const after = ib.split('\n');
+    expect(after.length).toBe(before.length + 1);
+    expect(after.filter((l) => !before.includes(l))).toHaveLength(3); // the after-sales line, the new one, and the line of the closed lists (intents and topics)
+    expect(ib).toContain('Two teams take it, by the topic you record: Postventa takes complaints and warranty, exchanges and returns (topic reclamo or garantia); SAC takes assembly and installation (topic armado) and maintenance, repairs and spare parts (topic mantencion).');
+    expect(ib).toContain('A fault of their equipment is garantia when they say it is under warranty or that they bought it recently; otherwise it is mantencion.');
+    expect(ib).toContain('maintenance, a repair or spare parts (a quote for a spare part included) for equipment they have');
+    expect(ib).toContain('servicio_tecnico (equipment they already have: assembly or installation, maintenance, a repair, or spare parts and a quote for them)');
+    expect(ib).toContain('mantencion (maintenance, repairs and spare parts)');
+    expect(ib).not.toContain('a fault of equipment they own');
+  });
+});

@@ -88,7 +88,7 @@ export function salesActionPolicyFor(profile: ProductionProfile): ActionPolicyCo
   // (ADR-062 O1) sales-web@21 also records opportunities in the sales desk.
   if (['sales-web@21', 'sales-web@22', 'sales-web@23', 'sales-web@24', 'sales-web@25', 'sales-web@26', 'sales-web@27'].includes(profileLabel(profile))) return SALES_WEB_DESK_ACTION_POLICY;
   // (ADR-081 N2) sales-web@28 also records the contact's notice address.
-  if (['sales-web@28', 'sales-web@29'].includes(profileLabel(profile))) return SALES_WEB_NOTICE_ACTION_POLICY;
+  if (['sales-web@28', 'sales-web@29', 'sales-web@30'].includes(profileLabel(profile))) return SALES_WEB_NOTICE_ACTION_POLICY;
   // (ADR-062 O1, all channels) The WhatsApp lane @27 and the Meta v2 profiles also record opportunities.
   if (['sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31', 'sales-production@32'].includes(profileLabel(profile))) return SALES_PRODUCTION_DESK_ACTION_POLICY;
   if (['sales-instagram@2', 'sales-facebook@2', 'sales-instagram@3', 'sales-instagram@4', 'sales-facebook@3', 'sales-facebook@4'].includes(profileLabel(profile))) return SALES_META_DESK_ACTION_POLICY;
