@@ -71,6 +71,9 @@ export function agentDecisionJsonSchemaFor(features: DecisionProtocolFeatures): 
 export function protocolInstructionsFor(policy: ReplyFirstPolicy | undefined, capabilities: readonly CapabilityDescriptor[] = []): string {
   if (!policy) return PROTOCOL_INSTRUCTIONS;
   const lines = [PROTOCOL_INSTRUCTIONS];
+  // The kernel refuses an identical read for these agents (duplicate_read); said up front, the model does not loop on it
+  // (2026-12-09 exam: 7 refusals in a row). ponytail: words only; a respond-only schema after a refusal if loops persist.
+  lines.push('- An identical read (same capability and arguments) already answered in this run and still valid is refused (duplicate_read) and nothing runs: its answer is the observation the refusal names. Never request that read again in this run; continue with that observation, usually by replying.');
   if (policy.afterReply) {
     lines.push(
       `- respond may carry "then": [{"capabilityId":"<id>","arguments":{...},"evidenceRefs":[]}] (at most ${MAX_DECISION_ACTIONS}; literal arguments). After the text is sent the platform performs each one as a governed proposal, in order, and then ends the turn: their outcomes arrive as observations in your next turn, never in this reply, so the text must not depend on them. Only these capabilities may go in "then": ${policy.afterReply.join(', ')}.`,

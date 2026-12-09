@@ -57,7 +57,7 @@ export const buildStepInput = z.strictObject({
   // Ceiling height in cm (owner 2026-11-23: asked when the visitor trains in a room or an apartment).
   ceilingCm: z.int().min(150).max(600).optional(),
 });
-const option = z.strictObject({ tier: z.enum(TIERS), productKey: z.string(), name: z.string(), quantity: z.int(), unitPriceClp: z.int(), totalClp: z.int(), totalKg: z.number().nullable(), heightCm: z.int().nullable() });
+const option = z.strictObject({ tier: z.enum(TIERS), productKey: z.string(), name: z.string(), quantity: z.int(), unitPriceClp: z.int(), totalClp: z.int(), remainingAfterClp: z.int(), totalKg: z.number().nullable(), heightCm: z.int().nullable() });
 export const buildStepOutput = z.strictObject({
   step: z.string(),
   options: z.array(option),
@@ -184,7 +184,7 @@ export function catalogBuildStepCapability(catalog: CatalogPort, graphFile: Grap
     definition: readDefinition({
       capabilityId: LANE_CAPABILITY_IDS.catalogBuildStep,
       description:
-        `One step of a home-gym build. step = the piece to choose now (${BUILD_STEPS.join(', ')}); selected = the products already chosen with their quantities; budgetMaxClp = the visitor's budget ceiling (CLP, tax included); targetPlateKg = total plate load for step discos (default ${DEFAULT_PLATE_KG}); ceilingCm = the ceiling height when the visitor gave it (options taller than ceilingCm − ${CEILING_CLEARANCE_CM} are left out and counted in tooTallForCeiling; without ceilingCm, needsCeiling is true when an option of this step is ${TALL_CM} cm or taller). Returns up to three options labelled by live price from lowest to highest (menor precio, precio medio, mayor precio; the label says nothing about quality) compatible with everything already chosen per the store's product relations, sellable now with current prices, with the quantity to buy (plates: enough units to reach the load), totals and heightCm (from the shop's dimensions; null when unknown), within what remains of the budget after reserving the cheapest option of each piece still needed (stillNeeded). Empty options come with a reason.`,
+        `One step of a home-gym build. step = the piece to choose now (${BUILD_STEPS.join(', ')}); selected = the products already chosen with their quantities; budgetMaxClp = the visitor's budget ceiling (CLP, tax included); targetPlateKg = total plate load for step discos (default ${DEFAULT_PLATE_KG}); ceilingCm = the ceiling height when the visitor gave it (options taller than ceilingCm − ${CEILING_CLEARANCE_CM} are left out and counted in tooTallForCeiling; without ceilingCm, needsCeiling is true when an option of this step is ${TALL_CM} cm or taller). Returns up to three options labelled by live price from lowest to highest (menor precio, precio medio, mayor precio; the label says nothing about quality) compatible with everything already chosen per the store's product relations, sellable now with current prices, with the quantity to buy (plates: enough units to reach the load), totals, remainingAfterClp (the budget left after everything selected plus that option: state this amount, never compute it) and heightCm (from the shop's dimensions; null when unknown), within what remains of the budget after reserving the cheapest option of each piece still needed (stillNeeded). Empty options come with a reason.`,
       owner: 'catalog',
       requiredScopes: [SCOPES.catalogRead],
       freshnessTtlMs: CATALOG_FRESHNESS_TTL_MS,
@@ -252,7 +252,7 @@ export function catalogBuildStepCapability(catalog: CatalogPort, graphFile: Grap
           step: input.step,
           options: picks.map((p, i) => {
             const kg = input.step === 'discos' ? unitKg(p.l!.name) : null;
-            return { tier: tiers[i] as (typeof TIERS)[number], productKey: p.k, name: p.l!.name, quantity: p.q, unitPriceClp: p.l!.price!, totalClp: p.l!.price! * p.q, totalKg: kg === null ? null : Math.round(kg * p.q * 10) / 10, heightCm: p.l!.heightCm };
+            return { tier: tiers[i] as (typeof TIERS)[number], productKey: p.k, name: p.l!.name, quantity: p.q, unitPriceClp: p.l!.price!, totalClp: p.l!.price! * p.q, remainingAfterClp: remaining - p.l!.price! * p.q, totalKg: kg === null ? null : Math.round(kg * p.q * 10) / 10, heightCm: p.l!.heightCm };
           }),
           selectedTotalClp: selectedTotal,
           remainingBudgetClp: remaining,

@@ -217,7 +217,7 @@ export class AgentKernel {
           // The same read, already answered in this run and still valid: refused, nothing executed; the model is told to use that answer.
           const answered = context.agent.replyFirst ? context.validReads.get(readKey(decision)) : undefined;
           if (answered) {
-            const message = `identical read already answered in this run and still valid: use observation ${answered}`;
+            const message = `identical read already answered in this run and still valid: use observation ${answered}; do not request it again, continue with what it returned`;
             const refused = await this.#call(session, () => session.recordStep(step({ decision, outcome: 'refused', error: { code: 'duplicate_read', message }, usage })));
             if (!refused.ok) return refused.outcome;
             continue;
