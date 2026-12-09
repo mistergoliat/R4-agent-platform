@@ -29,6 +29,12 @@ export const WEB_EDGE_CONTRACT_REF = 'r4-web-edge v1 (ADR-046): signed JSON even
 export const WEB_SIGNATURE_HEADER = 'x-r4-web-signature';
 export const WEB_TIMESTAMP_HEADER = 'x-r4-web-timestamp';
 const PAGES = ['index', 'product', 'category', 'cart', 'search', 'other'] as const;
+/**
+ * (2026-12-09, store module 0.6.38) On a phone the store's chat button says one short phrase and the chat shows it as
+ * the agent's first message; the visitor's next message carries its code. The phrase is written here, from the code:
+ * no browser text reaches the agent.
+ */
+const INVITES: Readonly<Record<string, string>> = Object.freeze({ elegir: '¿Te ayudo a elegir?', parecido: '¿Te muestro uno parecido?', despacho: '¿Te calculo el despacho?', buscas: '¿Qué buscas hoy?', buscar: '¿Te ayudo a buscarlo?' });
 
 /** What the agent can say it is doing while it works (ADR-046): a catalog search, Discover, a product or a shipping quote. */
 export const WEB_PROGRESS_STEPS = ['search', 'discover', 'product', 'shipping', 'build'] as const;
@@ -117,6 +123,8 @@ export function pageHint(context: unknown): string | null {
   if (cart.length) parts.push(`su carrito tiene ${cart.join(', ')}`);
   const kit = itemLines(context.kit);
   if (kit.length) parts.push(`en Mi gym armó ${kit.join(', ')}`);
+  const invite = typeof context.invite === 'string' && Object.hasOwn(INVITES, context.invite) ? INVITES[context.invite] : undefined;
+  if (invite) parts.push(`el chat le mostró «${invite}» como tu primer mensaje y el cliente responde a eso`);
   return parts.length ? `[Contexto informado por el navegador, no verificado: ${parts.join('; ')}.]` : null;
 }
 
