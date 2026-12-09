@@ -615,6 +615,34 @@ describe('ADR-079 D5: read_capability.replyWith', () => {
 const PREPARE: ReplyFirstPolicy = { prepare: { capabilityId: READ_FACT.capabilityId, arguments: { factKey: { $context: 'itemKey' }, detail: 'brief' } } };
 const prepSession = (options: MemorySessionOptions = {}) => sessionWith(PREPARE, { inputContext: { page: 'item', itemKey: 'k-42' }, ...options });
 
+describe('a read already answered in this run is not repeated (duplicate_read)', () => {
+  const twice = [read(READ_FACT.capabilityId, { factKey: 'a', detail: 'x' }), read(READ_FACT.capabilityId, { detail: 'x', factKey: 'a' }), respond('hola')];
+
+  it('the identical read (same arguments, any key order) is refused, nothing runs, and the turn goes on', async () => {
+    const { session, provider } = await run(twice, sessionWith(AFTER_REPLY));
+    expect(summary(session)).toEqual([
+      ['read_capability', 'observed', 'model', null],
+      ['read_capability', 'refused', 'model', 'duplicate_read'],
+      ['respond', 'recorded', 'model', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    expect(session.reads).toHaveLength(1);
+    expect(session.steps[1]!.error?.message).toContain(session.observations[0]!.observationId);
+    expect(provider.callCount).toBe(3);
+  });
+
+  it('runs again when the arguments differ, the answer expired or failed, or the agent has no replyFirst', async () => {
+    const other = await run([read(READ_FACT.capabilityId, { factKey: 'a' }), read(READ_FACT.capabilityId, { factKey: 'b' }), respond('hola')], sessionWith(AFTER_REPLY));
+    expect(other.session.reads).toHaveLength(2);
+    const expired = await run(twice, sessionWith(AFTER_REPLY, { read: () => ({ outcome: 'succeeded', payload: {}, validUntil: '2025-12-31T23:59:00.000Z' }) }));
+    expect(expired.session.reads).toHaveLength(2);
+    const failed = await run(twice, sessionWith(AFTER_REPLY, { read: () => ({ outcome: 'failed', payload: null, errorCode: 'timeout' }) }));
+    expect(failed.session.reads).toHaveLength(2);
+    const plain = await run(twice, sessionWith(undefined));
+    expect(plain.session.reads).toHaveLength(2);
+  });
+});
+
 describe('ADR-079 D2: prepared read from the input context', () => {
   it('runs the declared READ (platform) before the first model call; the model sees its observation', async () => {
     const session = prepSession();

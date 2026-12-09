@@ -70,6 +70,12 @@ describe('catalog.build_step', () => {
     expect(out.options).toHaveLength(3);
   });
 
+  it('a piece already chosen is never offered again', async () => {
+    const out = await run({ step: 'barra', selected: [{ productKey: 'P1', quantity: 1 }, { productKey: 'P10', quantity: 1 }], budgetMaxClp: 1_000_000 });
+    expect(out.options.length).toBeGreaterThan(0);
+    expect(out.options.map((o) => o.productKey)).not.toContain('P10');
+  });
+
   it('plates that cannot reach the load with 4 units are not offered', async () => {
     const out = await run({ step: 'discos', selected: [{ productKey: 'P1', quantity: 1 }, { productKey: 'P11', quantity: 1 }], budgetMaxClp: 1_000_000, targetPlateKg: 100 });
     expect(out.options.map((o) => [o.productKey, o.quantity, o.totalKg])).toEqual([['P21', 3, 120]]); // «Par 10kg» × 4 = 80 kg < 100: out

@@ -482,7 +482,9 @@ export class ExecutionRuntime {
   async recordStep(token: LeaseToken, command: RecordStepCommand): Promise<RunStep> {
     // ADR-079: the platform may refuse an action it runs for a recorded decision (no budget, …) without ending the run.
     const platformRefusal = command.outcome === 'refused' && command.origin === 'platform' && command.decision?.type === 'propose_action';
-    if (command.outcome !== 'pending' && command.outcome !== 'recorded' && !platformRefusal) {
+    // A read already answered in this run is refused without executing it; the turn goes on.
+    const duplicateRead = command.outcome === 'refused' && command.decision?.type === 'read_capability' && command.error?.code === 'duplicate_read';
+    if (command.outcome !== 'pending' && command.outcome !== 'recorded' && !platformRefusal && !duplicateRead) {
       throw new PlatformError('validation', 'terminal_step_requires_finish', `a "${command.outcome}" step ends the run: record it with finishExecution`);
     }
     if (command.decision?.type === 'complete') {

@@ -12,7 +12,7 @@ import {
 import type { ModelError, ModelFinishReason, ModelGateway, ModelUsage } from '@r4/model-gateway';
 import { emitTelemetry, type StructuredLogger } from '@r4/observability';
 import { budgetTerminationCode, checkBeforeModelCall, checkBeforeRead, checkBeforeWrite, modelCallTimeout, type BudgetExhaustion } from './budget.js';
-import type { ExecutionContext, PlatformStep } from './context.js';
+import { readKey, type ExecutionContext, type PlatformStep } from './context.js';
 import { parseAgentDecision, type DecisionError } from './decision-parser.js';
 import { renderModelRequest } from './request.js';
 import {
@@ -213,6 +213,14 @@ export class AgentKernel {
           const readExhausted = checkBeforeRead(context.budget.limits, context.budget.usage);
           if (readExhausted) {
             return this.#exhausted(session, readExhausted, step({ decision, outcome: 'refused', error: { code: 'budget_exhausted', message: `${readExhausted.dimension} reached` }, usage }), telemetry);
+          }
+          // The same read, already answered in this run and still valid: refused, nothing executed; the model is told to use that answer.
+          const answered = context.agent.replyFirst ? context.validReads.get(readKey(decision)) : undefined;
+          if (answered) {
+            const message = `identical read already answered in this run and still valid: use observation ${answered}`;
+            const refused = await this.#call(session, () => session.recordStep(step({ decision, outcome: 'refused', error: { code: 'duplicate_read', message }, usage })));
+            if (!refused.ok) return refused.outcome;
+            continue;
           }
           const recorded = await this.#call(session, () => session.recordStep(step({ decision, outcome: 'pending', error: null, usage })));
           if (!recorded.ok) return recorded.outcome;

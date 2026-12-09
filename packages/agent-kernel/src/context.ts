@@ -1,4 +1,5 @@
 import {
+  canonicalJson,
   fingerprint,
   isOutputReferenceLike,
   isSingleActionDecision,
@@ -57,6 +58,12 @@ export interface ExecutionContext {
   readonly observations: readonly Observation[];
   /** `respond` outputs already recorded by this run, so the agent knows what it said. */
   readonly responses: readonly { readonly iteration: number; readonly content: string }[];
+  /**
+   * (2026-12-09) Reads this run already observed successfully and whose answer is still valid, by
+   * `readKey` → observation id. The kernel refuses an identical read (`duplicate_read`) for agents
+   * with `replyFirst`, so the model uses the answer it has instead of paying for it again.
+   */
+  readonly validReads: ReadonlyMap<string, string>;
   /**
    * Capabilities the agent's scopes grant, with their risk class. READ ones
    * are invoked (`read_capability`); since R4-D, write classes may only be
@@ -170,6 +177,7 @@ export function buildExecutionState(input: ExecutionStateInput): ExecutionState 
       iteration: steps.length + 1,
       observations: input.observations,
       responses,
+      validReads: validReadsOf(steps, input.observations, input.now),
       capabilities: input.capabilities,
       budget: { limits, usage },
     },
@@ -178,6 +186,22 @@ export function buildExecutionState(input: ExecutionStateInput): ExecutionState 
     turnResponse: owed.turnResponse,
     platformStep: owed.platformStep ?? preparedReadOf(input, usage, limits),
   };
+}
+
+/** Identity of a read: capability and canonical arguments (keys sorted, undefined dropped). */
+export function readKey(decision: Pick<ReadCapabilityDecision, 'capabilityId' | 'arguments'>): string {
+  return `${decision.capabilityId}|${canonicalJson(decision.arguments)}`;
+}
+
+function validReadsOf(steps: readonly RunStep[], observations: readonly Observation[], now: Date): Map<string, string> {
+  const byId = new Map(observations.map((o) => [o.observationId, o]));
+  const valid = new Map<string, string>();
+  for (const s of steps) {
+    if (s.decision?.type !== 'read_capability' || s.outcome !== 'observed' || !s.observationId) continue;
+    const o = byId.get(s.observationId);
+    if (o?.outcome === 'succeeded' && (o.validUntil === null || Date.parse(o.validUntil) > now.getTime())) valid.set(readKey(s.decision), o.observationId);
+  }
+  return valid;
 }
 
 interface Owed {
