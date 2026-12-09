@@ -278,3 +278,32 @@ export function quotePreviewV3Capability(deps: { readonly store: Pick<PostgresSa
     },
   };
 }
+
+/** (ADR-079 F2) quote.preview@5: the @4 output plus `offerMessage`, the offer message at the top level (only with a presentation). */
+export const quotePreviewV5Output = quotePreviewV4Output.extend({ offerMessage: z.string().optional() });
+export type QuotePreviewV5Output = z.infer<typeof quotePreviewV5Output>;
+
+/**
+ * (ADR-079 F2, sales-web@31) quote.preview@5 = quote.preview@4 (template v2) whose offer message is also the top-level
+ * output field `offerMessage`, declared a message for the requester: a read may ask (`replyWith`) that it be sent, byte
+ * for byte, as the reply. Nothing else changes: quote.create still issues only against the message the customer
+ * answered, so a changed offer is still refused (offer_not_presented, preview_stale).
+ */
+export function quotePreviewV5Capability(deps: Parameters<typeof quotePreviewV3Capability>[0]): CapabilityRegistration<QuotePreviewInput, QuotePreviewV5Output> {
+  const v4 = quotePreviewV3Capability({ ...deps, naturalAcceptance: true });
+  return {
+    definition: {
+      ...v4.definition,
+      version: 5,
+      description: `${v4.definition.description} offerMessage repeats presentation.offerMessage at the top level, only when presentation is present.`,
+      messageOutputFields: ['offerMessage'],
+    },
+    input: quotePreviewInput,
+    output: quotePreviewV5Output,
+    ownerValidUntil: (output) => output.evidence.validUntil,
+    handler: async (input, context) => {
+      const preview = (await v4.handler(input, context)) as z.infer<typeof quotePreviewV4Output>;
+      return preview.presentation ? { ...preview, offerMessage: preview.presentation.offerMessage } : preview;
+    },
+  };
+}
