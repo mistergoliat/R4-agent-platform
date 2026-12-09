@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { timestampSchema } from '@r4/contracts';
+import { inputContextSchema, timestampSchema } from '@r4/contracts';
 import { PROVIDER_STATUSES, type OutboundOrigin, type SubmissionResult } from './delivery.js';
 
 /**
@@ -53,6 +53,11 @@ export const canonicalInboundSchema = z.strictObject({
   ]),
   /** Small provider metadata useful for audit (ids, types); no personal data, no free text. */
   metadata: z.record(z.string().max(64), z.union([z.string().max(128), z.number(), z.boolean()])).default({}),
+  /**
+   * (ADR-079 D2) A structured hint the adapter built from validated values only (closed sets and numbers), besides the
+   * text: it becomes the task input's context, which can only select a read the agent definition prepares. Text only.
+   */
+  context: inputContextSchema.optional(),
 });
 export type CanonicalInbound = z.output<typeof canonicalInboundSchema>;
 

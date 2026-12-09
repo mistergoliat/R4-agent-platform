@@ -328,6 +328,7 @@ export class ChannelIngress {
       status: 'received',
       failureCode: null,
       correlationId,
+      ...(event.context && c.kind === 'text' ? { inputContext: event.context } : {}),
     } as const;
     const { inspector } = this.#o;
     // With an inspector, the content is decided (and hashed) only inside the locked inbound transaction.
@@ -509,7 +510,9 @@ export class ChannelIngress {
         }
         // A new case opened by an opt-out: the agent confirms it from the pack's frame (the words stay on the inbound row).
         const framed = optOut && !hold && !binding.taskId ? contact.optOut.frame : null;
-        const input = { externalKey: record.providerEventId, content: framed ?? mediaText ?? record.content, sourceRef: `channel:${record.channel}`, occurredAt: record.occurredAt };
+        // (ADR-079 D2) The adapter's context goes with the contact's own text only (never a frame the platform wrote).
+        const context = record.inputContext && record.contentKind === 'text' && !framed ? { context: record.inputContext } : {};
+        const input = { externalKey: record.providerEventId, content: framed ?? mediaText ?? record.content, sourceRef: `channel:${record.channel}`, occurredAt: record.occurredAt, ...context };
         // The provider identity is a provisional participant reference; the address itself never becomes a principal.
         const actor: Principal = { kind: 'user', ref: `${record.channel}:${record.conversationKey.slice(0, 32)}` };
         try {
