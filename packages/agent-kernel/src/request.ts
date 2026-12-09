@@ -4,7 +4,9 @@ import {
   agentDecisionSchemaFor,
   baseAgentDecisionSchema,
   decisionFeaturesOf,
+  decisionMemberSchema,
   hasDecisionFeatures,
+  respondDecisionSchema,
   type CompiledContext,
   type DecisionProtocolFeatures,
   type ReplyFirstPolicy,
@@ -72,7 +74,7 @@ export function protocolInstructionsFor(policy: ReplyFirstPolicy | undefined, ca
   if (!policy) return PROTOCOL_INSTRUCTIONS;
   const lines = [PROTOCOL_INSTRUCTIONS];
   // The kernel refuses an identical read for these agents (duplicate_read); said up front, the model does not loop on it
-  // (2026-12-09 exam: 7 refusals in a row). ponytail: words only; a respond-only schema after a refusal if loops persist.
+  // (2026-12-09 exam: 7 refusals in a row). Words alone did not hold: see RESPOND_ONLY_AFTER_REFUSALS.
   lines.push('- An identical read (same capability and arguments) already answered in this run and still valid is refused (duplicate_read) and nothing runs: its answer is the observation the refusal names. Never request that read again in this run; continue with that observation, usually by replying.');
   if (policy.afterReply) {
     lines.push(
@@ -106,14 +108,35 @@ export function protocolInstructionsFor(policy: ReplyFirstPolicy | undefined, ca
  */
 export function renderModelRequest(context: ExecutionContext, compiled: CompiledContext, timeoutMs: number): ModelRequest {
   const { agent, task, run } = context;
+  const features = decisionFeaturesOf(agent.replyFirst);
+  const respondOnly = agent.replyFirst !== undefined && context.readRefusals >= RESPOND_ONLY_AFTER_REFUSALS;
   return {
     correlation: { correlationId: task.correlationId, taskId: task.taskId, runId: run.runId, agentId: agent.agentId },
     requirements: agent.modelRequirements,
-    messages: [{ role: 'system', content: protocolInstructionsFor(agent.replyFirst, context.capabilities) }],
+    messages: [
+      { role: 'system', content: protocolInstructionsFor(agent.replyFirst, context.capabilities) },
+      ...(respondOnly ? [{ role: 'system' as const, content: RESPOND_ONLY_NOTICE }] : []),
+    ],
     context: compiled,
-    outputContract: { kind: 'json', name: 'agent_decision', schema: agentDecisionJsonSchemaFor(decisionFeaturesOf(agent.replyFirst)) },
+    outputContract: { kind: 'json', name: 'agent_decision', schema: respondOnly ? respondOnlyJsonSchemaFor(features) : agentDecisionJsonSchemaFor(features) },
     limits: { timeoutMs },
   };
+}
+
+/**
+ * (2026-12-09 exam) The protocol line alone did not stop a loop: 16 identical
+ * reads in one turn (13 refused), then the call budget ended the run with no
+ * reply. From this many refusals in a run, the model is shown only `respond`.
+ * After one refusal it is left free: then it usually replies or reads
+ * something else, which is legitimate.
+ */
+export const RESPOND_ONLY_AFTER_REFUSALS = 2;
+export const RESPOND_ONLY_NOTICE =
+  'You have requested reads this run already answered (duplicate_read) more than once. This decision must be respond, built from the observations you already have.';
+
+function respondOnlyJsonSchemaFor(features: DecisionProtocolFeatures): Readonly<Record<string, unknown>> {
+  const schema = hasDecisionFeatures(features) ? decisionMemberSchema(features, 'respond', {}) : respondDecisionSchema;
+  return z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>;
 }
 
 /** (ADR-079 D3) The referenceable output fields the agent's capabilities declare, as one sentence. */
