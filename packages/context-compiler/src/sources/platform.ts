@@ -217,6 +217,20 @@ export const interactionSource: ContextSource = new MappingSource(PLATFORM_SOURC
         taskId: task.taskId,
       });
     }
+    // (2026-12-09) A read of this run the platform did not repeat: its answer is already here and still valid.
+    if (decision.type === 'read_capability' && step.runId === run.runId && step.outcome === 'refused' && step.error?.code === 'duplicate_read') {
+      items.push({
+        itemId: `read_refusal:${step.stepId}`,
+        kind: 'episode',
+        authority: 'OBSERVED',
+        temporality: 'point_in_time',
+        content: { event: 'read.not_repeated', capabilityId: decision.capabilityId, code: step.error.code, text: step.error.message },
+        provenance: { recordType: 'agent_run_step', recordId: step.stepId },
+        createdAt: step.createdAt,
+        observedAt: step.createdAt,
+        taskId: task.taskId,
+      });
+    }
   }
   for (const h of interactions.humans) {
     const said = h.kind === 'consultation' ? { text: h.payload.question, refs: h.payload.contextRefs } : h.kind === 'handoff' && h.payload.initiatedBy === 'agent' ? { text: h.payload.summary, refs: h.payload.contextRefs } : null;

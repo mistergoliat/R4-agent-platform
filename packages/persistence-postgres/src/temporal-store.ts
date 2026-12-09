@@ -318,7 +318,7 @@ export class PostgresTemporalPersistence implements TemporalPersistence {
 
   async interactionRecords(taskId: string): Promise<InteractionRecords> {
     const steps = await this.client.query<Row>(
-      "select * from agent_run_steps where task_id = $1 and (decision_type in ('respond', 'wait', 'request_consultation', 'request_handoff', 'manage_goal') or (decision_type = 'propose_action' and origin = 'platform' and outcome = 'refused')) order by created_at, step_id",
+      "select * from agent_run_steps where task_id = $1 and (decision_type in ('respond', 'wait', 'request_consultation', 'request_handoff', 'manage_goal') or (decision_type = 'propose_action' and origin = 'platform' and outcome = 'refused') or (decision_type = 'read_capability' and outcome = 'refused')) order by created_at, step_id",
       [taskId],
     );
     const responses = await this.client.query<Row>('select * from temporal_events where task_id = $1 and response_key is not null order by occurred_at, event_id', [taskId]);
