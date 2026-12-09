@@ -137,7 +137,7 @@ describe('sales-web@31: sales-web@30 that replies first (ADR-079 F2)', () => {
     expect(ib).toContain('Internal records (sales.workspace.update, desk.opportunity.record) go in the then of that reply, not before it');
     expect(ib).toContain('on a product page the platform usually reads it before your turn: use that current observation and do not read it again');
     expect(ib).toContain('Read it with replyWith offerMessage');
-    expect(ib).toContain('actions [quote.create with that previewId, then quote.email with quoteNumber {"$from": 0, "field": "quoteNumber"} and the address the visitor wrote]');
+    expect(ib).toContain('actions [quote.create with that previewId citing the quote.preview observation in its evidenceRefs, then quote.email with quoteNumber {"$from": 0, "field": "quoteNumber"} and the address the visitor wrote]');
     expect(ib).toContain('Alone, it may carry replyOnSuccess');
     expect(ib).toContain('never with replyOnSuccess, so its record goes in the then of that reply');
     expect(ib).not.toContain('before your reply (your reply ends the turn)');
