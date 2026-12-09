@@ -227,7 +227,8 @@ export function catalogBuildStepCapability(catalog: CatalogPort, graphFile: Grap
         const total = (k: string) => (graphOf().products[k]?.price ?? Number.MAX_SAFE_INTEGER) * quantityFor(input.step, k, targetKg);
         // Plates must reach the load with at most MAX_PLATE_UNITS units; a weight that cannot be read is not offered.
         const reachesLoad = (k: string) => input.step !== 'discos' || (unitKg(graphOf().products[k]?.n ?? '') ?? 0) * quantityFor('discos', k, targetKg) >= targetKg - 1;
-        const candidates = pool(input.step, chosen).filter((k) => total(k) <= cap && reachesLoad(k)).sort((a, b) => total(a) - total(b));
+        // A piece already chosen is never offered again (2026-12-09 exam: a re-offered piece led to a raised budget).
+        const candidates = pool(input.step, chosen).filter((k) => !chosen.includes(k) && total(k) <= cap && reachesLoad(k)).sort((a, b) => total(a) - total(b));
         say(candidates.length + ' ' + LABEL[input.step] + ' compatibles en tu presupuesto · revisando precio y stock');
         // ponytail: hydrate at most 9 spread candidates in parallel, then keep 3 sellable ones within the cap at live prices.
         const probe = spread(candidates, 9);
