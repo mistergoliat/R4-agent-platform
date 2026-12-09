@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { loadAgentDefinitionsFromDirectory } from '@r4/agent-registry';
@@ -8,9 +8,9 @@ import { NO_DECISION_FEATURES, agentDecisionSchemaFor, baseAgentDecisionSchema, 
 
 /**
  * ADR-079 F1 — the decision-protocol extensions live in Core, OFF for every
- * agent whose definition does not declare them. F2/F3 (the Sales
- * definitions) are not part of this phase: no agent pack enables anything,
- * so every shipped agent keeps the base protocol, byte for byte.
+ * agent whose definition does not declare them. F2 enables them for one Sales
+ * web definition only (sales-web v31); F3 (the WhatsApp lane) is a separate
+ * phase. Every other shipped agent keeps the base protocol, byte for byte.
  */
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -26,9 +26,9 @@ function files(dir: string): string[] {
 }
 
 describe('ADR-079 F1: extensions are off unless a definition declares them', () => {
-  it('no agent pack declares replyFirst (F2/F3 are separate phases)', () => {
-    const declaring = files(join(ROOT, 'agents')).filter((f) => /replyFirst/.test(readFileSync(f, 'utf8'))).map((f) => relative(ROOT, f));
-    expect(declaring).toEqual([]);
+  it('only the sales-web v31 definition declares replyFirst (F2, web); F3 is a separate phase', () => {
+    const declaring = files(join(ROOT, 'agents')).filter((f) => f.endsWith('.json') && /"replyFirst"/.test(readFileSync(f, 'utf8'))).map((f) => relative(ROOT, f).split(sep).join('/'));
+    expect(declaring).toEqual(['agents/sales/candidates/sales-web.v31.candidate.json']);
   });
 
   it('every shipped agent definition renders the base protocol and schema', async () => {

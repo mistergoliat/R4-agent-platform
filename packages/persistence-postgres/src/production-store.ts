@@ -57,6 +57,7 @@ function inboundFromRow(r: Row): InboundEventRecord {
     bindingId: (r.binding_id as string | null) ?? null, taskId: (r.task_id as string | null) ?? null, inputId: (r.input_id as string | null) ?? null,
     disposition: (r.disposition as string | null) ?? null, failureCode: (r.failure_code as string | null) ?? null, occurredAt: isoOrNull(r.occurred_at),
     receivedAt: iso(r.received_at), settledAt: isoOrNull(r.settled_at), correlationId: r.correlation_id as string,
+    inputContext: (r.input_context as InboundEventRecord['inputContext']) ?? null,
   };
 }
 
@@ -153,11 +154,11 @@ export class PostgresProductionStore implements ProductionStore {
     // One statement: a concurrent or repeated delivery of the same provider event only increments the counter.
     const r = (await query<Row>(
       this.#pool,
-      `insert into inbound_events (inbound_id, channel, provider_event_id, status, content_kind, content_type, content, content_sha256, conversation_key, account_ref, conversation_ref, occurred_at, failure_code, settled_at, correlation_id)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, case when $4 = 'received' then null else clock_timestamp() end, $14)
+      `insert into inbound_events (inbound_id, channel, provider_event_id, status, content_kind, content_type, content, content_sha256, conversation_key, account_ref, conversation_ref, occurred_at, failure_code, settled_at, correlation_id, input_context)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, case when $4 = 'received' then null else clock_timestamp() end, $14, $15)
        on conflict (channel, provider_event_id) do update set duplicate_deliveries = inbound_events.duplicate_deliveries + 1
        returning *, (xmax = 0) as inserted`,
-      [e.inboundId, e.channel, e.providerEventId, e.status, e.contentKind, e.contentType, e.content, e.contentSha256, e.conversationKey, e.accountRef, e.conversationRef, e.occurredAt, e.failureCode, e.correlationId],
+      [e.inboundId, e.channel, e.providerEventId, e.status, e.contentKind, e.contentType, e.content, e.contentSha256, e.conversationKey, e.accountRef, e.conversationRef, e.occurredAt, e.failureCode, e.correlationId, e.inputContext ? JSON.stringify(e.inputContext) : null],
     )).rows[0]!;
     return { record: inboundFromRow(r), created: r.inserted === true };
   }
@@ -199,9 +200,9 @@ export class PostgresProductionStore implements ProductionStore {
       // The decided text is the only one persisted and hashed.
       const text = decision.kind === 'replace' ? decision.text : content;
       const r = (await c.query<Row>(
-        `insert into inbound_events (inbound_id, channel, provider_event_id, status, content_kind, content_type, content, content_sha256, conversation_key, account_ref, conversation_ref, occurred_at, failure_code, settled_at, correlation_id)
-         values ($1, $2, $3, 'received', $4, $5, $6, $7, $8, $9, $10, $11, null, null, $12) returning *`,
-        [e.inboundId, e.channel, e.providerEventId, e.contentKind, e.contentType, text, sha256Hex(text), conversationKey, accountRef, conversationRef, occurredAt, e.correlationId],
+        `insert into inbound_events (inbound_id, channel, provider_event_id, status, content_kind, content_type, content, content_sha256, conversation_key, account_ref, conversation_ref, occurred_at, failure_code, settled_at, correlation_id, input_context)
+         values ($1, $2, $3, 'received', $4, $5, $6, $7, $8, $9, $10, $11, null, null, $12, $13) returning *`,
+        [e.inboundId, e.channel, e.providerEventId, e.contentKind, e.contentType, text, sha256Hex(text), conversationKey, accountRef, conversationRef, occurredAt, e.correlationId, e.inputContext ? JSON.stringify(e.inputContext) : null],
       )).rows[0]!;
       return { record: inboundFromRow(r), created: true };
     });
@@ -212,7 +213,7 @@ export class PostgresProductionStore implements ProductionStore {
     await query(
       this.#pool,
       `update inbound_events set status = $2, binding_id = coalesce($3, binding_id), task_id = coalesce($4, task_id), input_id = coalesce($5, input_id),
-              disposition = $6, failure_code = $7, settled_at = clock_timestamp(), content = null, conversation_ref = null
+              disposition = $6, failure_code = $7, settled_at = clock_timestamp(), content = null, conversation_ref = null, input_context = null
         where inbound_id = $1 and status = 'received'`,
       [inboundId, s.status, s.bindingId ?? null, s.taskId ?? null, s.inputId ?? null, s.disposition ?? null, s.failureCode ?? null],
     );
