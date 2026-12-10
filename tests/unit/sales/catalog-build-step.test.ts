@@ -97,6 +97,8 @@ describe('catalog.build_step', () => {
     const out = await run({ step: 'barra', selected: [{ productKey: 'P1', quantity: 1 }], budgetMaxClp: 1_000_000 });
     expect(out.options.map((o) => [o.tier, o.productKey])).toEqual([['menor precio', 'P10'], ['precio medio', 'P11'], ['mayor precio', 'P12']]);
     expect(out.remainingBudgetClp).toBe(800_000);
+    // 2026-12-09 exam: the model subtracted from the whole budget; each option carries what is left after it.
+    expect(out.options.every((o) => o.remainingAfterClp === 800_000 - o.totalClp)).toBe(true);
   });
 
   it('the labels follow the live price, not the graph snapshot (owner 2026-11-22: price order only)', async () => {

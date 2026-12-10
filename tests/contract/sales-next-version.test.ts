@@ -100,7 +100,7 @@ const cases: readonly { next: ProductionProfile; prev: ProductionProfile; label:
 ];
 
 it('the next-version profiles are exactly sales-production@32 and sales-web@27 (and its successors sales-web@28, @29)', () => {
-  expect([...SALES_NEXT_VERSION_PROFILES].sort()).toEqual(['sales-production@32', 'sales-web@27', 'sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32']);
+  expect([...SALES_NEXT_VERSION_PROFILES].sort()).toEqual(['sales-production@32', 'sales-web@27', 'sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33']);
 });
 
 describe.each(cases)('$label: $prevLabel plus ADR-078', ({ next, prev, label, prevLabel, agent, prevDef, nextDef, added, blocks }) => {
@@ -241,6 +241,6 @@ describe('sales-web@27: no formal quote without the visitor\'s email (owner 2026
   });
 
   it('only sales-web@27 and its successors @28 and @29 require it', () => {
-    expect([...SALES_WEB_EMAIL_REQUIRED_PROFILES]).toEqual(['sales-web@27', 'sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32']);
+    expect([...SALES_WEB_EMAIL_REQUIRED_PROFILES]).toEqual(['sales-web@27', 'sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33']);
   });
 });

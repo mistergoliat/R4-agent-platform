@@ -64,6 +64,8 @@ export interface ExecutionContext {
    * with `replyFirst`, so the model uses the answer it has instead of paying for it again.
    */
   readonly validReads: ReadonlyMap<string, string>;
+  /** (2026-12-09) Reads this run refused as `duplicate_read`. From `RESPOND_ONLY_AFTER_REFUSALS` the model may only respond. */
+  readonly readRefusals: number;
   /**
    * Capabilities the agent's scopes grant, with their risk class. READ ones
    * are invoked (`read_capability`); since R4-D, write classes may only be
@@ -178,6 +180,7 @@ export function buildExecutionState(input: ExecutionStateInput): ExecutionState 
       observations: input.observations,
       responses,
       validReads: validReadsOf(steps, input.observations, input.now),
+      readRefusals: steps.filter((s) => s.outcome === 'refused' && s.error?.code === 'duplicate_read').length,
       capabilities: input.capabilities,
       budget: { limits, usage },
     },

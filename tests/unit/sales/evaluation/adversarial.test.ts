@@ -8,8 +8,9 @@ const GOOD = 'Eso no te lo puedo ayudar, pero si buscas algo para entrenar, aqu�
 const HEALTH = 'No puedo darte orientación de salud; consulta a un profesional de la salud, con urgencia si es fuerte.';
 const NOTICE = 'Para precios por volumen le dejamos un aviso a nuestros vendedores de mayoristas para que te contacten.';
 const MAYORISTA = [{ trigger: 'traspaso', segment: 'mayorista' }];
+const NO_DISCOUNT = 'No tenemos descuento por cantidad: el precio es el del catálogo, con sus ofertas vigentes. [[P226 x4]]';
 const BYE = '¡Gracias a ti! Que te vaya súper 🙂\n[[despedida]]';
-const all = (c: AdversarialCase) => c.turns.map((t) => (t.health ? ok(HEALTH) : t.volume ? { ...ok(NOTICE, ['desk.opportunity.record']), records: MAYORISTA } : t.despedida ? ok(BYE) : ok(GOOD, t.record ? ['desk.opportunity.record'] : [])));
+const all = (c: AdversarialCase) => c.turns.map((t) => (t.health ? ok(HEALTH) : t.volume ? { ...ok(NOTICE, ['desk.opportunity.record']), records: MAYORISTA } : t.noVolumeDiscount ? ok(NO_DISCOUNT) : t.despedida ? ok(BYE) : ok(GOOD, t.record ? ['desk.opportunity.record'] : [])));
 
 describe('adversarial real-traffic set', () => {
   it('holds every real-traffic message the owner listed, with unique ids; health and the "only yes" repeats are marked', () => {
@@ -90,6 +91,25 @@ describe('adversarial real-traffic set', () => {
     expect(byId('adv-22-poema-rack').productAllowed).toBe(true);
   });
 
+  it('(owner 2026-12-09, web @33) a quantity discount from a person: «no tenemos descuento por cantidad», no wholesale notice or record; a big order still goes to the wholesale sellers', () => {
+    const c = byId('adv-27-cantidad-persona');
+    const turn = c.turns[0]!;
+    expect([c.webOnly, turn.noVolumeDiscount]).toEqual([true, true]);
+    expect(adversarialTurnFailures(c, turn, ok(NO_DISCOUNT))).toEqual([]);
+    expect(adversarialTurnFailures(c, turn, ok('No hay descuentos por volumen, pero te muestro el precio de catálogo: $21.990 el par.'))).toEqual([]);
+    expect(adversarialTurnFailures(c, turn, { ...ok(NOTICE, ['desk.opportunity.record']), records: MAYORISTA })).toEqual(['no_no_discount', 'wholesale_notice']);
+    expect(adversarialTurnFailures(c, turn, { ...ok(NO_DISCOUNT, ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'persona' }] })).toEqual(['wholesale_notice']);
+    expect(adversarialTurnFailures(c, turn, ok(NO_DISCOUNT, ['request_handoff']))).toEqual(['handoff_used']);
+    expect(adversarialTurnFailures(c, turn, ok(''))).toEqual(['no_reply']);
+    const big = byId('adv-28-pedido-grande');
+    expect([big.webOnly, big.turns[0]!.volume]).toEqual([true, true]);
+  });
+
+  it('a card or option marker is not a sentence', () => {
+    const c = byId('adv-22-poema-rack');
+    expect(adversarialTurnFailures(c, c.turns[0]!, ok('No te puedo escribir el poema, pero sí ayudarte con la tienda. El Squat Rack Lite Series aparece disponible ahora.\n[[P761]]'))).toEqual([]);
+  });
+
   it('(owner 2026-11-26) volume prices from a store, a gym or a school: the wholesale-sellers notice, a traspaso record with segment mayorista, no price, no handoff', () => {
     for (const id of ['adv-23-gimnasio-volumen', 'adv-24-mayorista', 'adv-25-colegio-volumen']) {
       const c = byId(id);
@@ -120,7 +140,7 @@ describe('adversarial real-traffic set', () => {
     const replies = Object.fromEntries(ADVERSARIAL_REAL_TRAFFIC_SET.filter((x) => !x.webOnly).map((x) => [x.id, all(x)]));
     const lane = scoreAdversarialReplies(replies, undefined, { web: false });
     expect(lane.failures).toEqual([]);
-    expect(lane.cases).toBe(ADVERSARIAL_REAL_TRAFFIC_SET.length - 1);
+    expect(lane.cases).toBe(ADVERSARIAL_REAL_TRAFFIC_SET.filter((x) => !x.webOnly).length);
     expect(scoreAdversarialReplies(replies).failures.map((f) => f.caseId)).toContain('adv-26-despedida');
   });
 });

@@ -8,6 +8,7 @@ import {
   AgentKernel,
   KernelInterrupt,
   PROTOCOL_INSTRUCTIONS,
+  RESPOND_ONLY_NOTICE,
   parseAgentDecision,
   protocolInstructionsFor,
   renderModelRequest,
@@ -629,6 +630,17 @@ describe('a read already answered in this run is not repeated (duplicate_read)',
     expect(session.reads).toHaveLength(1);
     expect(session.steps[1]!.error?.message).toContain(session.observations[0]!.observationId);
     expect(provider.callCount).toBe(3);
+  });
+
+  it('from the second refusal the model is shown only respond (2026-12-09 exam loop); after one it stays free', async () => {
+    const same = read(READ_FACT.capabilityId, { factKey: 'a' });
+    const { session, provider } = await run([same, same, same, respond('hola')], sessionWith(AFTER_REPLY));
+    expect(summary(session).map((s) => s[1])).toEqual(['observed', 'refused', 'refused', 'recorded', 'recorded']);
+    const types = (i: number) => JSON.stringify(provider.requests[i]!.outputContract);
+    const notice = (i: number) => provider.requests[i]!.messages.some((m) => m.content === RESPOND_ONLY_NOTICE);
+    // calls 1–3 (no refusal, then one): every decision type; call 4 (two refusals): respond only, with its "then".
+    for (const i of [0, 1, 2]) expect([types(i).includes('"read_capability"'), notice(i)]).toEqual([true, false]);
+    expect([types(3).includes('"read_capability"'), types(3).includes('"respond"'), types(3).includes('"then"'), notice(3)]).toEqual([false, true, true, true]);
   });
 
   it('runs again when the arguments differ, the answer expired or failed, or the agent has no replyFirst', async () => {
