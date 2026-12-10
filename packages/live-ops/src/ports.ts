@@ -1,3 +1,4 @@
+import type { InputContext } from '@r4/contracts';
 import type { AutonomyControlsState } from './autonomy.js';
 import type { ContactFeedbackEvent, OutboundDocument, ProviderStatusEvent, SessionTranscriptEvent } from './channel.js';
 import type { DispatchDecision, DispatchFacts, OutboundOrigin, OutboundStatus, SubmissionDisposition, SubmissionResult } from './delivery.js';
@@ -57,6 +58,8 @@ export interface InboundEventRecord {
   readonly receivedAt: string;
   readonly settledAt: string | null;
   readonly correlationId: string;
+  /** (ADR-079 D2) The adapter's validated input context, kept only until the input is durable in R4 (then cleared). */
+  readonly inputContext?: InputContext | null;
 }
 
 export interface NewInboundEvent {
@@ -74,6 +77,8 @@ export interface NewInboundEvent {
   readonly status: 'received' | 'rejected';
   readonly failureCode: string | null;
   readonly correlationId: string;
+  /** (ADR-079 D2) Only with text content. */
+  readonly inputContext?: InputContext | null;
 }
 
 /** What the inbound transaction needs, besides the event, to build the trusted context. */

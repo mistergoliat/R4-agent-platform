@@ -400,6 +400,22 @@ describe('ADR-079 D5: read_capability.replyWith against PostgreSQL', () => {
     expect(reply.decision).toEqual({ type: 'respond', content: message });
   });
 
+  it('the same read again while its answer is valid: refused (duplicate_read), nothing runs, the model is told, the turn closes', async () => {
+    const plain: FakeModelStep = { type: 'structured', data: { type: 'read_capability', capabilityId: MESSAGE_ID, arguments: { offerKey: 'o-1' } } };
+    const taskId = await createTask('dup-read');
+    const w = await worker({ capabilities: withMessage(platform.pool, 'm'), script: [plain, plain, respond('Listo.')] });
+    await runToEnd(w);
+    expect(await stepSummary(taskId)).toEqual([
+      ['read_capability', 'observed', 'model', null],
+      ['read_capability', 'refused', 'model', 'duplicate_read'],
+      ['respond', 'recorded', 'model', null],
+      ['wait', 'recorded', 'platform', null],
+    ]);
+    expect(w.provider.callCount).toBe(3);
+    expect(JSON.stringify(w.provider.requests[2])).toContain('read.not_repeated');
+    expect(JSON.stringify(w.provider.requests[1])).not.toContain('read.not_repeated');
+  });
+
   it('the owner withholds the message: nothing is sent; the model decides with the observation', async () => {
     const taskId = await createTask('d5-withheld');
     const w = await worker({ capabilities: withMessage(platform.pool, null), script: [readWith, respond('La oferta no está disponible.')] });

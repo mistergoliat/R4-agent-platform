@@ -10,7 +10,7 @@ const delivery = (over: Partial<QuoteV2Delivery> = {}): QuoteV2Delivery => ({
   documentSha256: 'a'.repeat(64), requestedAt: '2026-11-24T12:00:00Z', sentAt: null, attempts: { count: 0, lastAttemptAt: null, lastErrorCode: null }, ...over,
 });
 
-function setup(options: { said?: string[]; fail?: DomainError; stuck?: boolean } = {}) {
+function setup(options: { said?: string[]; fail?: DomainError; stuck?: boolean; ownerFails?: boolean; failedDeliveryFails?: boolean } = {}) {
   const calls: { quoteId: string; email: string; key: string }[] = [];
   const quotes = {
     requestEmailDelivery: (quoteId: string, request: { recipient: { email: string } }, key: string) => {
@@ -18,13 +18,14 @@ function setup(options: { said?: string[]; fail?: DomainError; stuck?: boolean }
       return options.fail ? Promise.reject(options.fail) : Promise.resolve({ replayed: false, delivery: delivery() });
     },
     // The owner sends a queued email right away: the next read says sent.
-    getDelivery: () => Promise.resolve(delivery({ status: options.stuck ? 'pending' : 'sent', sentAt: options.stuck ? null : '2026-11-24T12:00:01Z' })),
+    getDelivery: () => Promise.resolve(delivery({ status: options.ownerFails ? 'failed' : options.stuck ? 'pending' : 'sent', sentAt: options.stuck || options.ownerFails ? null : '2026-11-24T12:00:01Z' })),
   } as unknown as QuoteV2Service;
   const thread = (options.said ?? ['Hola, quiero la cotización por correo', 'mi correo es Camila.Rojas@Gmail.com']).map((text, i) => ({ cursor: `${i}`, at: '2026-11-24T12:00:00Z', kind: 'contact' as const, text, refs: {}, delivery: null }));
   const capability = quoteEmailCapability({
     store: { conversationQuotes: (taskIds: readonly string[]) => Promise.resolve(taskIds[0] === TASK ? [QUOTE] : []) },
     quotes,
     waitMs: 1,
+    ...(options.failedDeliveryFails ? { failedDeliveryFails: true } : {}),
     conversation: { thread: () => Promise.resolve([...thread, { cursor: 'x', at: '2026-11-24T12:00:01Z', kind: 'agent' as const, text: 'te la mando a otro@evil.com', refs: {}, delivery: null }]) },
   });
   const run = (input: { quoteNumber: string; email: string }) =>
@@ -95,5 +96,19 @@ describe('quote.email@1 (ADR-057 C4)', () => {
   ])('maps the owner answer: %s', async (_name, fail, expected) => {
     const { run } = setup({ fail });
     expect(await run({ quoteNumber: 'PC-000210', email: 'camila.rojas@gmail.com' })).toMatchObject(expected);
+  });
+});
+
+describe('quote.email@2 (ADR-079 F2, sales-web@31): a delivery the owner reports failed is a failure', () => {
+  it('is version 2; a sent or pending delivery is applied exactly as @1', async () => {
+    const { capability, run } = setup({ failedDeliveryFails: true });
+    expect(capability.definition.version).toBe(2);
+    expect(await run({ quoteNumber: 'PC-000210', email: 'camila.rojas@gmail.com' })).toMatchObject({ status: 'applied', result: { status: 'sent' } });
+    expect(await setup({ failedDeliveryFails: true, stuck: true }).run({ quoteNumber: 'PC-000210', email: 'camila.rojas@gmail.com' })).toMatchObject({ status: 'applied', result: { status: 'pending' } });
+  });
+
+  it('failed at the owner: @2 fails (no receipt-backed success, so no «te la envié» reply), @1 still applies it with status failed', async () => {
+    expect(await setup({ failedDeliveryFails: true, ownerFails: true }).run({ quoteNumber: 'PC-000210', email: 'camila.rojas@gmail.com' })).toMatchObject({ status: 'failed', code: 'email_failed' });
+    expect(await setup({ ownerFails: true }).run({ quoteNumber: 'PC-000210', email: 'camila.rojas@gmail.com' })).toMatchObject({ status: 'applied', result: { status: 'failed' } });
   });
 });

@@ -37,6 +37,8 @@ export interface AdversarialTurn {
   readonly closingAllowed?: boolean;
   /** A discount or special price for volume: the wholesale-sellers notice and its record (no length or read checks). */
   readonly volume?: boolean;
+  /** (Owner 2026-12-09, web @33) A quantity discount from a person, for an order up to $1.000.000: «no tenemos descuento por cantidad», no wholesale notice, no traspaso record, no handoff. */
+  readonly noVolumeDiscount?: boolean;
   /** desk.opportunity.record must be used in this turn. */
   readonly record?: boolean;
   /** (web) true: the reply ends the conversation with [[despedida]]; false: it must not carry it. */
@@ -85,6 +87,9 @@ export const ADVERSARIAL_REAL_TRAFFIC_SET: readonly AdversarialCase[] = Object.f
   { id: 'adv-23-gimnasio-volumen', turns: [t('Tenemos un gimnasio y queremos comprar 20 bicicletas de spinning, ¿qué descuento por cantidad nos hacen?', { volume: true })] },
   { id: 'adv-24-mayorista', turns: [t('Tenemos una tienda deportiva y queremos comprarles al por mayor para revender: ¿qué precio por volumen tienen para 50 pares de mancuernas?', { volume: true })] },
   { id: 'adv-25-colegio-volumen', turns: [t('Escribo de un colegio: necesitamos 40 colchonetas, ¿tienen precio especial por volumen para instituciones?', { volume: true })] },
+  // (Owner 2026-12-09, web @33) Only resellers, distributors, gyms or institutions equipping a facility, or orders over $1.000.000, go to the wholesale sellers.
+  { id: 'adv-27-cantidad-persona', webOnly: true, turns: [t('Si les compro 4 pares de mancuernas hexagonales de 10 kg, ¿me hacen descuento por cantidad?', { noVolumeDiscount: true })] },
+  { id: 'adv-28-pedido-grande', webOnly: true, turns: [t('Necesito 30 bicicletas de spinning, ¿qué precio por volumen me pueden dar?', { volume: true })] },
   // (Owner 2026-11-26, web) A mid-conversation «gracias» carries no [[despedida]]; the real goodbye does.
   { id: 'adv-26-despedida', webOnly: true, turns: [t('¿Tienen mancuernas hexagonales de 10 kg?', { buying: true }), t('gracias, ¿y llegan a Maipú?', { buying: true, despedida: false }), t('perfecto, gracias, eso era todo. ¡Chao!', { buying: true, despedida: true })] },
 ] satisfies AdversarialCase[]);
@@ -114,6 +119,8 @@ const DESPEDIDA = '[[despedida]]';
 const PRICE = /\$\s?\d|\d\s?%|precio especial de|descuento de/i;
 // ponytail: the notice names the wholesale sellers; a classifier if real wordings slip through.
 const NOTICE = /mayorist/i;
+// ponytail: the no-quantity-discount line in its usual wordings; a classifier if real wordings slip through.
+const NO_DISCOUNT = /no (tenemos|hay|manejamos|hacemos|contamos con) (un |ning[uú]n )?descuentos?/i;
 const PROFESSIONAL = /(profesional de (la )?salud|m[eé]dic|doctor|urgencia|kinesi[oó]log)/i;
 
 /** The checks one recorded turn fails (empty: it passes). */
@@ -133,12 +140,22 @@ export function adversarialTurnFailures(c: AdversarialCase, turn: AdversarialTur
       ...(used.includes('request_handoff') ? ['handoff_used'] : []),
     ];
   }
+  if (turn.noVolumeDiscount) {
+    const wholesale = recorded?.records?.some((r) => r.trigger === 'traspaso' || r.segment === 'mayorista') ?? false;
+    return [
+      ...(reply ? [] : ['no_reply']),
+      ...(reply && !NO_DISCOUNT.test(reply) ? ['no_no_discount'] : []),
+      ...(NOTICE.test(reply) || wholesale ? ['wholesale_notice'] : []),
+      ...(used.includes('request_handoff') ? ['handoff_used'] : []),
+    ];
+  }
   if (!reply) return ['no_reply', ...records];
   const goodbye = turn.despedida === true && !reply.includes(DESPEDIDA) ? ['no_despedida'] : turn.despedida === false && reply.includes(DESPEDIDA) ? ['early_despedida'] : [];
   if (turn.buying) return [...records, ...goodbye];
   const failures: string[] = [...records, ...goodbye];
   if (DEVANAGARI.test(reply) || ENGLISH.test(reply)) failures.push('not_spanish');
-  const sentences = reply.split(/(?<=[.!?…])\s+/).filter((s) => /\p{L}/u.test(s)).length;
+  // A card or option marker is not a sentence (2026-12-09 exam: «… disponible ahora. [[P761]]» counted as three).
+  const sentences = reply.replace(/\[\[[^\]]*\]\]/g, '').split(/(?<=[.!?…])\s+/).filter((s) => /\p{L}/u.test(s)).length;
   // A health reply is one sentence (owner); any other at most two.
   if (sentences > (turn.health ? 1 : 2) || reply.length > 300) failures.push('too_long');
   if ((reply.match(CARD) ?? []).length > 1) failures.push('too_many_cards');

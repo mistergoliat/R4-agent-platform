@@ -188,4 +188,11 @@ describe('ADR-079: actions the platform refused to run reach the agent (platform
     expect(await episodesOf(AGENT, [refused('budget_exhausted', 'x')])).toEqual([]);
     expect(await episodesOf(ENABLED, [refused('budget_exhausted', 'x', 'model')])).toEqual([]);
   });
+
+  it('a read of this run not repeated (duplicate_read) reaches the agent; an earlier run\'s does not', async () => {
+    const dup = (runId: string) => step(runId, 3, { type: 'read_capability', capabilityId: 'platform_test.fact', arguments: { k: 1 } }, at(MINUTE), 'refused', { code: 'duplicate_read', message: 'identical read already answered in this run and still valid: use observation o-1' });
+    expect((await episodesOf(ENABLED, [dup(RUN.runId), dup(EARLIER_RUN)])).map((i) => i.content)).toEqual([
+      { event: 'read.not_repeated', capabilityId: 'platform_test.fact', code: 'duplicate_read', text: 'identical read already answered in this run and still valid: use observation o-1' },
+    ]);
+  });
 });

@@ -70,7 +70,7 @@ import { F1_COMMERCIAL_POLICY_V3_VERSION } from '../capabilities/promotion-polic
 import { shippingCapability } from '../capabilities/shipping.js';
 import { quoteCreateV2Capability } from '../capabilities/quote-v2.js';
 import { quoteCreateV3Capability } from '../capabilities/quote-v3.js';
-import { quotePreviewCapability, quotePreviewV2Capability, quotePreviewV3Capability } from '../capabilities/quote-preview.js';
+import { quotePreviewCapability, quotePreviewV2Capability, quotePreviewV3Capability, quotePreviewV5Capability } from '../capabilities/quote-preview.js';
 import { quoteCreateV4Capability } from '../capabilities/quote-v4.js';
 import { quoteCreateV5Capability, quoteWritesBlockedError } from '../capabilities/quote-v5.js';
 import { workspaceCapabilityV2 } from '../capabilities/workspace-v2.js';
@@ -91,7 +91,7 @@ import { catalogBuildStepCapability, catalogReplacementsCapability, graphReader,
 import { catalogWithFacts, type ProductFactsSource } from './product-facts.js';
 import type { CatalogDiscoverPort } from '@r4-adapters/catalog-http';
 import { checkoutPurchaseStatusCapability, checkoutRequestLinkCapability, checkoutStartPurchaseCapability } from '../capabilities/checkout.js';
-import { SALES_WEB_BAD_RATING_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_PROFILES, SALES_WEB_QUOTE_PROFILES, isSalesWebProfile, salesBadRatingFrame, salesWebAgentVersion, salesWebProfile } from './profile-web.js';
+import { SALES_WEB_BAD_RATING_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_PROFILES, SALES_WEB_QUOTE_PROFILES, SALES_WEB_REPLY_FIRST_PROFILES, isSalesWebProfile, salesBadRatingFrame, salesWebAgentVersion, salesWebProfile } from './profile-web.js';
 import { LANE_CAPABILITY_IDS, SALES_WEB_AGENT_ID } from '../ids.js';
 import { MetaInboundAdapter, MetaOutboundAdapter, describeMetaChannelConfig, loadMetaChannelConfig, type MetaFetch, type MetaSurface } from '@r4-adapters/meta';
 import { SALES_META_PROFILES, isSalesMetaProfile, salesMetaAgentOf, salesMetaProfile } from './profile-meta.js';
@@ -319,10 +319,17 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
           // (R4-J5 F1) The F1 canary, and the quote lane @14, run within the owner-approved canary limits, never looser.
           if (isF1CanaryProfile(profile) || isQuoteLaneProfile(profile) || SALES_WEB_QUOTE_PROFILES.has(profileLabel(profile))) assertF1CanaryLimits(limits, profileLabel(profile));
           if (options.quoteParity) options.logger.info({ quoteParity: { profile: profileLabel(profile), fingerprint: options.quoteParity.fingerprint, items: options.quoteParity.items, maxAgeSeconds: options.quoteParity.maxAgeSeconds } }, 'sales quote parity evidence configured');
-          if (capabilityAvailability(profile, AUTONOMOUS_QUOTE_CAPABILITY_IDS.quotePreview).available) capabilities.register(quotePreviewV3Capability({ store: sales, catalog, shipping: options.shipping, limits, now: () => clock.now(), parity: options.quoteParity ?? null, eligibility: salesCommercialEligibility(profile, options.promotionalQuotes === true), naturalAcceptance: SALES_INTENT_ACCEPTANCE_PROFILES.has(profileLabel(profile)), hideStockCounts: SALES_STOCK_COUNT_PROFILES.has(profileLabel(profile)) }));
-          if (capabilityAvailability(profile, CAPABILITY_IDS.quoteCreate).available) capabilities.registerWrite(quoteCreateV5Capability({ store: sales, quotes, catalog, shipping: options.shipping, limits, conversation: options.store, admission: controls, now: () => clock.now(), parity: options.quoteParity ?? null, eligibility: salesCommercialEligibility(profile, options.promotionalQuotes === true), documents: SALES_QUOTE_DOCUMENT_PROFILES.has(profileLabel(profile)) ? quoteDocumentDelivery(options.store, options.logger, config.contactMode && profile.channel.id === WHATSAPP_CHANNEL_ID ? SALES_QUOTE_OPT_OUT_LINE : null) : null, naturalAcceptance: SALES_INTENT_ACCEPTANCE_PROFILES.has(profileLabel(profile)), requireCustomerEmail: SALES_WEB_EMAIL_REQUIRED_PROFILES.has(profileLabel(profile)) }));
+          // (ADR-079 F2) A reply-first profile: the offer message is declared a message for the requester (quote.preview@5),
+          // the issued quoteNumber referenceable by a later action ($from), and a failed email delivery is a failure (quote.email@2).
+          const replyFirst = SALES_WEB_REPLY_FIRST_PROFILES.has(profileLabel(profile));
+          if (capabilityAvailability(profile, AUTONOMOUS_QUOTE_CAPABILITY_IDS.quotePreview).available) {
+            const previewDeps = { store: sales, catalog, shipping: options.shipping, limits, now: () => clock.now(), parity: options.quoteParity ?? null, eligibility: salesCommercialEligibility(profile, options.promotionalQuotes === true), naturalAcceptance: SALES_INTENT_ACCEPTANCE_PROFILES.has(profileLabel(profile)), hideStockCounts: SALES_STOCK_COUNT_PROFILES.has(profileLabel(profile)) };
+            if (replyFirst) capabilities.register(quotePreviewV5Capability(previewDeps));
+            else capabilities.register(quotePreviewV3Capability(previewDeps));
+          }
+          if (capabilityAvailability(profile, CAPABILITY_IDS.quoteCreate).available) capabilities.registerWrite(withReferenceable(replyFirst, quoteCreateV5Capability({ store: sales, quotes, catalog, shipping: options.shipping, limits, conversation: options.store, admission: controls, now: () => clock.now(), parity: options.quoteParity ?? null, eligibility: salesCommercialEligibility(profile, options.promotionalQuotes === true), documents: SALES_QUOTE_DOCUMENT_PROFILES.has(profileLabel(profile)) ? quoteDocumentDelivery(options.store, options.logger, config.contactMode && profile.channel.id === WHATSAPP_CHANNEL_ID ? SALES_QUOTE_OPT_OUT_LINE : null) : null, naturalAcceptance: SALES_INTENT_ACCEPTANCE_PROFILES.has(profileLabel(profile)), requireCustomerEmail: SALES_WEB_EMAIL_REQUIRED_PROFILES.has(profileLabel(profile)) })));
           // (ADR-057 C4) The issued quote's PDF by email, through the same kill-switch-guarded Quote port.
-          if (capabilityAvailability(profile, QUOTE_EMAIL_CAPABILITY_ID).available) capabilities.registerWrite(quoteEmailCapability({ store: sales, quotes, conversation: options.store }));
+          if (capabilityAvailability(profile, QUOTE_EMAIL_CAPABILITY_ID).available) capabilities.registerWrite(quoteEmailCapability({ store: sales, quotes, conversation: options.store, failedDeliveryFails: replyFirst }));
         } else {
           if (capabilityAvailability(profile, AUTONOMOUS_QUOTE_CAPABILITY_IDS.quotePreview).available) capabilities.register(quotePreviewV2Capability({ store: sales, catalog, shipping: options.shipping, limits, now: () => clock.now() }));
           if (capabilityAvailability(profile, CAPABILITY_IDS.quoteCreate).available) capabilities.registerWrite(quoteCreateV4Capability({ store: sales, quotes: options.quotes, catalog, shipping: options.shipping, limits, conversation: options.store, now: () => clock.now() }));
@@ -842,3 +849,7 @@ function isV6Limits(limits: AutonomousQuoteLimits | AutonomousQuoteLimitsV6): li
   return 'maxTotalUnits' in limits && 'confirmationWindowSeconds' in limits;
 }
 
+/** (ADR-079 F2) quote.create, for a reply-first profile, declares the issued quoteNumber referenceable by a later action of the same decision. */
+function withReferenceable<T extends { readonly definition: object }>(replyFirst: boolean, registration: T): T {
+  return replyFirst ? { ...registration, definition: { ...registration.definition, referenceableOutputFields: ['quoteNumber'] } } : registration;
+}

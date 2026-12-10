@@ -19,7 +19,7 @@ import type {
  * Web chat channel (ADR-046). The edge (the service behind the website's chat iframe) is the "provider": it owns visitor
  * sessions and consent, signs every notification it sends to R4, and receives R4's replies. This adapter is pure transport:
  * it knows no agent, store, product or cart. The only page information it carries is a validated, explicitly unverified
- * hint appended to the visitor's text (Core's canonical inbound has no structured context field yet).
+ * hint appended to the visitor's text and (ADR-079 D2) the open product as the input's structured context.
  *
  * Signature (both directions): `x-r4-web-timestamp: <epoch ms>` and `x-r4-web-signature: sha256=<hex>` where the hex is
  * HMAC-SHA256(secret, `${timestamp}.${rawBody}`). Fails closed on a missing, malformed, stale or wrong signature.
@@ -29,6 +29,12 @@ export const WEB_EDGE_CONTRACT_REF = 'r4-web-edge v1 (ADR-046): signed JSON even
 export const WEB_SIGNATURE_HEADER = 'x-r4-web-signature';
 export const WEB_TIMESTAMP_HEADER = 'x-r4-web-timestamp';
 const PAGES = ['index', 'product', 'category', 'cart', 'search', 'other'] as const;
+/**
+ * (2026-12-09, store module 0.6.38) On a phone the store's chat button says one short phrase and the chat shows it as
+ * the agent's first message; the visitor's next message carries its code. The phrase is written here, from the code:
+ * no browser text reaches the agent.
+ */
+const INVITES: Readonly<Record<string, string>> = Object.freeze({ elegir: '¿Te ayudo a elegir?', parecido: '¿Te muestro uno parecido?', despacho: '¿Te calculo el despacho?', buscas: '¿Qué buscas hoy?', buscar: '¿Te ayudo a buscarlo?' });
 
 /** What the agent can say it is doing while it works (ADR-046): a catalog search, Discover, a product or a shipping quote. */
 export const WEB_PROGRESS_STEPS = ['search', 'discover', 'product', 'shipping', 'build'] as const;
@@ -117,7 +123,22 @@ export function pageHint(context: unknown): string | null {
   if (cart.length) parts.push(`su carrito tiene ${cart.join(', ')}`);
   const kit = itemLines(context.kit);
   if (kit.length) parts.push(`en Mi gym armó ${kit.join(', ')}`);
+  const invite = typeof context.invite === 'string' && Object.hasOwn(INVITES, context.invite) ? INVITES[context.invite] : undefined;
+  if (invite) parts.push(`el chat le mostró «${invite}» como tu primer mensaje y el cliente responde a eso`);
   return parts.length ? `[Contexto informado por el navegador, no verificado: ${parts.join('; ')}.]` : null;
+}
+
+/**
+ * (ADR-079 D2) The input context of a message: only the open product page, rebuilt from validated integers (its catalog
+ * key and, when an option is chosen, the option's key). Like the hint, the browser is no authority: it can only select
+ * the read an agent definition prepares; the data comes from the catalog.
+ */
+export function pageContext(context: unknown): CanonicalInbound['context'] {
+  if (!isObject(context) || context.page !== 'product') return undefined;
+  const productId = positiveId(context.productId);
+  if (productId === null) return undefined;
+  const variant = positiveId(context.productAttributeId);
+  return { page: 'product', productKey: catalogKey(productId, 0), ...(variant !== null ? { itemKey: catalogKey(productId, variant) } : {}) };
 }
 
 const positiveId = (v: unknown): number | null => (Number.isInteger(v) && (v as number) > 0 && (v as number) < 1e9 ? (v as number) : null);
@@ -213,10 +234,12 @@ export class WebInboundAdapter implements InboundChannelAdapter {
       else if (!text) rejected.push({ providerEventId: id, reason: 'empty_text' });
       else {
         const hint = pageHint(e.context);
+        const context = pageContext(e.context);
         const body = hint ? `${text.slice(0, 8000 - hint.length - 2)}\n\n${hint}` : text.slice(0, 8000);
         inbound.push({
           channel: WEB_CHANNEL_ID, accountRef: this.#config.accountRef, conversationRef: e.conversationRef, senderRef: e.conversationRef, providerEventId: id,
           occurredAt: occurred.toISOString(), content: { kind: 'text', text: body }, metadata: { page: isObject(e.context) && typeof e.context.page === 'string' ? e.context.page.slice(0, 16) : 'none' },
+          ...(context ? { context } : {}),
         });
       }
     }

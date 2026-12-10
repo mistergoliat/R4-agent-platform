@@ -49,6 +49,8 @@ export interface QuoteEmailDeps {
   /** How many times (and how often) to re-read a queued delivery before answering; defaults 8 × 1 s. */
   readonly waitPolls?: number;
   readonly waitMs?: number;
+  /** (ADR-079 F2) quote.email@2: a delivery the owner reports failed is a failed execution, never an applied result. */
+  readonly failedDeliveryFails?: boolean;
 }
 
 type Refusal = Extract<WriteExecutionResult<never>, { status: 'rejected' | 'failed' }>;
@@ -68,7 +70,7 @@ export function quoteEmailCapability(deps: QuoteEmailDeps): WriteCapabilityRegis
   return {
     definition: {
       capabilityId: QUOTE_EMAIL_CAPABILITY_ID,
-      version: 1,
+      version: deps.failedDeliveryFails === true ? 2 : 1,
       description:
         'Emails the PDF of a quote issued in this conversation to the customer, through the quote owner. Use it only when the customer asked for the quote by email and wrote their email address in this conversation; pass the quoteNumber of the issued quote and that address exactly as they wrote it. Refused, with nothing sent, when the quote was not issued in this conversation, when the address does not appear in the customer\'s own messages (ask them to write it), when it is not a single valid address, when the customer already wrote two other addresses in this conversation (only the first two can receive quotes; ask which one), or when email is unavailable right now (say so; never promise the email). The result gives only the masked address (for example ca***@gmail.com) and the status: sent = tell the customer it was sent there; pending or sending = it is on its way there; failed = it could not be sent. Never the full address, and never that it arrived.',
       owner: 'quote',
@@ -108,6 +110,8 @@ export function quoteEmailCapability(deps: QuoteEmailDeps): WriteCapabilityRegis
             break; // a failed read changes nothing: the delivery stays queued with the owner
           }
         }
+        // (@2) Nothing was sent: never a success, so a reply drafted for success (replyOnSuccess) is never sent.
+        if (deps.failedDeliveryFails === true && delivery.status === 'failed') return { status: 'failed', code: 'email_failed', message: 'the quote owner could not send the email (nothing was sent): tell the customer plainly; never promise the email' };
         return { status: 'applied', result: { quoteNumber: quote.quoteNumber, status: delivery.status, recipientMasked: delivery.recipientMasked }, resourceRef: `quote-delivery:${delivery.deliveryId}`, externalOperationRef: key, replayed: false };
       } catch (error) {
         if (!(error instanceof DomainError)) throw error;
