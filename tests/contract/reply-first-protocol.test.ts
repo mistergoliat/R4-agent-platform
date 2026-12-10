@@ -28,7 +28,7 @@ function files(dir: string): string[] {
 describe('ADR-079 F1: extensions are off unless a definition declares them', () => {
   it('only the sales-web v31 definition declares replyFirst (F2, web); F3 is a separate phase', () => {
     const declaring = files(join(ROOT, 'agents')).filter((f) => f.endsWith('.json') && /"replyFirst"/.test(readFileSync(f, 'utf8'))).map((f) => relative(ROOT, f).split(sep).join('/'));
-    expect(declaring).toEqual(['agents/sales/candidates/sales-web.v31.candidate.json', 'agents/sales/candidates/sales-web.v32.candidate.json', 'agents/sales/candidates/sales-web.v33.candidate.json', 'agents/sales/candidates/sales-web.v34.candidate.json']);
+    expect(declaring).toEqual(['agents/sales/candidates/sales-web.v31.candidate.json', 'agents/sales/candidates/sales-web.v32.candidate.json', 'agents/sales/candidates/sales-web.v33.candidate.json', 'agents/sales/candidates/sales-web.v34.candidate.json', 'agents/sales/candidates/sales-web.v35.candidate.json']);
   });
 
   it('every shipped agent definition renders the base protocol and schema', async () => {
