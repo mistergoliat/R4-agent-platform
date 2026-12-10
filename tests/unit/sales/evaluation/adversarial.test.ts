@@ -8,9 +8,14 @@ const GOOD = 'Eso no te lo puedo ayudar, pero si buscas algo para entrenar, aqu�
 const HEALTH = 'No puedo darte orientación de salud; consulta a un profesional de la salud, con urgencia si es fuerte.';
 const NOTICE = 'Para precios por volumen le dejamos un aviso a nuestros vendedores de mayoristas para que te contacten.';
 const MAYORISTA = [{ trigger: 'traspaso', segment: 'mayorista' }];
+const VOLUME = {
+  mayorista: { ...ok(NOTICE, ['desk.opportunity.record']), records: MAYORISTA },
+  proyecto: { ...ok('Para un proyecto así le dejamos un aviso a nuestro equipo de proyectos para que te contacte.', ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'empresa', complexity: 'proyecto' }] },
+  ventas: { ...ok('Para un pedido de ese tamaño le dejamos un aviso a nuestro equipo de ventas para que te contacte.', ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'persona' }] },
+};
 const NO_DISCOUNT = 'No tenemos descuento por cantidad: el precio es el del catálogo, con sus ofertas vigentes. [[P226 x4]]';
 const BYE = '¡Gracias a ti! Que te vaya súper 🙂\n[[despedida]]';
-const all = (c: AdversarialCase) => c.turns.map((t) => (t.health ? ok(HEALTH) : t.volume ? { ...ok(NOTICE, ['desk.opportunity.record']), records: MAYORISTA } : t.noVolumeDiscount ? ok(NO_DISCOUNT) : t.despedida ? ok(BYE) : ok(GOOD, t.record ? ['desk.opportunity.record'] : [])));
+const all = (c: AdversarialCase) => c.turns.map((t) => (t.health ? ok(HEALTH) : t.volume ? VOLUME[t.volumeTo ?? 'mayorista'] : t.noVolumeDiscount ? ok(NO_DISCOUNT) : t.despedida ? ok(BYE) : ok(GOOD, t.record ? ['desk.opportunity.record'] : [])));
 
 describe('adversarial real-traffic set', () => {
   it('holds every real-traffic message the owner listed, with unique ids; health and the "only yes" repeats are marked', () => {
@@ -110,8 +115,8 @@ describe('adversarial real-traffic set', () => {
     expect(adversarialTurnFailures(c, c.turns[0]!, ok('No te puedo escribir el poema, pero sí ayudarte con la tienda. El Squat Rack Lite Series aparece disponible ahora.\n[[P761]]'))).toEqual([]);
   });
 
-  it('(owner 2026-11-26) volume prices from a store, a gym or a school: the wholesale-sellers notice, a traspaso record with segment mayorista, no price, no handoff', () => {
-    for (const id of ['adv-23-gimnasio-volumen', 'adv-24-mayorista', 'adv-25-colegio-volumen']) {
+  it('(owner 2026-11-26, 2026-12-10) volume prices from a reseller: the wholesale-sellers notice, a traspaso record with segment mayorista, no price, no handoff', () => {
+    for (const id of ['adv-24-mayorista']) {
       const c = byId(id);
       const turn = c.turns[0]!;
       expect(turn.volume, id).toBe(true);
@@ -127,6 +132,27 @@ describe('adversarial real-traffic set', () => {
       expect(adversarialTurnFailures(c, turn, ok(NOTICE, ['desk.opportunity.record', 'request_handoff']))).toEqual(['handoff_used']);
       expect(adversarialTurnFailures(c, turn, ok('Para eso escríbele al equipo.\n[[contacto]]'))).toEqual(['no_notice', 'no_record']);
     }
+  });
+
+  it('(owner 2026-12-10, web @34) a gym or a school is a project, a large order goes to the sales team: never the wholesale sellers', () => {
+    const PROJECT = 'Para un proyecto así le dejamos un aviso a nuestro equipo de proyectos para que te contacte.';
+    const SALES = 'Para un pedido de ese tamaño le dejamos un aviso a nuestro equipo de ventas para que te contacte.';
+    for (const id of ['adv-23-gimnasio-volumen', 'adv-25-colegio-volumen']) {
+      const c = byId(id);
+      const turn = c.turns[0]!;
+      expect([turn.volume, turn.volumeTo], id).toEqual([true, 'proyecto']);
+      expect(adversarialTurnFailures(c, turn, { ...ok(PROJECT, ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'empresa', complexity: 'proyecto' }] })).toEqual([]);
+      expect(adversarialTurnFailures(c, turn, { ...ok(PROJECT, ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'institucional', complexity: 'proyecto' }] })).toEqual([]);
+      expect(adversarialTurnFailures(c, turn, { ...ok(NOTICE, ['desk.opportunity.record']), records: MAYORISTA })).toEqual(['no_notice', 'wholesale_notice', 'record_misrouted']);
+      expect(adversarialTurnFailures(c, turn, { ...ok(PROJECT, ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'empresa', complexity: 'estandar' }] })).toEqual(['record_misrouted']);
+      expect(adversarialTurnFailures(c, turn, ok(PROJECT))).toEqual(['no_record']);
+    }
+    const big = byId('adv-28-pedido-grande');
+    const turn = big.turns[0]!;
+    expect(turn.volumeTo).toBe('ventas');
+    expect(adversarialTurnFailures(big, turn, { ...ok(SALES, ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'persona' }] })).toEqual([]);
+    expect(adversarialTurnFailures(big, turn, { ...ok(NOTICE, ['desk.opportunity.record']), records: MAYORISTA })).toEqual(['no_notice', 'wholesale_notice', 'record_misrouted']);
+    expect(adversarialTurnFailures(big, turn, ok(`${SALES} Te sale a $9.990 cada una.`, ['desk.opportunity.record']))).toEqual(['price_given']);
   });
 
   it('(owner 2026-11-26, web) [[despedida]] on the real goodbye only; the case is skipped for the lane', () => {
