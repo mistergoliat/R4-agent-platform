@@ -14,6 +14,8 @@ const configSchema = z.object({
   R4_DESK_OPERATOR_KEY: z.string().optional(),
   R4_DESK_OPERATORS_FILE: z.string().optional(),
   R4_API_ANONYMOUS_WRITES: z.enum(['enabled', 'disabled']).default('enabled'),
+  R4_CUSTOMER_PROFILE_URL: z.url({ protocol: /^https?$/ }).optional(),
+  R4_CUSTOMER_PROFILE_TOKEN: z.string().min(16).optional(),
 });
 
 export interface ApiConfig {
@@ -36,6 +38,8 @@ export interface ApiConfig {
   readonly deskOperatorsFile?: string;
   /** ADR-050: 'disabled' closes the R4-B anonymous writes. Absent = 'enabled'. */
   readonly anonymousWrites?: 'enabled' | 'disabled';
+  /** (Ventas customer record) Customer Profile base URL and its bearer token (scope customer.identity.resolve only); both or neither. */
+  readonly customerProfile?: { readonly url: string; readonly token: string };
 }
 
 /** Configuration comes only from the environment; invalid config fails the boot. */
@@ -45,6 +49,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): ApiConfig {
     throw new Error(`invalid configuration:\n${z.prettifyError(parsed.error)}`);
   }
   const c = parsed.data;
+  if ((c.R4_CUSTOMER_PROFILE_URL === undefined) !== (c.R4_CUSTOMER_PROFILE_TOKEN === undefined)) {
+    throw new Error('invalid configuration:\nR4_CUSTOMER_PROFILE_URL and R4_CUSTOMER_PROFILE_TOKEN go together');
+  }
   return {
     databaseUrl: c.R4_DATABASE_URL,
     ...(c.R4_QA_DATABASE_URL ? { qaDatabaseUrl: c.R4_QA_DATABASE_URL } : {}),
@@ -59,5 +66,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): ApiConfig {
     ...(c.R4_DESK_OPERATOR_KEY !== undefined ? { deskOperatorKey: c.R4_DESK_OPERATOR_KEY } : {}),
     ...(c.R4_DESK_OPERATORS_FILE !== undefined ? { deskOperatorsFile: c.R4_DESK_OPERATORS_FILE } : {}),
     anonymousWrites: c.R4_API_ANONYMOUS_WRITES,
+    ...(c.R4_CUSTOMER_PROFILE_URL && c.R4_CUSTOMER_PROFILE_TOKEN ? { customerProfile: { url: c.R4_CUSTOMER_PROFILE_URL, token: c.R4_CUSTOMER_PROFILE_TOKEN } } : {}),
   };
 }

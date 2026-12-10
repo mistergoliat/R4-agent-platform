@@ -18,6 +18,7 @@ import type { TaskRuntime, TemporalRuntime } from '@r4/task-runtime';
 import type { ProductionOperator } from '@r4/live-ops';
 import { ARTIFACT_PROPOSAL_STATES, INCIDENT_SIGNATURE, type PostgresAgentDrafts, type PostgresArtifactFacts, type PostgresArtifacts, type PostgresConsoleReads, type PostgresContactLinks, type PostgresContactStore, type PostgresFeedback, type PostgresIncidents, type PostgresTranscripts, type PostgresInsights, type PostgresKnowledge } from '@r4/persistence-postgres';
 import { resolveCorrelationId, runWithCorrelation } from '@r4/observability';
+import type { CustomerRefLookup } from './customer-ref.js';
 import { toErrorResponse } from './errors.js';
 import { unauthenticatedPrincipalResolver, type PrincipalResolver } from './principal.js';
 
@@ -56,6 +57,8 @@ export interface AppDependencies {
   readonly contact?: Pick<PostgresContactStore, 'decisions'>;
   /** (ADR-053 F2) Links between contacts (the person) and the seller's or console's link/revoke. */
   readonly contactLinks?: PostgresContactLinks;
+  /** (Ventas customer record) CP's customer reference of a conversation, never its key; absent = CP not configured. */
+  readonly customerRef?: CustomerRefLookup;
   /** (ADR-069) Session (call) transcripts (read). */
   readonly transcripts?: PostgresTranscripts;
   /** (ADR-052) Releases, quality funnel, learning gaps and autonomy reads. */
@@ -414,6 +417,16 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
           const operator = withLinkScope(request);
           const { id } = parse(taskParams, request.params, 'path');
           return { link: await links.revoke(id, parse(z.strictObject({ reason }), request.body ?? undefined, 'body').reason, operator.humanRef) };
+        }),
+      );
+    }
+
+    if (deps.customerRef) {
+      const customerRef = deps.customerRef;
+      app.get('/v1/tasks/:id/customer', (request) =>
+        inContext(request, async () => {
+          reader(request);
+          return customerRef(parse(taskParams, request.params, 'path').id);
         }),
       );
     }

@@ -27,6 +27,7 @@ const hash = (code: string) => sha256Hex(code);
 let bed: LiveOpsTestbed;
 let api: Platform;
 let store: PostgresContactLinks;
+const cpAsked: string[] = [];
 
 beforeAll(async () => {
   bed = await LiveOpsTestbed.start({ allowlist: [CUSTOMER, OTHER], autonomy: true });
@@ -37,8 +38,13 @@ beforeAll(async () => {
   const config: ApiConfig = {
     databaseUrl: bed.db.url, host: '127.0.0.1', port: 0, logLevel: 'silent', agentDefinitionsDir: SALES_AGENT_DIR, dbPoolMax: 2,
     serviceReaderTokenSha256: createHash('sha256').update(TOKEN).digest('hex'), consoleOperatorKey: KEY, consoleOperatorsFile: operatorsFile, anonymousWrites: 'disabled',
+    customerProfile: { url: 'http://cp.test', token: 'cp-token-0123456789abcdef' },
   };
-  api = await createPlatform(config, { logger: createSilentLogger() });
+  const customerProfileFetch = ((url: string) => {
+    cpAsked.push(url);
+    return Promise.resolve(new Response(JSON.stringify(url.endsWith(`phone=${CUSTOMER}`) ? { status: 'found', customerRef: 'uc_0001' } : { status: 'not_found' }), { status: 200 }));
+  }) as typeof fetch;
+  api = await createPlatform(config, { logger: createSilentLogger(), customerProfileFetch });
 }, 120_000);
 
 afterAll(async () => {
@@ -121,5 +127,19 @@ describe('a person of the team links and undoes (r4-api, contact.link)', () => {
     await expect(bed.rows(`update contact_links set created_by = 'otro' where link_id = $1`, [linkId])).rejects.toThrow(/append-only/);
     await expect(bed.rows(`update contact_links set revoked_at = null, revoked_by = null, revoke_reason = null where link_id = $1`, [linkId])).rejects.toThrow(/append-only/);
     await expect(bed.rows('delete from contact_links where link_id = $1', [linkId])).rejects.toThrow(/append-only/);
+  });
+});
+
+describe('customer of a conversation (Ventas customer record)', () => {
+  it('a reader gets only the Customer Profile reference; the number never leaves R4', async () => {
+    const [a, b] = [await bed.taskOf(CUSTOMER), await bed.taskOf(OTHER)];
+    const read = (task: string, headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` }) => api.app.inject({ method: 'GET', url: `/v1/tasks/${task}/customer`, headers });
+    expect((await read(a, {})).statusCode).toBe(422); // no reader credential: refused like /person
+    const found = await read(a);
+    expect(found.json()).toEqual({ status: 'found', customerRef: 'uc_0001', matchedBy: 'whatsapp' });
+    expect(found.body).not.toContain(CUSTOMER.slice(-8));
+    expect((await read(b)).json()).toEqual({ status: 'not_found', matchedBy: 'whatsapp' });
+    expect(cpAsked).toEqual([`http://cp.test/v1/unified-customers/resolve?phone=${CUSTOMER}`, `http://cp.test/v1/unified-customers/resolve?phone=${OTHER}`]);
+    expect((await read('00000000-0000-4000-8000-000000000000')).statusCode).toBe(404);
   });
 });
