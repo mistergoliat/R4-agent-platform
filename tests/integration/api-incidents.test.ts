@@ -22,6 +22,10 @@ const BEARER = { authorization: `Bearer ${TOKEN}` };
 const ANSWERED = '56911110001';
 const FAILED = '56911110002';
 const WAITING = Array.from({ length: 7 }, (_, i) => `5692222000${i}`);
+/** (owner 2026-12-10) Customers a human holds (active) or waits for (requested), and one outside the rollout. */
+const HELD = '56933330001';
+const QUEUED = '56933330002';
+const EXCLUDED = '56933330003';
 const IN_TEXT = 'Busco trotadora SECRETO-ENTRADA';
 const OUT_TEXT = 'Claro, te ayudo SECRETO-SALIDA';
 const INBOUND_SIGNATURE = 'inbound_problem:-@-:foreign_business_number';
@@ -31,7 +35,7 @@ interface View {
   generatedAt: string;
   incidents: {
     signature: string; detector: string; severity: string; agentId: string | null; agentVersion: number | null; code: string;
-    count: number; firstSeen: string; lastSeen: string; exampleTaskIds: string[];
+    count: number; firstSeen: string; lastSeen: string; exampleTaskIds: string[]; exampleTasks: { taskId: string; at: string }[];
     triage: { state: string; note: string | null; requestUrl: string | null; decidedBy: string | null; decidedAt: string | null };
   }[];
 }
@@ -44,7 +48,7 @@ let mid: Platform;
 const tasks: Record<string, string> = {};
 
 beforeAll(async () => {
-  bed = await LiveOpsTestbed.start({ allowlist: [ANSWERED, FAILED, ...WAITING], autonomy: true });
+  bed = await LiveOpsTestbed.start({ allowlist: [ANSWERED, FAILED, ...WAITING, HELD, QUEUED], autonomy: true });
   // One invalid answer (ADR-028 recovers), then a reply: a failed run, an invalid step, an answered customer.
   bed.next(invalid(), say(OUT_TEXT));
   await bed.customer(ANSWERED, 'wamid.inc.a1', IN_TEXT);
@@ -62,6 +66,22 @@ beforeAll(async () => {
     await bed.customer(waId, `wamid.inc.w${i}`, IN_TEXT);
     tasks[`waiting${i}`] = await bed.taskOf(waId);
   }
+
+  // (owner 2026-12-10) Held conversations nobody answers: one a person took, one waiting for a person, one outside the
+  // rollout (the platform holds it for humans by design), and the answered customer, taken by a person after its reply.
+  for (const [waId, key] of [[HELD, 'held'], [QUEUED, 'queued'], [EXCLUDED, 'excluded']] as const) {
+    await bed.customer(waId, `wamid.inc.${key}`, IN_TEXT);
+    tasks[key] = await bed.taskOf(waId);
+  }
+  const handoff = (taskId: string, status: 'requested' | 'active') =>
+    bed.rows(
+      `insert into human_requests (request_id, task_id, kind, status, human_ref, payload, created_at, updated_at, correlation_id)
+       values ($1, $2, 'handoff', $3, $4, $5::jsonb, clock_timestamp(), clock_timestamp(), 'incident-test')`,
+      [randomUUID(), taskId, status, status === 'active' ? 'oidc:seller-one' : null, JSON.stringify({ summary: 'SECRETO-RESUMEN', contextRefs: [], initiatedBy: 'operator' })],
+    );
+  await handoff(tasks.held!, 'active');
+  await handoff(tasks.queued!, 'requested');
+  await handoff(tasks.answered!, 'active');
 
   // The agent reply took more than 60 s.
   await bed.rows(`update outbound_messages set accepted_at = accepted_at + interval '61 seconds' where task_id = $1 and origin = 'agent'`, [tasks.answered]);
@@ -146,7 +166,7 @@ const triage = (body: object, scopes = ['incident.triage'], headers?: Record<str
 async function view(platform: Platform = now, query = ''): Promise<View> {
   const res = await platform.app.inject({ method: 'GET', url: `/v1/incidents${query}`, headers: BEARER });
   expect(res.statusCode).toBe(200);
-  expect(res.body).not.toMatch(/SECRETO|5691111|5692222|operator-1@|wamid/);
+  expect(res.body).not.toMatch(/SECRETO|5691111|5692222|5693333|operator-1@|seller-one|wamid/);
   return res.json<View>();
 }
 const find = (v: View, signaturePrefix: string) => v.incidents.filter((i) => i.signature.startsWith(signaturePrefix));
@@ -191,9 +211,12 @@ describe('ADR-051 GET /v1/incidents', () => {
     // Four minutes have not passed: nobody is unanswered yet, and the consultation is not late yet.
     expect(find(v, 'customer_unanswered:')).toEqual([]);
     expect(find(v, 'consultation_waiting:')).toEqual([]);
+    expect(find(v, 'handoff_unanswered:')).toEqual([]);
 
     for (const i of v.incidents) {
-      expect(Object.keys(i).sort()).toEqual(['agentId', 'agentVersion', 'code', 'count', 'detector', 'exampleTaskIds', 'firstSeen', 'lastSeen', 'severity', 'signature', 'triage']);
+      expect(Object.keys(i).sort()).toEqual(['agentId', 'agentVersion', 'code', 'count', 'detector', 'exampleTaskIds', 'exampleTasks', 'firstSeen', 'lastSeen', 'severity', 'signature', 'triage']);
+      expect(i.exampleTasks.map((e) => e.taskId)).toEqual(i.exampleTaskIds);
+      for (const e of i.exampleTasks) expect(Date.parse(e.at)).toBeLessThanOrEqual(Date.parse(i.lastSeen));
       expect(i.signature).toBe(`${i.detector}:${i.agentId ?? '-'}@${i.agentVersion ?? '-'}:${i.code}`);
       expect(i.triage).toEqual({ state: 'open', note: null, requestUrl: null, decidedBy: null, decidedAt: null });
       expect(Date.parse(i.firstSeen)).toBeLessThanOrEqual(Date.parse(i.lastSeen));
@@ -208,7 +231,7 @@ describe('ADR-051 GET /v1/incidents', () => {
       const rank = order.indexOf(a.severity) - order.indexOf(b.severity);
       expect(rank < 0 || (rank === 0 && Date.parse(a.lastSeen) >= Date.parse(b.lastSeen)), `${a.signature} before ${b.signature}`).toBe(true);
     }
-    expect(new Set(v.incidents.map((i) => i.detector))).toEqual(new Set(['customer_unanswered', 'run_failed', 'platform_handoff', 'step_error', 'outbound_problem', 'inbound_problem', 'slow_reply', 'consultation_waiting', 'customer_rating_bad']));
+    expect(new Set(v.incidents.map((i) => i.detector))).toEqual(new Set(['customer_unanswered', 'run_failed', 'platform_handoff', 'step_error', 'outbound_problem', 'inbound_problem', 'slow_reply', 'consultation_waiting', 'customer_rating_bad', 'handoff_unanswered']));
   });
 
   it('owner 2026-11-26: a customer is unanswered after 4 minutes, a consultation only after its 10-minute SLA', async () => {
@@ -231,6 +254,29 @@ describe('ADR-051 GET /v1/incidents', () => {
     expect(group).toMatchObject({ severity: 'critical', code: 'no_accepted_reply', count: 7, exampleTaskIds: newest });
     expect(group!.exampleTaskIds).not.toContain(tasks.answered);
     expect(group!.exampleTaskIds).not.toContain(tasks.failed);
+  });
+
+  it('(owner 2026-12-10) handoff_unanswered: a held or queued customer without a reply after 4 minutes, with the waiting input time', async () => {
+    const inputAt = async (taskId: string) => (await bed.rows<{ at: Date }>('select max(received_at) as at from task_inputs where task_id = $1', [taskId]))[0]!.at.toISOString();
+    const v = await view(mid);
+    const [active, ...moreActive] = find(v, 'handoff_unanswered:').filter((i) => i.code === 'active');
+    const [requested, ...moreRequested] = find(v, 'handoff_unanswered:').filter((i) => i.code === 'requested');
+    expect([moreActive, moreRequested]).toEqual([[], []]);
+    expect(active).toMatchObject({ severity: 'high', count: 1, exampleTaskIds: [tasks.held], exampleTasks: [{ taskId: tasks.held, at: await inputAt(tasks.held!) }] });
+    // Waiting for a person on an autonomous conversation counts; the rollout hold (EXCLUDED) and the answered ones do not.
+    expect(requested).toMatchObject({ severity: 'critical', count: 1, exampleTaskIds: [tasks.queued], exampleTasks: [{ taskId: tasks.queued, at: await inputAt(tasks.queued!) }] });
+    expect(JSON.stringify(find(v, 'handoff_unanswered:'))).not.toContain(tasks.excluded);
+    // customer_unanswered still leaves every held conversation out.
+    for (const t of [tasks.held, tasks.queued, tasks.excluded]) expect(find(v, 'customer_unanswered:')[0]!.exampleTaskIds).not.toContain(t);
+
+    // An operator reply accepted after the input answers it.
+    const [binding] = await bed.rows<{ binding_id: string }>('select binding_id from channel_conversation_bindings where task_id = $1', [tasks.held]);
+    await bed.rows(
+      `insert into outbound_messages (outbound_id, origin, task_id, binding_id, channel, idempotency_key, content_sha256, body, status, human_ref, response_key, profile, correlation_id, accepted_at)
+       values ($1, 'operator', $2, $3, 'whatsapp', 'incident-held-reply', $4, $5, 'accepted', 'oidc:seller-one', 'incident-held-reply', 'sales-production@1', 'incident-test', clock_timestamp())`,
+      [randomUUID(), tasks.held, binding!.binding_id, '0'.repeat(64), OUT_TEXT],
+    );
+    expect(find(await view(mid), 'handoff_unanswered:').filter((i) => i.code === 'active')).toEqual([]);
   });
 
   it('the window bounds every detector', async () => {

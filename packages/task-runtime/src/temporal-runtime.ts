@@ -780,7 +780,7 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
       const task = await this.lockTask(uow, found.taskId);
       const request = (await p.human(requestId))!;
       const now = await p.now();
-      requireScope(human, request.kind === 'consultation' ? 'consultation.answer' : request.kind === 'approval' ? 'approval.decide' : 'handoff.manage');
+      requireScope(human, request.kind === 'consultation' ? 'consultation.answer' : request.kind === 'approval' ? 'approval.decide' : body.outcome === 'requeue' ? 'handoff.reassign' : 'handoff.manage');
       const requestHash = fingerprint({ body, humanRef: human.humanRef });
       const previous = await p.response(requestId, body.responseKey);
       if (previous) {
@@ -790,6 +790,7 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
       if (request.status === 'requested' && request.expiresAt && Date.parse(request.expiresAt) <= Date.parse(now)) {
         throw new PlatformError('conflict', 'human_request_expired', 'human request deadline has passed');
       }
+      if (body.outcome === 'requeue') return this.#requeueWithin(uow, task, request, body, human, requestHash, now, events);
       let status: HumanRequest['status'];
       let event: TelemetryEventName;
       if (body.outcome === 'release' && request.kind === 'handoff' && request.status === 'active') {
@@ -821,6 +822,37 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
       else await this.#wakeForConsultation(uow, task, request, wait, now, events);
       return updated;
     });
+  }
+
+  /**
+   * (owner 2026-12-10) An active handoff back to the humans' queue, not to the agent: whoever held it no longer does,
+   * and anyone may take it next. The lifecycle has one exit from `active` (`released`), so the holder's request is
+   * released and a new `requested` handoff, with the same summary, holds the task. The task stays blocked and is
+   * never woken: the agent does not resume. Needs `handoff.reassign`, not the holder's identity.
+   */
+  async #requeueWithin(uow: ExecutionUnitOfWork, task: AgentTask, request: HumanRequest, body: HumanResponse, human: TrustedHumanContext, requestHash: string, now: string, events: PendingEvent[]): Promise<HumanRequest> {
+    const p = temporalOf(uow);
+    if (request.kind !== 'handoff' || request.status !== 'active') throw new PlatformError('conflict', 'handoff_not_active', 'only an active handoff can go back to the queue');
+    if (isTerminalTaskStatus(task.status)) throw new PlatformError('conflict', 'task_terminal', 'the task is already terminal');
+    await p.updateHuman({ ...request, status: 'released', updatedAt: now });
+    await this.event(uow, task, request.requestId, 'handoff.released', now, events, {
+      requestHash, status: 'released', kind: 'handoff', outcome: 'requeue', content: body.content, latencyMs: Date.parse(now) - Date.parse(request.createdAt),
+    }, human.humanRef, body.responseKey, human.correlationId);
+    await this.cancelSchedulesWithin(uow, task, now, events, request.requestId);
+    const queued = parseOrThrow(humanRequestSchema, {
+      requestId: this.#options.ids.next(), taskId: task.taskId, runId: request.runId, kind: 'handoff', status: 'requested', humanRef: null,
+      createdAt: now, updatedAt: now, expiresAt: null, correlationId: task.correlationId,
+      payload: { summary: request.payload.summary, contextRefs: request.payload.contextRefs, initiatedBy: 'operator' },
+    });
+    await p.insertHuman(queued);
+    await this.event(uow, task, queued.requestId, 'handoff.requested', now, events, { initiatedBy: 'operator', requeuedFrom: request.requestId }, human.humanRef);
+    const wait = await p.activeWait(task.taskId);
+    if (wait) {
+      await p.finishWait(wait.waitId, 'cancelled', 'handoff', now);
+      await this.event(uow, task, wait.waitId, 'task.wait.completed', now, events, { resolution: 'handoff', durationMs: Date.parse(now) - Date.parse(wait.createdAt) });
+    }
+    await this.#openWait(uow, task, null, 'WAIT_FOR_HUMAN', queued.requestId, null, now, events);
+    return queued;
   }
 
   /**

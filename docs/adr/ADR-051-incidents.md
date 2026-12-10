@@ -43,6 +43,7 @@ consola los pide, sobre una ventana de días. No hay tabla de ocurrencias que ma
 | `outbound_problem` | Envío `failed`, `unknown` o cancelado por `expired`/`window_closed` | alta (`unknown`: crítica) |
 | `inbound_problem` | Entrante `failed` (alta) o `rejected` por código (informativa) | según el caso |
 | `slow_reply` | Respuesta al cliente que tardó más de 60 s | media |
+| `handoff_unanswered` | (owner, 2026-12-10) Lo mismo que `customer_unanswered`, pero en las conversaciones que esa regla deja fuera porque las tiene una persona: código `active` (alguien la tomó) o `requested` (espera a alguien; solo en una conversación autónoma) | alta (`active`); crítica (`requested`) |
 
 Cada grupo entrega: firma, detector, gravedad, agente y versión, código, cantidad, primera y última vez, y hasta 5
 tareas de ejemplo (identificadores opacos). **Nunca** texto de mensajes, datos de contacto ni razonamiento.
@@ -67,6 +68,17 @@ Los umbrales (4 minutos sin respuesta, 10 minutos para una consulta, 60 s por tu
   retiro de un carril) deja su último mensaje sin respuesta a propósito; una tarea fallida ya aparece en `run_failed`
   y recibe el aviso de plataforma. Prueba en seco sobre producción (2026-11-19, 14 días): las 7 tareas que el
   detector habría marcado sin esta condición estaban terminadas (6 canceladas, 1 completada).
+- `handoff_unanswered` (owner, 2026-12-10): la misma entrada sin respuesta aceptada pasados 4 minutos, en una tarea no
+  terminada con un traspaso `active`, o `requested` sobre un binding autónomo (una conversación fuera del rollout queda
+  retenida para personas por diseño y ya aparece en `platform_handoff`). Lista hasta 50 tareas de ejemplo
+  (`HANDOFF_EXAMPLE_TASKS`): cada una es de alguien que debe responder, no una muestra.
+- Cada grupo trae también `exampleTasks`: las mismas tareas, cada una con su ocurrencia más reciente en la ventana (en
+  `handoff_unanswered`, la hora de la entrada que espera). Un consumidor que avisa a personas cuenta el tiempo desde ahí.
+- Devolver a la cola (owner, 2026-12-10): si quien la tiene no responde, un consumidor con el escope nuevo
+  `handoff.reassign` responde el traspaso `active` con `outcome: 'requeue'`. El ciclo de vida tiene una sola salida desde
+  `active` (`released`), así que ese traspaso se libera y se abre uno nuevo `requested` con el mismo resumen; la tarea
+  sigue bloqueada para personas y el agente **no** se reanuda. Cualquiera con `handoff.manage` puede tomarlo después.
+  El techo del firmante de la mesa (`DESK_SIGNER_SCOPES`) incluye `handoff.reassign`; un vendedor no lo recibe.
 - `slow_reply` reutiliza la definición de latencia de turno de la consola (`customerTurns`, la misma de `activity` y de
   `metrics().latency.customerTurnMs`).
 - Ventana: las últimas `N × 24 h` hasta ahora, sin límite superior (una diferencia de reloj entre la API y la base no
