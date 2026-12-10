@@ -90,7 +90,7 @@ export function salesActionPolicyFor(profile: ProductionProfile): ActionPolicyCo
   // (ADR-081 N2) sales-web@28 also records the contact's notice address.
   if (['sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33'].includes(profileLabel(profile))) return SALES_WEB_NOTICE_ACTION_POLICY;
   // (ADR-062 O1, all channels) The WhatsApp lane @27 and the Meta v2 profiles also record opportunities.
-  if (['sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31', 'sales-production@32'].includes(profileLabel(profile))) return SALES_PRODUCTION_DESK_ACTION_POLICY;
+  if (['sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31', 'sales-production@32', 'sales-production@33'].includes(profileLabel(profile))) return SALES_PRODUCTION_DESK_ACTION_POLICY;
   if (['sales-instagram@2', 'sales-facebook@2', 'sales-instagram@3', 'sales-instagram@4', 'sales-facebook@3', 'sales-facebook@4'].includes(profileLabel(profile))) return SALES_META_DESK_ACTION_POLICY;
   return isCustomerIdentityProfile(profile) ? SALES_PRODUCTION_V8_ACTION_POLICY : salesProductionActionPolicy(profile);
 }
@@ -180,6 +180,8 @@ export const SALES_PRODUCTION_AGENT_VERSIONS: Readonly<Record<string, SalesAgent
   'sales-production@31': 31,
   // (ADR-078 N3) @32 = @31 plus the build reads over the signed graph, the signed higher model and desk.opportunity.record@3, pinned to definition v32; @31 stays the rollback.
   'sales-production@32': 32,
+  // (ADR-083) @33 = @32 plus customer.owned_and_suggested@1 (what the customer already owns and its compatible complement), pinned to definition v33; @32 stays the rollback.
+  'sales-production@33': 33,
   // (R4 Checkout integration) The E3 checkout sandbox lane profile: a lane profile only.
   'sales-production@15': 15,
 });

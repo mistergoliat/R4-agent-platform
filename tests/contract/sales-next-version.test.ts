@@ -99,8 +99,8 @@ const cases: readonly { next: ProductionProfile; prev: ProductionProfile; label:
   { next: SALES_WEB_PROFILE_V27, prev: SALES_WEB_PROFILE_V26, label: 'sales-web@27', prevLabel: 'sales-web@26', agent: { agentId: 'sales-web', version: 27 }, prevDef: () => loadSalesWebAgentDefinition(26), nextDef: () => loadSalesWebAgentDefinition(27), added: [], blocks: WEB_BLOCKS },
 ];
 
-it('the next-version profiles are exactly sales-production@32 and sales-web@27 (and its successors sales-web@28, @29)', () => {
-  expect([...SALES_NEXT_VERSION_PROFILES].sort()).toEqual(['sales-production@32', 'sales-web@27', 'sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33']);
+it('the next-version profiles are exactly sales-production@32 and sales-web@27 (and their successors sales-production@33, sales-web@28 to @33)', () => {
+  expect([...SALES_NEXT_VERSION_PROFILES].sort()).toEqual(['sales-production@32', 'sales-production@33', 'sales-web@27', 'sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33']);
 });
 
 describe.each(cases)('$label: $prevLabel plus ADR-078', ({ next, prev, label, prevLabel, agent, prevDef, nextDef, added, blocks }) => {
@@ -211,10 +211,10 @@ describe('sales-production@32: the text-only build and the complaint handoff on 
     expect(SALES_PRODUCTION_PROFILE_V32_GATE.at(-1)!.requirement).toMatch(/by exact SHA; @31 kept as rollback/);
   });
 
-  it('lane only, never a production profile; first in the cohort lanes, @31 its rollback', () => {
+  it('lane only, never a production profile; in the cohort lanes right after its successor @33, @31 its rollback', () => {
     expect(() => selectedSalesProductionProfile(env('sales-production@32').config)).toThrow(/not a Sales production profile/);
     expect(selectedSalesProductionProfile(env('sales-production@32').config, { lane: true })).toBe(SALES_PRODUCTION_PROFILE_V32);
-    expect(SALES_COHORT_LANE_PROFILES.slice(0, 2)).toEqual(['sales-production@32', 'sales-production@31']);
+    expect(SALES_COHORT_LANE_PROFILES.slice(0, 3)).toEqual(['sales-production@33', 'sales-production@32', 'sales-production@31']);
     expect(readsStoreGraph(SALES_PRODUCTION_PROFILE_V31)).toBe(false);
   });
 });
