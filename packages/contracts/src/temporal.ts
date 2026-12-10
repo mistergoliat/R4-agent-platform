@@ -84,7 +84,9 @@ export type GoalRejectionCode = (typeof GOAL_REJECTION_CODES)[number];
 // (ADR-054) `agent.draft`: create, revise and discard agent drafts (a draft never runs in production).
 // (ADR-058) `artifact.curate`: approve or reject proposed changes to a signed artifact; `artifact.sign`: sign one of its versions.
 // (ADR-053 F2) `contact.link`: link two contacts as one person (with a reason) and revoke such a link.
-export const HUMAN_SCOPES = ['consultation.answer', 'approval.decide', 'handoff.manage', 'task.cancel', 'reconciliation.manage', 'autonomy.control', 'incident.triage', 'knowledge.curate', 'knowledge.sign', 'agent.draft', 'artifact.curate', 'artifact.sign', 'contact.link'] as const;
+// (owner 2026-12-10) `handoff.reassign`: send an active handoff back to the humans' queue (outcome `requeue`) without
+// being its holder, e.g. a desk's automation when a held conversation waited too long.
+export const HUMAN_SCOPES = ['consultation.answer', 'approval.decide', 'handoff.manage', 'task.cancel', 'reconciliation.manage', 'autonomy.control', 'incident.triage', 'knowledge.curate', 'knowledge.sign', 'agent.draft', 'artifact.curate', 'artifact.sign', 'contact.link', 'handoff.reassign'] as const;
 export type HumanScope = (typeof HUMAN_SCOPES)[number];
 
 /**
@@ -254,7 +256,7 @@ export type Handoff = Extract<HumanRequest, { kind: 'handoff' }>;
 /** A human response. `responseKey` is the caller's idempotency key for this response. */
 export const humanResponseSchema = z.strictObject({
   responseKey: z.string().min(1).max(256),
-  outcome: z.enum(['answer', 'approve', 'reject', 'accept', 'release', 'cancel']),
+  outcome: z.enum(['answer', 'approve', 'reject', 'accept', 'release', 'cancel', 'requeue']),
   content: z.string().trim().min(1).max(8000),
 });
 export type HumanResponse = z.infer<typeof humanResponseSchema>;

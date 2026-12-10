@@ -17,8 +17,10 @@ export const CONSULTATION_SLA_MS = 10 * 60_000;
 /** A reply turn slower than this is an incident. */
 export const SLOW_REPLY_MS = 60_000;
 export const MAX_EXAMPLE_TASKS = 5;
+/** handoff_unanswered lists more: each waiting person is someone's to answer, not a sample (owner 2026-12-10). */
+export const HANDOFF_EXAMPLE_TASKS = 50;
 
-export const INCIDENT_DETECTORS = ['customer_unanswered', 'run_failed', 'platform_handoff', 'step_error', 'outbound_problem', 'inbound_problem', 'slow_reply', 'consultation_waiting', 'customer_rating_bad'] as const;
+export const INCIDENT_DETECTORS = ['customer_unanswered', 'run_failed', 'platform_handoff', 'step_error', 'outbound_problem', 'inbound_problem', 'slow_reply', 'consultation_waiting', 'customer_rating_bad', 'handoff_unanswered'] as const;
 export type IncidentDetector = (typeof INCIDENT_DETECTORS)[number];
 export const INCIDENT_SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const;
 export type IncidentSeverity = (typeof INCIDENT_SEVERITIES)[number];
@@ -43,6 +45,8 @@ export interface Incident {
   readonly firstSeen: string;
   readonly lastSeen: string;
   readonly exampleTaskIds: string[];
+  /** The same tasks, each with its newest occurrence in the window (handoff_unanswered: the waiting input). */
+  readonly exampleTasks: { readonly taskId: string; readonly at: string }[];
   readonly triage: IncidentTriage;
 }
 
@@ -87,6 +91,8 @@ export function incidentSeverity(detector: IncidentDetector, code: string): Inci
       return 'high';
     case 'customer_rating_bad':
       return 'low';
+    case 'handoff_unanswered':
+      return code === 'active' ? 'high' : 'critical';
   }
 }
 
@@ -136,6 +142,21 @@ export class PostgresIncidents {
             and not exists (select 1 from outbound_messages o where o.task_id = li.task_id and o.accepted_at >= li.at)
             and not exists (select 1 from human_requests h where h.task_id = li.task_id and h.kind = 'handoff' and h.status in ('requested', 'active'))
          union all
+         -- (owner 2026-12-10) The same unanswered input, on the conversations customer_unanswered leaves out because a
+         -- human holds them. Code: 'active' (a person took it) or 'requested' (waiting for one). A requested handoff
+         -- counts only on an autonomous conversation: one outside the rollout is held for humans by design
+         -- (platform_handoff rollout_excluded), not a conversation anyone was asked to answer.
+         select 'handoff_unanswered', t.agent_id, t.agent_version, h.status, li.task_id, li.at
+           from (select task_id, max(received_at) as at from task_inputs where received_at >= ${since} group by task_id) li
+           join agent_tasks t on t.task_id = li.task_id
+           -- At most one open handoff per task (unique index human_requests_one_handoff).
+           join human_requests h on h.task_id = li.task_id and h.kind = 'handoff'
+                and (h.status = 'active' or (h.status = 'requested' and exists (
+                     select 1 from channel_conversation_bindings b where b.task_id = li.task_id and b.autonomy = 'autonomous')))
+          where li.at <= $2::timestamptz
+            and t.status not in ('completed', 'cancelled', 'failed')
+            and not exists (select 1 from outbound_messages o where o.task_id = li.task_id and o.accepted_at >= li.at)
+         union all
          select 'run_failed', r.agent_id, r.agent_version, r.termination_reason || '/' || r.termination_code, r.task_id, r.finished_at
            from agent_runs r where r.status = 'failed' and r.finished_at >= ${since}
          union all
@@ -176,7 +197,8 @@ export class PostgresIncidents {
          select detector, agent_id, agent_version, code, task_id, count(*) as n, min(at) as first_seen, max(at) as last_seen
            from occ group by 1, 2, 3, 4, 5)
        select detector, agent_id, agent_version, code, sum(n) as n, min(first_seen) as first_seen, max(last_seen) as last_seen,
-              (array_agg(task_id::text order by last_seen desc) filter (where task_id is not null))[1:${MAX_EXAMPLE_TASKS}] as examples
+              (array_agg(json_build_object('taskId', task_id, 'at', last_seen) order by last_seen desc) filter (where task_id is not null))
+                [1:case when detector = 'handoff_unanswered' then ${HANDOFF_EXAMPLE_TASKS} else ${MAX_EXAMPLE_TASKS} end] as examples
          from per_task group by 1, 2, 3, 4`,
       [new Date(now.getTime() - days * 86_400_000).toISOString(), new Date(now.getTime() - UNANSWERED_AFTER_MS).toISOString(), SLOW_REPLY_MS, new Date(now.getTime() - CONSULTATION_SLA_MS).toISOString()],
     );
@@ -185,8 +207,9 @@ export class PostgresIncidents {
       const agentId = (g.agent_id as string | null) ?? null;
       const agentVersion = g.agent_version == null ? null : Number(g.agent_version);
       const code = g.code as string;
+      const exampleTasks = ((g.examples as { taskId: string; at: string }[] | null) ?? []).map((e) => ({ taskId: e.taskId, at: iso(e.at) }));
       return { signature: incidentSignature(detector, agentId, agentVersion, code), detector, severity: incidentSeverity(detector, code), agentId, agentVersion, code,
-        count: Number(g.n), firstSeen: iso(g.first_seen), lastSeen: iso(g.last_seen), exampleTaskIds: (g.examples as string[] | null) ?? [] };
+        count: Number(g.n), firstSeen: iso(g.first_seen), lastSeen: iso(g.last_seen), exampleTaskIds: exampleTasks.map((e) => e.taskId), exampleTasks };
     });
     const stored = await this.#triage(incidents.map((i) => i.signature));
     return {

@@ -23,6 +23,8 @@ describe('ADR-051 incident helpers', () => {
     ['slow_reply', 'customer_turn_over_60s', 'medium'],
     ['consultation_waiting', 'unanswered_over_10_min', 'high'],
     ['customer_rating_bad', 'rating_mal', 'low'],
+    ['handoff_unanswered', 'active', 'high'],
+    ['handoff_unanswered', 'requested', 'critical'],
   ] as const)('%s %s → %s', (detector, code, severity) => {
     expect(incidentSeverity(detector, code)).toBe(severity);
   });
