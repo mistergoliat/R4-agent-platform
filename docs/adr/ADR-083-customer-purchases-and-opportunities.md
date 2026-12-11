@@ -3,8 +3,9 @@
 - **Identificador:** `R4-CUSTOMER-OPPORTUNITIES-01`
 - **Estado:** **Propuesto.** El owner autorizó el 2026-12-08 dejar funcionando el Perfil de cliente y el motor de
   oportunidades, y dejar la lectura de Pesín lista **sin activar**. Activar una versión de Pesín, enviar una campaña y
-  construir las pantallas necesitan su OK explícito, cada uno por separado.
-- **Fecha:** 2026-12-08.
+  construir las pantallas necesitan su OK explícito, cada uno por separado. El 2026-12-10 el owner pidió redactar el
+  cambio para el chat web (D12) y dibujarlo en el lienzo; construirlo necesita otra autorización.
+- **Fecha:** 2026-12-08; D12, 2026-12-10.
 - **Mandato:**
   - Owner, 2026-12-08: «eso era lo que hacía el perfil de cliente, usaba las ventas de tienda. Quizás ahora deberíamos
     completar ese microservicio y alimentarlo con SAP + web».
@@ -16,6 +17,10 @@
     la generación de la oportunidad, hasta todas las compras que ha realizado con nosotros para recién ahí integrarlas al
     motor de oportunidades»; «quita mi criterio comercial por ahora, como una otra prueba para ver si mejoran las
     oportunidades»; «propón alguna vista […] para que se pueda ver el detalle del cliente, así como un CRM formal».
+  - Owner, 2026-12-10, sobre el chat web: «queremos potenciar la web. Si la persona inició sesión, con el
+    consentimiento aceptado y la sesión iniciada podemos reconocer que el cliente está haciendo tal cosa»; «si el
+    cliente no inició sesión y da su correo que hace match con la orden que quiere ver + la validación de identidad,
+    podemos confirmar que efectivamente es él».
 - **Autoridad superior:**
   - Constitución: la salida del modelo no es confiable; las escrituras requieren ejecución gobernada; el Core no
     contiene conceptos de un dominio.
@@ -129,7 +134,8 @@ Lo que cambió y hace posible cerrarlas:
   - una sugerencia no es una oferta: antes de ofrecer, Pesín lee el producto en el Catálogo como cualquier otro
     (precio, stock);
   - si no hay historial, o el Perfil o el motor no responden, Pesín sigue atendiendo como siempre y no lo comenta.
-- **En el chat web no.** Ahí el visitante no está verificado. Las versiones web no reciben la capacidad.
+- **En el chat web, solo con una identidad probada (D12).** Un visitante web no viene verificado como un número de
+  WhatsApp. Sin una de las pruebas de D12, la lectura responde «sin historial», igual que hoy.
 - **Riesgo aceptado, y por qué es acotado:** quien escribe desde el WhatsApp de un cliente puede enterarse de algún
   producto que ese cliente tiene, porque la recomendación lo nombra. No puede obtener la lista, montos, direcciones ni
   documentos. Ver las compras completas sigue detrás de la verificación por código (R4-J4), que esta decisión no cambia.
@@ -203,6 +209,83 @@ Quedan propuestas, sin construir, y se construyen solo con la aprobación del ow
 - **Estado:** v3 corre cada noche en modo sombra, sin contactar a nadie. Volver a las reglas anteriores es quitar un
   parámetro de la corrida.
 
+### D12. Compras en el chat web: solo con una identidad probada, por tres caminos (enmienda a D6, 2026-12-10)
+
+- **Qué cambia de D6:** las versiones web pueden recibir la capacidad. La plataforma la responde solo si la
+  conversación tiene una identidad probada por uno de los tres caminos de abajo. Sin esa prueba responde «sin
+  historial». Lo que recibe el modelo y las reglas de uso son las de D6.
+- **Un correo escrito en el chat no prueba nada.** Cualquiera puede escribir el correo de otra persona. Sigue sirviendo
+  para la cotización y para el aviso de respuesta (ADR-081), pero no para leer compras.
+
+| Camino | Qué prueba | Qué se lee |
+|---|---|---|
+| **1. Sesión iniciada en la tienda** | La tienda firma, desde su servidor, que el visitante entró a su cuenta | Las compras de esa cuenta en la tienda |
+| **2. Correo + código** | El visitante recibe un código en ese correo y lo escribe en una casilla del chat | Las compras de la tienda hechas con ese correo |
+| **3. Correo + número de pedido** | El número y el correo, escritos en la conversación, coinciden con un pedido de la tienda | Solo los productos de ese pedido |
+
+**Camino 1: sesión iniciada.**
+- **La constancia la firma la tienda en su servidor, no en el navegador.** El módulo de la tienda le entrega al servidor
+  del chat una constancia firmada con una clave de la tienda. Lleva la cuenta, la tienda, la hora y la sesión del chat a
+  la que pertenece. Vence en 10 minutos y se renueva con cada página que el visitante abre.
+- **R4 verifica la firma.** Nunca acepta una cuenta que venga del navegador o del modelo.
+- **Si el visitante cierra sesión,** la constancia siguiente dice «sin sesión» y la lectura se corta desde ese momento.
+- **Riesgo aceptado:** en un computador compartido con la sesión abierta, otra persona ve lo mismo que en la página «Mis
+  pedidos» de la tienda.
+- **Necesita una versión nueva del módulo de la tienda.** Sale después del lanzamiento del chat web.
+
+**Camino 2: correo + código.**
+- **Cuándo se ofrece:** Pesín ofrece verificar el correo solo cuando sirve, es decir, cuando el cliente habla de algo
+  que ya tiene o pregunta qué le sirve. No lo pide de entrada.
+- **La casilla la muestra la plataforma.** Pesín la pide con una marca. Pesín no envía el código ni lo ve.
+- **La dirección sale de lo que el cliente escribió en la conversación**, con la misma regla que `quote.email` y la
+  dirección de aviso. El modelo no puede proponer otra.
+- **El correo con el código:**
+  - La plataforma envía un código de 6 dígitos por el adaptador de correo de ADR-081, con el mismo remitente.
+  - El correo dice solo el código, para qué sirve y «si no lo pediste, ignora este correo». No lleva link.
+- **El código va directo a R4.** El cliente lo escribe en la casilla, que lo envía al servidor del chat y de ahí a R4.
+  No es un mensaje de la conversación, no queda en el historial y nunca llega al modelo.
+- **No revela si un correo es cliente:**
+  - El código sale aunque ese correo no tenga compras, y la casilla siempre dice «te enviamos un código».
+  - Que no hay compras se sabe recién después de verificar. Pesín sigue atendiendo como siempre y no lo comenta.
+- **Topes:**
+  - el código vence en 10 minutos y admite 5 intentos;
+  - 3 códigos por conversación por hora;
+  - 5 códigos por correo al día.
+
+  Pasado un tope, la casilla dice «demasiados intentos, prueba más tarde» y Pesín sigue atendiendo sin historial.
+- **Cuánto dura:** la verificación vale para esa conversación, hasta 24 horas. Después se vuelve a pedir.
+- **Es una pieza genérica del Core de canales:** una «dirección de contacto verificada» en la conexión del canal, sin
+  conceptos de Ventas.
+  - No une contactos (ADR-053). Vale solo para esa conversación.
+  - No cambia la verificación por código de R4-J4, que usa el servicio de identidad.
+
+**Camino 3: correo + número de pedido.**
+- **El cliente escribe el número del pedido y el correo con que compró.** Es lo mismo que pide la tienda para seguir un
+  pedido sin iniciar sesión (ADR-061, nivel 2).
+- **La plataforma toma los dos de lo que el cliente escribió.** El modelo no los copia (ADR-081 D1).
+- **Si el correo del pedido coincide,** el modelo recibe los productos de ese pedido, con su mes. Nada de otros pedidos.
+- **Un error no revela nada.** Un número que no existe y un correo que no coincide reciben la misma respuesta. Tope: 5
+  intentos por conversación por hora.
+
+**Qué se lee, en los tres caminos.**
+- **Solo pedidos de la tienda** de esa cuenta, ese correo o ese pedido.
+  - No se usa el cruce de D2 con SAP ni con otras cuentas. El visitante probó una cuenta o un correo, no un RUT.
+  - Las compras hechas con un vendedor no aparecen en la web.
+- **Responde el Perfil de cliente (D1),** con un permiso propio para cada camino (D3). R4 no lee la tienda para esto.
+- **El modelo recibe lo mismo que en D6:** nombres de productos con su mes, y sugerencias con su razón. Nunca el
+  correo, la cuenta, el número de pedido, montos ni datos personales.
+
+**Lo que ve el cliente.**
+- **Con sesión iniciada,** una línea de la plataforma en el chat: «Iniciaste sesión: Pesín puede ver lo que compraste
+  en la tienda para recomendarte», con el botón «No usar». «No usar» corta la lectura para esa conversación.
+- **Después de verificar,** una línea de la plataforma: «Correo verificado: an\*\*\*@ejemplo.cl» o «Pedido
+  verificado».
+- **Las pantallas** están en el lienzo «Consola R4», en la serie «Cliente · compras en el chat web».
+
+**Consentimiento.** El texto de privacidad del chat web debe decir que, si el cliente inicia sesión o verifica su
+correo, Pesín usa sus compras de la tienda para recomendar. Es un cambio al texto legal del lanzamiento, y lo revisa el
+owner.
+
 ## Fases
 
 | Fase | Qué | Estado |
@@ -218,6 +301,10 @@ Quedan propuestas, sin construir, y se construyen solo con la aprobación del ow
 | P9 | Reglas de contacto, campaña principal y política v3 en el motor, en modo sombra (D9, D11) | Autorizada como prueba |
 | P10 | Pantallas «Clientes» y rendimiento de campañas, en el lienzo (D7) | Autorizada como propuesta |
 | P11 | Que la mesa exponga lo que gestionan los vendedores, para el recorrido y para D9 | **No autorizada** |
+| P12 | D12 redactada y sus pantallas en el lienzo | Autorizada (2026-12-10) |
+| P13 | Caminos 2 y 3: Core de canales, lecturas del Perfil, servidor del chat y una versión web, **sin activar** | **No autorizada** |
+| P14 | Camino 1: la constancia firmada en el módulo de la tienda, después del lanzamiento del chat web | **No autorizada** |
+| P15 | Activar la versión web que lee compras, con el texto de privacidad actualizado | **No autorizada** |
 
 ## Evaluación (va con cada fase)
 
@@ -228,20 +315,31 @@ Quedan propuestas, sin construir, y se construyen solo con la aprobación del ow
   sin revisar no genera oportunidades y de que el grupo de control no cambia entre corridas; una corrida real revisada
   por conteos.
 - **P3:** pruebas de contrato con el Perfil y el motor simulados (encontrado, no encontrado, ambiguo, caído); prueba de
-  que la respuesta al modelo no contiene referencia, claves ni montos; prueba de que las versiones web no tienen la
-  capacidad; examen con el modelo real, con casos de «qué le sirve a lo que tengo», de cliente sin historial y de
+  que la respuesta al modelo no contiene referencia, claves ni montos; prueba de que en la web, sin una prueba de D12,
+  la lectura no devuelve nada; examen con el modelo real, con casos de «qué le sirve a lo que tengo», de cliente sin historial y de
   cliente que pide su lista de compras.
 
 - **P8:** pruebas de que cada fuente del recorrido exige su permiso, de que una fuente caída se informa como tal y no
   como «sin datos», y de que el archivo nocturno no lleva texto de mensajes.
 - **P9:** pruebas de las ventanas de silencio, de una sola campaña principal por cliente y de que la lectura por
   cliente no devuelve relaciones sin revisar; la prueba hacia atrás de D10 comparando v3 con las reglas anteriores.
+- **P13:**
+  - pruebas de que un correo solo escrito no lee nada;
+  - del código: vence, admite 5 intentos, respeta los topes por conversación y por correo, y da la misma respuesta con
+    y sin compras;
+  - de que el código nunca queda en el historial ni en el contexto del modelo;
+  - de que un número de pedido con un correo que no coincide responde igual que un número que no existe;
+  - de que el camino 3 trae solo ese pedido;
+  - de que la verificación vence a las 24 horas;
+  - un examen con el modelo real: cuándo ofrece verificar, cliente sin compras, y cliente que pide su lista.
+- **P14:** pruebas de que se rechaza una constancia vencida, con firma falsa o de otra sesión del chat; de que cerrar
+  sesión corta la lectura; y de que «No usar» la corta para esa conversación.
 
 ## Fuera de alcance
 
 - Escribirle a un cliente por cualquier canal.
 - Descuentos y cupones.
-- Historial de compras en el chat web.
+- Historial de compras en el chat web sin una identidad probada (D12), y las compras hechas con un vendedor en la web.
 - Las ventas de SAP sin cliente identificado: no se pueden atribuir a nadie.
 - Cambiar qué ve el vendedor de un cliente (ADR-065) o los resúmenes periódicos (ADR-072).
 
