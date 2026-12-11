@@ -417,6 +417,13 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
         return operator;
       };
       const reason = z.string().trim().min(3).max(500);
+      // Counts for a period: contacts per channel and those linked across two channels. No key, no task.
+      app.get('/v1/contacts/channels', (request) =>
+        inContext(request, async () => {
+          reader(request);
+          return links.contactsByChannel(parse(z.strictObject({ days: z.coerce.number().int().min(1).max(31).default(30) }), request.query, 'query').days);
+        }),
+      );
       app.get('/v1/tasks/:id/person', (request) =>
         inContext(request, async () => {
           reader(request);
