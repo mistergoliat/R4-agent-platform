@@ -66,6 +66,8 @@ describe('AT-ALT-01: alternative inputs are inventoried and none of them is trea
       'agents/sales/src/harness/runtime.ts',
       // E-2.
       'apps/api/src/app.ts',
+      // ADR-077 T4: the contact turn's frame, platform text only (no customer text), a system input (r4:contact-turn); not a protected channel input.
+      'apps/channel-gateway/src/platform.ts',
       // E-1: the channel ingress, after the inspected transaction.
       'packages/live-ops/src/ingress.ts',
     ].sort());

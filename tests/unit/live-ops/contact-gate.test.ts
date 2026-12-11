@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createSilentLogger } from '@r4/observability';
-import { ContactSweep, decideContact, isOptOut, localClock, normalizeContactText, type ContactCandidate, type ContactDecisionRecord, type ContactStore } from '@r4/live-ops';
+import { CONTACT_TURN_WAIT_MS, ContactSweep, decideContact, isOptOut, localClock, normalizeContactText, type ContactCandidate, type ContactDecisionRecord, type ContactStore, type ContactTurnState, type ContactTurns } from '@r4/live-ops';
 import { SALES_CONTACT_RULES as RULES, SALES_OPT_OUT } from '@r4-sales/agent/production';
 
 /** ADR-055 C1: the contact gate decides messages on the platform's own initiative, in the owner's rule order. */
@@ -136,5 +136,125 @@ describe('contact sweep', () => {
     await out.sweep('active').sweep();
     expect(out.decisions[0]).toMatchObject({ outcome: 'stopped', rule: 'opt_out' });
     expect(out.notices).toEqual([]);
+  });
+});
+
+describe('(ADR-077 T4) contact turns: the agent writes, the platform holds and checks', () => {
+  const H2 = 3_600_000;
+  const accept = (reply: string) => (/\d/.test(reply) ? null : `${reply}\n[baja]`);
+  const candidate = (over: Partial<ContactCandidate> = {}): ContactCandidate => ({
+    sourceRef: 'sales.interest-followup:t1', purpose: 'seguimiento', channel: 'whatsapp', conversationKey: 'a'.repeat(64), taskId: 't1',
+    lastInboundAt: new Date(NOON.getTime() - 20 * H2), deadline: new Date(NOON.getTime() + 3 * H2), text: 'Referencia\n[baja]', template: null, noticeKey: 'sales.interest-followup:t1',
+    agent: { frame: '[r4:seguimiento] marco', accept }, ...over,
+  });
+  type Turn = ContactTurnState;
+  function harness(options: { turn?: Turn | null; optedOut?: boolean; sent?: Date[]; now?: Date; opens?: boolean; c?: ContactCandidate } = {}) {
+    const decisions: ContactDecisionRecord[] = [];
+    const log: string[] = [];
+    let turn = options.turn ?? null;
+    const turns: ContactTurns = {
+      open: (c, frame) => {
+        log.push(`open:${c.sourceRef}:${frame}`);
+        if (options.opens === false) return Promise.resolve(false);
+        turn = { openedAt: options.now ?? NOON, ended: false, replies: [], superseded: false, humanOwned: false, failure: null };
+        return Promise.resolve(true);
+      },
+      state: () => Promise.resolve(turn),
+      deliverReply: (stepId, text) => (log.push(`reply:${stepId}:${text}`), Promise.resolve('o-reply')),
+      deliverOnFailure: (requestId, text) => (log.push(`failure:${requestId}:${text}`), Promise.resolve('o-failure')),
+    };
+    const sweep = (mode: 'observe' | 'active', at: Date = options.now ?? NOON, withTurns = true) => new ContactSweep({
+      store: { taskState: () => Promise.resolve({ humanOwned: false } as never), createPlatformNotice: (n: { noticeKey: string; text: string }) => (log.push(`notice:${n.noticeKey}:${n.text}`), Promise.resolve({ record: { outboundId: 'o-notice' } as never, replayed: false })) },
+      contacts: {
+        optedOut: () => Promise.resolve(options.optedOut ?? false), recordOptOut: () => Promise.resolve(true), sentSince: () => Promise.resolve(options.sent ?? []),
+        recordDecision: (d) => (decisions.some((x) => x.sourceRef === d.sourceRef) ? Promise.resolve(false) : (decisions.push(d), Promise.resolve(true))),
+      },
+      source: { due: () => Promise.resolve({ now: at, candidates: [options.c ?? candidate()] }) }, rules: RULES, mode, logger: createSilentLogger(), ...(withTurns ? { turns } : {}),
+    });
+    return { decisions, log, sweep, setTurn: (t: Partial<Turn>) => (turn = { ...turn!, ...t }) };
+  }
+  const ended = (replies: string[], over: Partial<Turn> = {}): Turn => ({ openedAt: NOON, ended: true, replies: replies.map((text, i) => ({ stepId: `s${i}`, text })), superseded: false, humanOwned: false, failure: null, ...over });
+
+  it('the gate lets it out: the turn opens with the frame and nothing is decided yet; one accepted reply goes with the platform line, once', async () => {
+    const h = harness();
+    expect(await h.sweep('active').sweep()).toEqual({ sent: 0, observed: 0, stopped: 0, dropped: 0, failed: 0 });
+    expect(h.log).toEqual(['open:sales.interest-followup:t1:[r4:seguimiento] marco']);
+    expect(h.decisions).toEqual([]);
+    // Still writing, inside the wait: nothing.
+    await h.sweep('active', new Date(NOON.getTime() + 60_000)).sweep();
+    expect(h.decisions).toEqual([]);
+    h.setTurn({ ended: true, replies: [{ stepId: 's1', text: 'Hola, ¿te quedó alguna duda?' }] });
+    expect(await h.sweep('active').sweep()).toMatchObject({ sent: 1 });
+    expect(h.log.at(-1)).toBe('reply:s1:Hola, ¿te quedó alguna duda?\n[baja]');
+    expect(h.decisions).toEqual([expect.objectContaining({ mode: 'active', outcome: 'send', rule: 'allowed', text: 'Hola, ¿te quedó alguna duda?\n[baja]', outboundId: 'o-reply' })]);
+    expect(await h.sweep('active').sweep()).toMatchObject({ sent: 0 });
+  });
+
+  it('a reply that fails the check, several replies, none, a failed run or no answer in time: the reference text instead', async () => {
+    const priced = harness({ turn: ended(['Sale 399990']) });
+    await priced.sweep('active').sweep();
+    expect(priced.log).toEqual(['notice:sales.interest-followup:t1:Referencia\n[baja]']);
+    expect(priced.decisions[0]).toMatchObject({ outcome: 'send', rule: 'reference', text: 'Referencia\n[baja]', outboundId: 'o-notice' });
+    const two = harness({ turn: ended(['Hola', '¿Y?']) });
+    await two.sweep('active').sweep();
+    expect(two.log).toEqual(['notice:sales.interest-followup:t1:Referencia\n[baja]']);
+    const none = harness({ turn: ended([]) });
+    await none.sweep('active').sweep();
+    expect(none.decisions[0]).toMatchObject({ rule: 'reference' });
+    // The model failed: its platform hold carries the reference text (sent while no person took it), at once.
+    const failed = harness({ turn: ended([], { failure: { requestId: 'h1' } }) });
+    await failed.sweep('active').sweep();
+    expect(failed.log).toEqual(['failure:h1:Referencia\n[baja]']);
+    expect(failed.decisions[0]).toMatchObject({ outcome: 'send', rule: 'reference', outboundId: 'o-failure' });
+    // The model is down (the run keeps retrying): after CONTACT_TURN_WAIT_MS, still inside the window.
+    const slow = harness({ turn: { ...ended([]), ended: false } });
+    await slow.sweep('active', new Date(NOON.getTime() + CONTACT_TURN_WAIT_MS - 1)).sweep();
+    expect(slow.decisions).toEqual([]);
+    await slow.sweep('active', new Date(NOON.getTime() + CONTACT_TURN_WAIT_MS)).sweep();
+    expect(slow.decisions[0]).toMatchObject({ outcome: 'send', rule: 'reference' });
+    expect(slow.log).toEqual(['notice:sales.interest-followup:t1:Referencia\n[baja]']);
+  });
+
+  it('nothing goes once the contact wrote, a person took it, or past the deadline (window): the reason is recorded', async () => {
+    for (const [over, rule] of [[{ superseded: true }, 'contact_wrote'], [{ humanOwned: true }, 'human']] as const) {
+      const h = harness({ turn: ended(['Hola'], over) });
+      expect(await h.sweep('active').sweep()).toMatchObject({ dropped: 1, sent: 0 });
+      expect(h.decisions[0]).toMatchObject({ outcome: 'dropped', rule, outboundId: null });
+      expect(h.log).toEqual([]);
+    }
+    const late = harness({ turn: ended(['Hola']), now: new Date(NOON.getTime() + 4 * H2) });
+    await late.sweep('active').sweep();
+    expect(late.decisions[0]).toMatchObject({ outcome: 'dropped', rule: 'deadline' });
+    expect(late.log).toEqual([]);
+  });
+
+  it('the gate still decides first: opt-out, frequency and hours never open a turn (no model call); observe never opens one', async () => {
+    const out = harness({ optedOut: true });
+    await out.sweep('active').sweep();
+    expect(out.decisions[0]).toMatchObject({ outcome: 'stopped', rule: 'opt_out' });
+    const gap = harness({ sent: [new Date(NOON.getTime() - H2)] });
+    expect(await gap.sweep('active').sweep()).toMatchObject({ dropped: 0, sent: 0 });
+    const sunday = harness({ now: new Date('2026-11-29T15:00:00.000Z'), c: candidate({ lastInboundAt: new Date('2026-11-28T20:00:00.000Z'), deadline: new Date('2026-11-29T20:00:00.000Z') }) });
+    await sunday.sweep('active').sweep();
+    const window = harness({ c: candidate({ lastInboundAt: new Date(NOON.getTime() - 24 * H2) }) });
+    await window.sweep('active').sweep();
+    expect(window.decisions[0]).toMatchObject({ outcome: 'stopped', rule: 'channel' });
+    for (const h of [out, gap, sunday, window]) expect(h.log).toEqual([]);
+    const observed = harness();
+    expect(await observed.sweep('observe').sweep()).toMatchObject({ observed: 1 });
+    expect(observed.log).toEqual([]);
+    expect(observed.decisions[0]).toMatchObject({ mode: 'observe', text: 'Referencia\n[baja]', outboundId: null });
+    // Without turns composed the candidate is an ordinary one: its text goes.
+    const plain = harness();
+    await plain.sweep('active', NOON, false).sweep();
+    expect(plain.log).toEqual(['notice:sales.interest-followup:t1:Referencia\n[baja]']);
+  });
+
+  it('autonomy off: the turn does not open and nothing is recorded until it can, or until the deadline drops it', async () => {
+    const off = harness({ opens: false });
+    await off.sweep('active').sweep();
+    expect(off.decisions).toEqual([]);
+    await off.sweep('active', new Date(NOON.getTime() + 3.5 * H2)).sweep();
+    expect(off.decisions[0]).toMatchObject({ outcome: 'dropped', rule: 'deadline' });
   });
 });

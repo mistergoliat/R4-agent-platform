@@ -3,7 +3,8 @@
 - **Identificador:** `R4-SALES-LEAD-TEMPERATURE-01`
 - **Estado:** **Propuesto**, con tres fases autorizadas por el owner: T1, medir («dale con medir», 2026-12-02); T3,
   el seguimiento en sombra («dale con la fase T3», 2026-12-02); y T2, mostrar («autorizo t2», 2026-12-03). T4 necesita
-  su autorización explícita.
+  su autorización explícita. El owner pidió construir T4 el 2026-12-10: **T4 está construido, apagado**
+  (`R4_PROD_INTEREST_FOLLOWUP_MODE`, apagado por defecto). Encenderlo es otra decisión del owner.
 - **Fecha:** 2026-12-02.
 - **Mandato:** owner, 2026-12-02.
   - Sobre el seguimiento de las 23 horas: debe salir «cuando hay interés también», no solo cuando hubo cotización.
@@ -122,7 +123,7 @@ Decisión del owner, 2026-12-02: «que no sean mensajes quemados»; «que el mis
 | T1 | Un informe de solo lectura: la regla aplicada a las señales que la mesa ya guarda de cada conversación. No se envía ni se muestra nada | Mesa |
 | T2 | Etiqueta y orden en la mesa; en la consola, conversión por temperatura y el registro de cada decisión de contacto. Las dos señales nuevas, solo si los primeros números reales las piden | Mesa, consola y la API de R4 |
 | T3 | La segunda fuente de seguimiento, en sombra: decide, hace escribir al agente y registra el mensaje que habría salido. No envía | Paquete de ventas |
-| T4 | Seguimiento sin cotización activo | Paquete de ventas |
+| T4 | Seguimiento sin cotización activo (construido, apagado: 2026-12-10) | Paquete de ventas y la compuerta de contacto |
 
 T1 no depende de nada nuevo. Los textos de referencia que T3 necesita quedaron aprobados el 2026-12-02.
 
@@ -169,6 +170,32 @@ R4 está fusionada y sale con el próximo despliegue de R4; hasta entonces la pa
 - **Las dos señales nuevas no se construyeron.** Siguen esperando números reales que muestren que hacen falta.
 - **Sigue abierto para T4:** cómo se deja fuera del envío una conversación de postventa. La mesa ya la distingue al
   mostrar; el paquete, que es quien enviaría, todavía no.
+
+**Resultado de T4 al 2026-12-10** (construido, apagado; sin desplegar).
+- **El interruptor:** `R4_PROD_INTEREST_FOLLOWUP_MODE=active`. Sin él, todo queda exactamente como en T3: solo se
+  registra. Además necesita `R4_PROD_CONTACT_MODE`: el apagado de emergencia de la compuerta (`off`) también devuelve
+  este seguimiento a T3. Con la compuerta en `observe`, registra lo que T4 haría, sin despertar al agente.
+- **Canales:** WhatsApp, Instagram y Facebook. En Instagram y Facebook, encenderlo también enciende las palabras de baja,
+  porque el mensaje le dice al cliente que puede responder BAJA. El chat web sigue fuera: solo cuenta.
+- **Retener y revisar.** Cuando la compuerta deja salir el contacto, la plataforma abre un turno del agente con el
+  marco. La respuesta de ese turno no sale directo: queda retenida. En el barrido siguiente se revisa con las reglas
+  fijas y sale con la línea de baja, que agrega la plataforma. Si no pasa, sale el texto de referencia. También sale el
+  texto de referencia si el agente escribió dos mensajes o ninguno, si el modelo falló, o si el turno tarda más de
+  10 minutos. Todo dentro de la misma ventana: pasadas las 23 h 30 no sale nada.
+- **Con el modelo caído** no sale el aviso de falla técnica. Sale el texto de referencia y la conversación queda con
+  una persona, como cualquier falla del modelo.
+- **No sale nada, y queda el motivo,** si el cliente escribió antes de resolverse el turno, si una persona tomó la
+  conversación o si pasó el plazo.
+- **Una vez por conversación:** la decisión queda registrada y no se repite, tampoco al reiniciar.
+- **Costo:** el turno es una corrida del agente de la conversación. Sus tokens suman donde suman los de cualquier otra
+  corrida, también en el tope diario de gasto. Hoy ese tope existe solo para el chat web.
+- **Postventa: se deja fuera por lo registrado, nunca por la etiqueta.** El paquete no lee la intención (ADR-062 O1).
+  No sale si hubo una persona en el caso: una consulta al equipo, un traspaso o un mensaje desde la mesa. Tampoco si se
+  leyó el historial de compras del cliente, se verificó su identidad o se inició o consultó una compra. Queda un
+  riesgo: una duda de postventa que el agente resolvió solo, sin nada de eso y mirando un producto, cuenta como fría.
+  El owner decide si acepta ese riesgo o si el paquete puede usar la etiqueta de la mesa solo para no enviar.
+- **El marco sin el ejemplo** es una opción: `R4_PROD_INTEREST_FOLLOWUP_FRAME=own_words`. Por defecto el marco lleva
+  el ejemplo, como en la muestra de T3. El owner elige después de ver muestras.
 
 ## Evaluación (va con la implementación)
 

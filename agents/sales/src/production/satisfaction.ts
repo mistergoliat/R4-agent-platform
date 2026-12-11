@@ -107,7 +107,8 @@ export function contactSources(first: ContactSource, second: ContactSource): Con
     async due(limit) {
       const a = await first.due(limit);
       const b = await second.due(Math.max(0, limit - a.candidates.length));
-      return { now: a.now, candidates: [...a.candidates, ...b.candidates] };
+      // The later read's time decides: the first source's candidates are still due then.
+      return { now: b.now, candidates: [...a.candidates, ...b.candidates] };
     },
   };
 }

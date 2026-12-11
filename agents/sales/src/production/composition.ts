@@ -19,6 +19,8 @@ import {
   capabilityAvailability,
   guardProductionWrites,
   profileLabel,
+  type ContactMode,
+  type ContactSource,
   type ConversationLane,
   type ConversationTaskFactory,
   type MediaPerception,
@@ -82,7 +84,7 @@ import { SALES_F1_SHIPPING_PROFILES, SALES_INTENT_ACCEPTANCE_PROFILES } from './
 import { SALES_QUOTE_LANE_V21_PROFILE_LABEL } from './profile-v21.js';
 import { quoteDocumentDelivery } from '../capabilities/quote-document.js';
 import { SALES_BRIDGE_CODE_PATTERN, SALES_CONTACT_RULES, SALES_OPT_OUT, SALES_QUOTE_OPT_OUT_LINE, salesQuoteFollowUpSource } from './contact.js';
-import { salesObservedContact } from './interest-follow-up.js';
+import { loadInterestFollowUp, salesInterestFollowUpSource, salesObservedContact } from './interest-follow-up.js';
 import { SALES_FEEDBACK_REPLIES, contactSources, loadWhatsAppSatisfaction, salesSatisfactionSource } from './satisfaction.js';
 import { catalogDiscoverCapability } from '../capabilities/catalog-discover.js';
 import { catalogSetComplementsCapability } from '../capabilities/catalog-set-complements.js';
@@ -523,10 +525,14 @@ export function composeSalesGateway(options: SalesGatewayOptions): { bindings: G
   // ignored (stated in `describe`), never refused, so turning the gate off stays a one-variable rollback.
   const satisfactionFlag = loadWhatsAppSatisfaction(options.env);
   const satisfaction = satisfactionFlag && config.contactMode !== undefined;
-  const followUps = config.contactMode ? salesQuoteFollowUpSource(options.pool, config.contactMode) : null;
+  const interest = interestFollowUpContact(options, config.contactMode, WHATSAPP_CHANNEL_ID);
+  const quotes = config.contactMode ? salesQuoteFollowUpSource(options.pool, config.contactMode) : null;
+  // The gate's one source, in order: quote follow-ups first, then the satisfaction question, then (T4) the follow-up without a quote.
+  const withSatisfaction = quotes && satisfaction ? contactSources(quotes, salesSatisfactionSource(options.pool)) : quotes;
+  const source = withSatisfaction && interest.source ? contactSources(withSatisfaction, interest.source) : withSatisfaction;
   return {
     whatsapp,
-    describe: { ...describeWhatsAppConfig(whatsapp), ...media.describe, callIngress: call !== null, satisfaction: satisfaction ? config.contactMode! : satisfactionFlag ? 'ignored: needs R4_PROD_CONTACT_MODE' : 'off' },
+    describe: { ...describeWhatsAppConfig(whatsapp), ...media.describe, callIngress: call !== null, satisfaction: satisfaction ? config.contactMode! : satisfactionFlag ? 'ignored: needs R4_PROD_CONTACT_MODE' : 'off', interestFollowUp: interest.describe },
     bindings: {
       production: options.production,
       profile,
@@ -539,12 +545,13 @@ export function composeSalesGateway(options: SalesGatewayOptions): { bindings: G
       ...laneOf(lane),
       ...(media.perception ? { media: media.perception } : {}),
       // (ADR-055) Opt-out words and quote follow-ups; used only while R4_PROD_CONTACT_MODE is observe or active.
-      // (ADR-067 S3) With R4_SALES_WHATSAPP_SATISFACTION=enabled, the question after the quote follow-ups (they go first),
-      // and the fixed answers to a tap and to its comment.
-      ...(followUps ? { contact: { rules: SALES_CONTACT_RULES, optOut: SALES_OPT_OUT, source: satisfaction ? contactSources(followUps, salesSatisfactionSource(options.pool)) : followUps } } : {}),
+      // (ADR-067 S3) With R4_SALES_WHATSAPP_SATISFACTION=enabled, the question after the quote follow-ups, and the fixed
+      // answers to a tap and to its comment. (ADR-077 T4) With R4_PROD_INTEREST_FOLLOWUP_MODE=active the follow-up without a
+      // quote joins them, in the same mode.
+      ...(source ? { contact: { rules: SALES_CONTACT_RULES, optOut: SALES_OPT_OUT, source } } : {}),
       ...(satisfaction ? { feedbackReplies: SALES_FEEDBACK_REPLIES } : {}),
-      // (ADR-077 T3) The follow-up without a quote is observed only: decided and recorded, nothing of it is sent.
-      contactObserved: salesObservedContact(options.pool, WHATSAPP_CHANNEL_ID),
+      // (ADR-077 T3) Otherwise the follow-up without a quote is observed only: decided and recorded, nothing of it is sent.
+      ...(interest.source ? {} : { contactObserved: salesObservedContact(options.pool, WHATSAPP_CHANNEL_ID) }),
       // (ADR-053 F2) A web visitor who follows on WhatsApp brings the code the web chat gave them: both contacts link.
       bridge: { pattern: SALES_BRIDGE_CODE_PATTERN },
       retention: SALES_RETENTION,
@@ -618,8 +625,9 @@ export function composeSalesMetaGateway(options: Omit<SalesGatewayOptions, 'fetc
   const meta = loadMetaChannelConfig(options.env, { allowNetwork: config.allowNetwork, surface });
   const agent = salesAgentOf(profile);
   const now = options.now ?? (() => new Date());
+  const interest = interestFollowUpContact(options, config.contactMode, surface);
   return {
-    describe: describeMetaChannelConfig(meta, surface),
+    describe: { ...describeMetaChannelConfig(meta, surface), interestFollowUp: interest.describe },
     bindings: {
       production: options.production,
       profile,
@@ -628,12 +636,28 @@ export function composeSalesMetaGateway(options: Omit<SalesGatewayOptions, 'fetc
       taskFactory: salesConversationTaskFactory(options.pool, agent.version, agent.agentId),
       runFailureFallback: { text: () => salesRunFailureNotice(now()) },
       humanRequestNotice: { text: () => salesHumanRequestNotice(now()), profiles: [profileLabel(profile)] },
-      // (ADR-077 T3) The follow-up without a quote of this channel, observed only: nothing is sent.
-      contactObserved: salesObservedContact(options.pool, surface),
+      // (ADR-077 T4) With R4_PROD_INTEREST_FOLLOWUP_MODE=active and R4_PROD_CONTACT_MODE: the follow-up without a quote is
+      // this channel's contact source, with the opt-out words its message tells the contact about. Otherwise (T3)
+      // observed only: nothing is sent.
+      ...(interest.source ? { contact: { rules: SALES_CONTACT_RULES, optOut: SALES_OPT_OUT, source: interest.source } } : { contactObserved: salesObservedContact(options.pool, surface) }),
       retention: SALES_RETENTION,
     },
   };
 }
+
+/**
+ * (ADR-077 T4) The follow-up without a quote as one of the channel's contact sources: only with
+ * R4_PROD_INTEREST_FOLLOWUP_MODE=active AND R4_PROD_CONTACT_MODE set, so the contact gate's emergency off
+ * (R4_PROD_CONTACT_MODE=off, or observe) also takes it back to T3. Its mode is R4_PROD_CONTACT_MODE's: in observe it
+ * records what T4 would decide without waking the agent. The website chat never composes it (its follow-up is by e-mail).
+ */
+function interestFollowUpContact(options: Pick<SalesGatewayOptions, 'pool' | 'env'>, contactMode: ContactMode | undefined, channel: string): { source: ContactSource | null; describe: string } {
+  const send = loadInterestFollowUp(options.env);
+  if (!send) return { source: null, describe: 'observed (T3)' };
+  if (!contactMode) return { source: null, describe: 'observed (T3): R4_PROD_CONTACT_MODE is off' };
+  return { source: salesInterestFollowUpSource(options.pool, channel, send), describe: `${contactMode} (T4, frame ${send.example ? 'example' : 'own_words'})` };
+}
+
 
 /**
  * (Inbound multimodal v1) Image and voice-note perception for the gateway, off unless R4_MEDIA_PERCEPTION=enabled.

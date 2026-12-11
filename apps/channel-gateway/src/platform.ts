@@ -7,6 +7,9 @@ import { createLogger } from '@r4/observability';
 import { PostgresAgentDefinitionStore, PostgresContactLinks, PostgresContactStore, PostgresReplyNotices, PostgresExecutionStore, PostgresProductionStore, PostgresRetention, PostgresTaskRuntimeStore, PostgresTranscripts, PostgresWorkerPresenceStore, checkDatabaseReadiness, coreSchemaHead, createPool, migrationStatus, type Pool, type RetentionPack } from '@r4/persistence-postgres';
 import {
   AutonomyControls,
+  CONTACT_TURN_INPUT_SOURCE,
+  autonomyEnabledFor,
+  type ContactTurns,
   CaseIdleCloser,
   ReplyNoticeSweep,
   ChannelIngress,
@@ -190,9 +193,26 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
     // The pack's own contact (opt-out words and its source) needs R4_PROD_CONTACT_MODE; observed sources do not.
     const mainContact = production.contactMode && bindings.contact ? { ...bindings.contact, mode: production.contactMode } : null;
     const contacts = mainContact || bindings.contactObserved ? new PostgresContactStore(pool) : null;
+    // (ADR-077 T4) The agent's turn for a candidate the agent writes: a system input on its task (idempotent by its
+    // source reference), never while the kill switch, the channel switch or the denylist keeps autonomy off.
+    const turns: ContactTurns = {
+      async open(c, frame, at) {
+        if (!autonomyEnabledFor(await controls.state(), c.channel).enabled || production.rollout.denylist.includes(c.conversationKey)) return false;
+        try {
+          await temporal.submitInput(c.taskId, { externalKey: c.sourceRef, content: frame, sourceRef: CONTACT_TURN_INPUT_SOURCE, occurredAt: at.toISOString() }, { kind: 'system', ref: 'contact' }, `contact:${c.sourceRef}`);
+          return true;
+        } catch (error) {
+          if (error instanceof PlatformError && ['task_not_accepting_input', 'task_terminal'].includes(error.code)) return false;
+          throw error;
+        }
+      },
+      state: (taskId, sourceRef) => store.contactTurn(taskId, sourceRef),
+      deliverReply: (stepId, text) => store.deliverHeldResponse(stepId, text),
+      deliverOnFailure: (requestId, text) => store.deliverOnRunFailure(requestId, text),
+    };
     const contact = contacts
       ? new ContactSweep({
-          store, contacts, logger,
+          store, contacts, logger, turns,
           ...(mainContact ? { source: mainContact.source } : {}),
           ...(bindings.contactObserved ? { observed: bindings.contactObserved.sources } : {}),
           rules: (mainContact ?? bindings.contactObserved!).rules, mode: mainContact?.mode ?? 'observe',
