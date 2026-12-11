@@ -1,5 +1,6 @@
 import { PlatformError } from '@r4/contracts';
 import { emitTelemetry, type StructuredLogger } from '@r4/observability';
+import type { ReplyButton } from './channel.js';
 import type { ProductionStore } from './ports.js';
 
 /**
@@ -49,6 +50,8 @@ export interface ContactCandidate {
   readonly text: string;
   /** Present: the message goes as this template (allowed outside the free-text window). */
   readonly template: ContactTemplate | null;
+  /** (ADR-067 S3) Reply buttons sent with the free text (a channel adapter that cannot send them refuses the notice). */
+  readonly replyButtons?: readonly ReplyButton[];
   /** The platform notice key it is sent under (`^[a-z][a-z0-9._:-]{2,199}$`). */
   readonly noticeKey: string;
 }
@@ -201,7 +204,7 @@ export class ContactSweep {
         const rule = gate.outcome === 'send' && late ? 'deadline' : gate.rule;
         let outboundId: string | null = null;
         if (outcome === 'send' && mode === 'active') {
-          outboundId = (await store.createPlatformNotice({ taskId: c.taskId, noticeKey: c.noticeKey, text: c.text, correlationId: `contact:${c.sourceRef}` })).record.outboundId;
+          outboundId = (await store.createPlatformNotice({ taskId: c.taskId, noticeKey: c.noticeKey, text: c.text, correlationId: `contact:${c.sourceRef}`, ...(c.replyButtons ? { replyButtons: c.replyButtons } : {}) })).record.outboundId;
         }
         const recorded = await contacts.recordDecision({ sourceRef: c.sourceRef, purpose: c.purpose, channel: c.channel, conversationKey: c.conversationKey, taskId: c.taskId, mode, outcome, rule, rulesVersion: rules.version, text: c.text, template: c.template, outboundId });
         if (!recorded) continue;

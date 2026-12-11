@@ -19,6 +19,7 @@ import {
   type ContactOptOut,
   type ContactRules,
   type ContactSource,
+  type ChannelIngressOptions,
   type ConversationLane,
   type MediaPerception,
   type NoticeText,
@@ -71,6 +72,8 @@ export interface GatewayBindings {
   readonly replyNotice?: { readonly notifier: ReplyNotifier };
   /** (ADR-082 D1) A «mal» of the conversation wakes the agent, for these profiles, with the pack's frame (absent: no rating wakes anything). */
   readonly badRating?: { readonly profiles: readonly string[]; readonly frame: (comment: string | null) => string };
+  /** (ADR-067 S3) The fixed answers to a rating and the window of its comment (absent: a rating is only recorded). */
+  readonly feedbackReplies?: ChannelIngressOptions['feedbackReplies'];
 }
 
 export interface GatewayOverrides {
@@ -202,6 +205,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
       ...(bindings.media ? { media: bindings.media } : {}),
       ...(contacts && mainContact ? { contact: { store: contacts, optOut: mainContact.optOut } } : {}),
       ...(bindings.badRating ? { badRating: bindings.badRating } : {}),
+      ...(bindings.feedbackReplies ? { feedbackReplies: bindings.feedbackReplies } : {}),
       ...(bindings.bridge ? { bridge: { store: new PostgresContactLinks(pool), ...(bindings.bridge.pattern ? { pattern: bindings.bridge.pattern } : {}) } } : {}),
       ...(workingSignals ? { onAutonomousInput: (input: Parameters<WorkingSignals['started']>[0]) => workingSignals.started(input) } : {}),
     });

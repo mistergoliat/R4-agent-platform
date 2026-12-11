@@ -36,6 +36,7 @@ export * from './topology.js';
 export * from './profile-web.js';
 export * from './contact.js';
 export * from './interest-follow-up.js';
+export * from './satisfaction.js';
 export * from './profile-meta.js';
 export * from './web-progress.js';
 export * from './store-graph.js';
