@@ -2,7 +2,7 @@ import { PlatformError, sha256Hex, type CreateTaskRequestInput, type IdGenerator
 import { emitTelemetry, type StructuredLogger } from '@r4/observability';
 import type { TaskRuntime, TemporalRuntime } from '@r4/task-runtime';
 import { decideInboundAutonomy, type InboundAutonomyDecision } from './autonomy.js';
-import { canonicalInboundSchema, type CanonicalInbound, type ContactFeedbackEvent, type HeaderBag, type InboundChannelAdapter } from './channel.js';
+import { FEEDBACK_COMMENT_MAX, canonicalInboundSchema, type CanonicalInbound, type ContactFeedbackEvent, type HeaderBag, type InboundChannelAdapter } from './channel.js';
 import type { AutonomyControls } from './controls.js';
 import type { ProductionConfig, ProductionSecrets } from './mode.js';
 import type { InboundInspector } from './inspection.js';
@@ -88,6 +88,13 @@ export interface ChannelIngressOptions {
    * `profiles` that is open, autonomous and owned by no person. Absent: no rating wakes anything (ADR-067 D1).
    */
   readonly badRating?: { readonly profiles: readonly string[]; readonly frame: (comment: string | null) => string };
+  /**
+   * (ADR-067 S3) The fixed answers to a rating of the conversation, as platform notices on its open case (never the
+   * model): `thanks` after «bien», `askComment` after «mas_o_menos» or «mal». The contact's next text within
+   * `commentWindowMs` of such a rating is its comment: kept with the rating, recorded as a quiet input (the agent is not
+   * woken) and answered with `commentThanks`. Absent: a rating is only recorded (ADR-067 D1).
+   */
+  readonly feedbackReplies?: { readonly thanks: string; readonly askComment: string; readonly commentThanks: string; readonly commentWindowMs: number };
 }
 
 interface ServedProfile {
@@ -239,6 +246,7 @@ export class ChannelIngress {
       feedback += await this.#o.store.recordFeedback(channel, key, f);
       // Also on a re-delivery: the input is idempotent by binding, so a crash between the two is healed by the edge's retry.
       if (f.scope === 'conversation' && f.value === 'mal') await this.#badRating(channel, key, f, correlationId);
+      if (f.scope === 'conversation' && f.value !== 'shown') await this.#ratingReply(channel, key, f, correlationId);
     }
     // (ADR-069 D2) A session transcript is a record of the conversation, never an input: nothing wakes, the agent never sees it.
     let transcripts = 0;
@@ -292,6 +300,21 @@ export class ChannelIngress {
       }
     }
     emitTelemetry(logger, 'feedback.bad_rating', { channel, taskId: binding?.taskId ?? null, outcome, correlationId });
+  }
+
+  /**
+   * (ADR-067 S3) The pack's fixed answer to a rating, on the conversation's open case. Idempotent by the rating's event:
+   * a re-delivery replays the same notice. Delivery decides the rest (a person on the case, a closed window: not sent).
+   */
+  async #ratingReply(channel: string, key: string, f: ContactFeedbackEvent, correlationId: string): Promise<void> {
+    const replies = this.#o.feedbackReplies;
+    if (!replies) return;
+    const binding = await this.#o.store.findOpenBinding(channel, key);
+    if (binding?.taskId) {
+      const text = f.value === 'bien' ? replies.thanks : replies.askComment;
+      await this.#o.store.createPlatformNotice({ taskId: binding.taskId, noticeKey: `feedback.reply:${sha256Hex(`${channel}|${f.eventId}`).slice(0, 40)}`, text, correlationId });
+    }
+    emitTelemetry(this.#o.logger, 'feedback.reply', { channel, taskId: binding?.taskId ?? null, value: f.value, correlationId });
   }
 
   /** Canonical inbound → durable input. Idempotent by the provider event identity. */
@@ -508,6 +531,11 @@ export class ChannelIngress {
           mediaText = await this.#mediaText(record, binding, hold !== undefined, served.label);
           decidedHere = true;
         }
+        // (ADR-067 S3) The contact's comment on the rating they just gave (decided before the input, so a resume decides the same).
+        const replies = this.#o.feedbackReplies;
+        const commentOn = replies && record.contentKind === 'text' && !optOut && !hold && binding.taskId
+          ? await store.feedbackAwaitingComment(record.channel, record.conversationKey, binding.taskId, { providerEventId: record.providerEventId, occurredAt: record.occurredAt }, replies.commentWindowMs)
+          : null;
         // A new case opened by an opt-out: the agent confirms it from the pack's frame (the words stay on the inbound row).
         const framed = optOut && !hold && !binding.taskId ? contact.optOut.frame : null;
         // (ADR-079 D2) The adapter's context goes with the contact's own text only (never a frame the platform wrote).
@@ -534,16 +562,24 @@ export class ChannelIngress {
             taskCreated = !result.taskReplayed;
           } else {
             const state = await store.taskState(binding.taskId);
-            quiet = optOut && !hold && !state?.humanOwned;
+            quiet = (optOut || commentOn !== null) && !hold && !state?.humanOwned;
             const result = await temporal.submitInput(binding.taskId, input, actor, record.correlationId, quiet ? { quiet } : hold && !state?.humanOwned ? { hold } : {});
             ({ inputId, held } = result);
             taskId = binding.taskId;
           }
           const humanOwned = (await store.taskState(taskId))?.humanOwned ?? false;
-          const disposition = quiet ? 'opt_out' : held && hold ? `held:${hold.reason}` : humanOwned ? 'human_owned' : hold ? `held:${hold.reason}` : 'autonomous';
+          const disposition = quiet ? (optOut ? 'opt_out' : 'feedback_comment') : held && hold ? `held:${hold.reason}` : humanOwned ? 'human_owned' : hold ? `held:${hold.reason}` : 'autonomous';
           await store.touchBinding(binding.bindingId, record.occurredAt);
           // Idempotent by its key: a resumed inbound replays the same notice.
-          if (quiet) await store.createPlatformNotice({ taskId, noticeKey: `contact.opt-out:${record.inboundId}`, text: contact!.optOut.confirmation, correlationId: record.correlationId });
+          if (quiet && optOut) await store.createPlatformNotice({ taskId, noticeKey: `contact.opt-out:${record.inboundId}`, text: contact.optOut.confirmation, correlationId: record.correlationId });
+          if (quiet && commentOn) {
+            // The contact's own words (untrusted): stored like the rating's comment from any channel, never interpreted.
+            await store.recordFeedback(record.channel, record.conversationKey, {
+              accountRef: record.accountRef, conversationRef: record.conversationRef, eventId: record.providerEventId, scope: 'conversation', value: commentOn,
+              outboundId: null, comment: record.content.trim().slice(0, FEEDBACK_COMMENT_MAX), occurredAt: record.occurredAt,
+            });
+            await store.createPlatformNotice({ taskId, noticeKey: `feedback.comment:${record.inboundId}`, text: replies!.commentThanks, correlationId: record.correlationId });
+          }
           await store.settleInbound(record.inboundId, { status: 'ingested', bindingId: binding.bindingId, taskId, inputId, disposition });
           emitTelemetry(logger, 'inbound.ingested', { channel: record.channel, inboundId: record.inboundId, taskId, inputId, taskCreated, disposition, correlationId: record.correlationId });
           if (disposition === 'autonomous' && this.#o.onAutonomousInput) {

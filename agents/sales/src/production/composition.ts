@@ -83,6 +83,7 @@ import { SALES_QUOTE_LANE_V21_PROFILE_LABEL } from './profile-v21.js';
 import { quoteDocumentDelivery } from '../capabilities/quote-document.js';
 import { SALES_BRIDGE_CODE_PATTERN, SALES_CONTACT_RULES, SALES_OPT_OUT, SALES_QUOTE_OPT_OUT_LINE, salesQuoteFollowUpSource } from './contact.js';
 import { salesObservedContact } from './interest-follow-up.js';
+import { SALES_FEEDBACK_REPLIES, contactSources, loadWhatsAppSatisfaction, salesSatisfactionSource } from './satisfaction.js';
 import { catalogDiscoverCapability } from '../capabilities/catalog-discover.js';
 import { catalogSetComplementsCapability } from '../capabilities/catalog-set-complements.js';
 import { catalogBuildStepCapability, catalogReplacementsCapability, graphReader, signedUpgradeOf, type GraphSource } from '../capabilities/catalog-build-step.js';
@@ -518,9 +519,14 @@ export function composeSalesGateway(options: SalesGatewayOptions): { bindings: G
   // (ADR-068) The call gateway's ingress: only with R4_WHATSAPP_CALL_SECRET; its transcripts are framed only where media
   // perception is composed for the conversation's profile (elsewhere they are unsupported content, as before).
   const call = loadWhatsAppCallConfig(options.env, whatsapp);
+  // (ADR-067 S3) «¿Cómo te atendimos?» rides the contact gate, in its mode: without R4_PROD_CONTACT_MODE the flag is
+  // ignored (stated in `describe`), never refused, so turning the gate off stays a one-variable rollback.
+  const satisfactionFlag = loadWhatsAppSatisfaction(options.env);
+  const satisfaction = satisfactionFlag && config.contactMode !== undefined;
+  const followUps = config.contactMode ? salesQuoteFollowUpSource(options.pool, config.contactMode) : null;
   return {
     whatsapp,
-    describe: { ...describeWhatsAppConfig(whatsapp), ...media.describe, callIngress: call !== null },
+    describe: { ...describeWhatsAppConfig(whatsapp), ...media.describe, callIngress: call !== null, satisfaction: satisfaction ? config.contactMode! : satisfactionFlag ? 'ignored: needs R4_PROD_CONTACT_MODE' : 'off' },
     bindings: {
       production: options.production,
       profile,
@@ -533,7 +539,10 @@ export function composeSalesGateway(options: SalesGatewayOptions): { bindings: G
       ...laneOf(lane),
       ...(media.perception ? { media: media.perception } : {}),
       // (ADR-055) Opt-out words and quote follow-ups; used only while R4_PROD_CONTACT_MODE is observe or active.
-      ...(config.contactMode ? { contact: { rules: SALES_CONTACT_RULES, optOut: SALES_OPT_OUT, source: salesQuoteFollowUpSource(options.pool, config.contactMode) } } : {}),
+      // (ADR-067 S3) With R4_SALES_WHATSAPP_SATISFACTION=enabled, the question after the quote follow-ups (they go first),
+      // and the fixed answers to a tap and to its comment.
+      ...(followUps ? { contact: { rules: SALES_CONTACT_RULES, optOut: SALES_OPT_OUT, source: satisfaction ? contactSources(followUps, salesSatisfactionSource(options.pool)) : followUps } } : {}),
+      ...(satisfaction ? { feedbackReplies: SALES_FEEDBACK_REPLIES } : {}),
       // (ADR-077 T3) The follow-up without a quote is observed only: decided and recorded, nothing of it is sent.
       contactObserved: salesObservedContact(options.pool, WHATSAPP_CHANNEL_ID),
       // (ADR-053 F2) A web visitor who follows on WhatsApp brings the code the web chat gave them: both contacts link.

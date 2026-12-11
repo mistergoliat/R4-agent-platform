@@ -130,6 +130,7 @@ export const TELEMETRY_EVENTS = [
   'inbound.duplicate',
   'inbound.media.perceived',
   'feedback.bad_rating',
+  'feedback.reply',
   // (ADR-053 F2) a bridge code was recorded (outcome) or redeemed (linked or not).
   'contact.bridge_code',
   'contact.link.bridged',

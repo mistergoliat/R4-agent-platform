@@ -100,6 +100,18 @@ export const FEEDBACK_VALUES = { conversation: ['shown', 'bien', 'mas_o_menos', 
 export const FEEDBACK_COMMENT_MAX = 500;
 export type FeedbackScope = keyof typeof FEEDBACK_VALUES;
 export type FeedbackValue = (typeof FEEDBACK_VALUES)[FeedbackScope][number];
+/** A rating of the whole conversation the contact can give (not `shown`). */
+export type ConversationRating = 'bien' | 'mas_o_menos' | 'mal';
+
+/**
+ * (ADR-067 S3) The id of a reply button that rates the conversation: a channel adapter that sends reply buttons reads
+ * a tap on one back as a `feedback` event, never as a message. Any other id is not a rating.
+ */
+export const feedbackReplyId = (value: ConversationRating): string => `feedback:${value}`;
+export function ratingOfReplyId(id: string): ConversationRating | null {
+  const m = /^feedback:(bien|mas_o_menos|mal)$/.exec(id);
+  return m ? (m[1] as ConversationRating) : null;
+}
 
 export interface ContactFeedbackEvent {
   readonly accountRef: string;
@@ -217,6 +229,26 @@ export interface OutboundSubmission {
   readonly authorName?: string;
   /** Present only for a platform notice that carries a document (sent only by adapters with `supportsDocuments`). */
   readonly document?: OutboundDocument;
+  /** (ADR-067 S3) Present only for a platform notice with reply buttons (sent only by adapters with `supportsReplyButtons`). */
+  readonly replyButtons?: readonly ReplyButton[];
+}
+
+/**
+ * (ADR-067 S3) A reply button sent with a platform notice: the contact taps it instead of typing. `id` comes back on
+ * the tap; `title` is what the contact sees.
+ */
+export interface ReplyButton {
+  readonly id: string;
+  readonly title: string;
+}
+
+/** Why these buttons cannot be sent (1 to 3, unique ids `^[a-z][a-z0-9_.:-]{0,63}$`, titles of 1 to 20 characters), or null. */
+export function replyButtonsProblem(buttons: readonly ReplyButton[]): string | null {
+  if (buttons.length < 1 || buttons.length > 3) return 'a notice carries 1 to 3 reply buttons';
+  if (new Set(buttons.map((b) => b.id)).size !== buttons.length) return 'reply button ids must be unique';
+  if (buttons.some((b) => !/^[a-z][a-z0-9_.:-]{0,63}$/.test(b.id))) return 'a reply button id must be a plain key';
+  if (buttons.some((b) => b.title.trim().length === 0 || [...b.title].length > 20)) return 'a reply button title has 1 to 20 characters';
+  return null;
 }
 
 export interface OutboundChannelAdapter {
@@ -229,6 +261,8 @@ export interface OutboundChannelAdapter {
   readonly customerWindowMs: number | null;
   /** True when `submit` sends `submission.document`; otherwise such an outbound is refused before any provider call. */
   readonly supportsDocuments?: boolean;
+  /** True when `submit` sends `submission.replyButtons`; otherwise such an outbound is refused before any provider call. */
+  readonly supportsReplyButtons?: boolean;
   /**
    * One submission. Must classify honestly: `unknown` whenever the request
    * may have reached the provider without a definitive answer. Must never

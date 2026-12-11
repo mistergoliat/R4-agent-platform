@@ -26,6 +26,8 @@ export interface FakeSend {
   readonly authorized: boolean;
   /** The wamid returned, when the fake accepted it (also for hang/drop: the fake "processed" it). */
   readonly providerMessageId: string | null;
+  /** (ADR-067 S3) An interactive message's reply buttons, in order (absent for any other message). */
+  readonly buttons?: readonly { readonly id: string; readonly title: string }[];
 }
 
 /** A read receipt / typing indicator request ("status": "read"), recorded apart from message sends. */
@@ -132,7 +134,10 @@ export class FakeWhatsAppProvider {
       res.writeHead(404).end();
       return;
     }
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { to?: string; text?: { body?: string }; document?: { id?: string; filename?: string; caption?: string }; status?: string; message_id?: string; typing_indicator?: { type?: string } };
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+      to?: string; text?: { body?: string }; document?: { id?: string; filename?: string; caption?: string }; status?: string; message_id?: string; typing_indicator?: { type?: string };
+      interactive?: { type?: string; body?: { text?: string }; action?: { buttons?: { type?: string; reply?: { id?: string; title?: string } }[] } };
+    };
     if (body.status === 'read') {
       this.signals.push({ messageId: body.message_id ?? '', typing: body.typing_indicator?.type === 'text', authorized });
       res.writeHead(authorized ? 200 : 401, { 'content-type': 'application/json' }).end(JSON.stringify(authorized ? { success: true } : { error: { code: 190 } }));
@@ -142,7 +147,8 @@ export class FakeWhatsAppProvider {
     const processes = behaviour.kind === 'accept' || behaviour.kind === 'hang' || behaviour.kind === 'drop' || behaviour.kind === 'accept_without_id';
     const providerMessageId = authorized && processes ? `wamid.fake.${++this.#counter}` : null;
     const document = body.document ? { mediaId: body.document.id ?? '', filename: body.document.filename ?? '' } : null;
-    this.sends.push({ phoneNumberId: match[1]!, to: body.to ?? '', text: body.text?.body ?? body.document?.caption ?? '', document, authorized, providerMessageId });
+    const buttons = body.interactive?.type === 'button' ? (body.interactive.action?.buttons ?? []).map((b) => ({ id: b.reply?.id ?? '', title: b.reply?.title ?? '' })) : null;
+    this.sends.push({ phoneNumberId: match[1]!, to: body.to ?? '', text: body.text?.body ?? body.document?.caption ?? body.interactive?.body?.text ?? '', document, authorized, providerMessageId, ...(buttons ? { buttons } : {}) });
     if (!authorized) {
       res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 190, message: 'invalid token' } }));
       return;
@@ -250,6 +256,8 @@ export interface NotificationMessage {
   readonly reaction?: { readonly messageId: string; readonly emoji?: string };
   /** (unsupported) What the provider says it was (`unsupported.type`). */
   readonly unsupportedType?: string;
+  /** (interactive) The reply button tapped: its id and title, and the provider id of the message it was on. */
+  readonly buttonReply?: { readonly id: string; readonly title: string; readonly contextId?: string };
   /** (image/audio) The media object as the provider sends it (default: `{ id: media-<id>, mime_type: image/jpeg }`). */
   readonly media?: { readonly id?: string; readonly mimeType?: string; readonly sha256?: string; readonly caption?: string; readonly voice?: boolean };
 }
@@ -280,6 +288,7 @@ export function notification(phoneNumberId: string, items: { messages?: readonly
               messages: (items.messages ?? []).map((m) => {
                 const type = m.type ?? 'text';
                 if (type === 'reaction') return { from: m.from, id: m.id, timestamp: String(m.timestamp ?? now), type, reaction: { message_id: m.reaction?.messageId ?? '', ...(m.reaction?.emoji ? { emoji: m.reaction.emoji } : {}) } };
+                if (type === 'interactive') return { from: m.from, id: m.id, timestamp: String(m.timestamp ?? now), type, ...(m.buttonReply?.contextId ? { context: { from: phoneNumberId, id: m.buttonReply.contextId } } : {}), interactive: { type: 'button_reply', button_reply: { id: m.buttonReply?.id ?? '', title: m.buttonReply?.title ?? '' } } };
                 if (type === 'unsupported') return { from: m.from, id: m.id, timestamp: String(m.timestamp ?? now), type, ...(m.unsupportedType ? { unsupported: { type: m.unsupportedType } } : {}), errors: [{ code: 131051, title: 'Message type unknown' }] };
                 return type === 'text'
                   ? { from: m.from, id: m.id, timestamp: String(m.timestamp ?? now), type, text: { body: m.text ?? '' } }
