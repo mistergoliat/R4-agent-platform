@@ -28,6 +28,71 @@ export interface ContactsByChannel {
   readonly channels: readonly { readonly channel: string; readonly contacts: number }[];
   /** A pair of channels (in name order) and how many contacts of each side are linked to the other side. */
   readonly linked: readonly { readonly channels: readonly [string, string]; readonly contacts: readonly [number, number] }[];
+  /**
+   * A pair of channels (in name order) and how many people had a conversation on both: contacts joined by an active
+   * link or by the same customer profile, each person once. `byLink`: a link joins the two sides; `byProfile`: only the
+   * profile does. byLink + byProfile = people.
+   */
+  readonly people: readonly { readonly channels: readonly [string, string]; readonly people: number; readonly byLink: number; readonly byProfile: number }[];
+  /** off: no profile lookup configured; partial: some keys were not answered (counted without them); unavailable: none was. */
+  readonly profileMatch: 'off' | 'ok' | 'partial' | 'unavailable';
+}
+
+/** A contact seen in the window, with its own keys for a customer-profile lookup (never returned to a caller). */
+export interface SeenContact {
+  readonly channel: string;
+  /** The channel's recipient (a WhatsApp number, a web visitor id…); null once redacted. */
+  readonly recipientRef: string | null;
+  /** The email the contact left for reply notices, if any (not redacted). */
+  readonly noticeAddress: string | null;
+}
+
+/** Who each contact is in an outside customer profile (same order as `contacts`; null: unknown) and how the lookup went. */
+export type ProfileOf = (contacts: readonly SeenContact[]) => Promise<{ readonly refs: readonly (string | null)[]; readonly status: 'ok' | 'partial' | 'unavailable' }>;
+
+/**
+ * People across each pair of channels, from the contacts' channels, the active links between them (by index) and each
+ * contact's profile ref: contacts joined by a link or by the same ref are one person. Pure; exported for tests.
+ */
+export function peopleByPair(channels: readonly string[], links: readonly (readonly [number, number])[], refs: readonly (string | null)[]): ContactsByChannel['people'] {
+  const groups = (edges: readonly (readonly [number, number])[]) => {
+    const parent = channels.map((_, i) => i);
+    const find = (i: number): number => {
+      while (parent[i] !== i) i = parent[i] = parent[parent[i]!]!;
+      return i;
+    };
+    for (const [a, b] of edges) parent[find(a)] = find(b);
+    return find;
+  };
+  const firstOfRef = new Map<string, number>();
+  const sameRef: [number, number][] = [];
+  refs.forEach((ref, i) => {
+    if (ref === null) return;
+    const j = firstOfRef.get(ref);
+    if (j === undefined) firstOfRef.set(ref, i);
+    else sameRef.push([i, j]);
+  });
+  const linkOnly = groups(links);
+  const person = groups([...links, ...sameRef]);
+  const spans = (find: (i: number) => number) => {
+    const m = new Map<number, Set<string>>();
+    channels.forEach((c, i) => m.set(find(i), (m.get(find(i)) ?? new Set<string>()).add(c)));
+    return m;
+  };
+  const linkSpan = spans(linkOnly);
+  const personSpan = spans(person);
+  const names = [...new Set(channels)].sort();
+  const out: { channels: [string, string]; people: number; byLink: number; byProfile: number }[] = [];
+  for (const [x, a] of names.entries()) {
+    for (const b of names.slice(x + 1)) {
+      // A person counts byLink when some group of linked contacts inside it already reaches both channels.
+      const viaLink = new Set(channels.flatMap((_, i) => (linkSpan.get(linkOnly(i))!.has(a) && linkSpan.get(linkOnly(i))!.has(b) ? [person(i)] : [])));
+      const both = [...personSpan].filter(([, s]) => s.has(a) && s.has(b)).map(([root]) => root);
+      const byLink = both.filter((root) => viaLink.has(root)).length;
+      if (both.length > 0) out.push({ channels: [a, b], people: both.length, byLink, byProfile: both.length - byLink });
+    }
+  }
+  return out;
 }
 
 /** (ADR-053 F2) Bridge codes, links between contacts and the person they form (migration 0034). */
@@ -135,12 +200,34 @@ export class PostgresContactLinks implements ContactLinkStore {
    * How many contacts had a conversation in the last `days` days, per channel, and, for each pair of channels, how many
    * of them are joined by an active link to a contact of the other channel that also had one. Counts only, never a key.
    * Both sides are counted because a person may have two contacts on one side (two browsers, one phone).
+   * `people`: those contacts as people, joined by links and, when `profileOf` is given, by the same customer profile; the
+   * contacts' keys go only to `profileOf`. Without it, or when it fails, people are joined by links alone.
    */
-  async contactsByChannel(days: number): Promise<ContactsByChannel> {
+  async contactsByChannel(days: number, profileOf?: ProfileOf): Promise<ContactsByChannel> {
     const now = new Date();
     const since = new Date(now.getTime() - days * 86_400_000);
     const seen = 'select distinct channel, conversation_key from channel_conversation_bindings where task_id is not null and created_at >= $1';
-    const [channels, linked] = await Promise.all([
+    const [contacts, pairs, channels, linked] = await Promise.all([
+      // ponytail: the latest notice address of a contact only; a contact who left two emails is matched by the last one.
+      query<{ channel: string; conversation_key: string; recipient_ref: string | null; notice_address: string | null }>(
+        this.#pool,
+        `with seen as (${seen})
+         select s.channel, s.conversation_key,
+                (array_agg(b.recipient_ref order by b.created_at desc) filter (where b.redacted_at is null))[1] as recipient_ref,
+                (array_agg(b.notice_address order by b.created_at desc) filter (where b.redacted_at is null and b.notice_address is not null))[1] as notice_address
+           from seen s join channel_conversation_bindings b on b.channel = s.channel and b.conversation_key = s.conversation_key
+          group by 1, 2`,
+        [since],
+      ),
+      query<{ a_channel: string; a_key: string; b_channel: string; b_key: string }>(
+        this.#pool,
+        `with seen as (${seen})
+         select l.a_channel, l.a_key, l.b_channel, l.b_key from contact_links l
+           join seen sa on sa.channel = l.a_channel and sa.conversation_key = l.a_key
+           join seen sb on sb.channel = l.b_channel and sb.conversation_key = l.b_key
+          where l.revoked_at is null`,
+        [since],
+      ),
       query<{ channel: string; n: number }>(this.#pool, `select channel, count(*)::int as n from (${seen}) s group by channel order by channel`, [since]),
       query<{ a_channel: string; b_channel: string; a: number; b: number }>(
         this.#pool,
@@ -154,11 +241,20 @@ export class PostgresContactLinks implements ContactLinkStore {
         [since],
       ),
     ]);
+    const index = new Map(contacts.rows.map((r, i) => [`${r.channel}\u0000${r.conversation_key}`, i]));
+    const links = pairs.rows.map((l) => [index.get(`${l.a_channel}\u0000${l.a_key}`)!, index.get(`${l.b_channel}\u0000${l.b_key}`)!] as const);
+    const seenContacts = contacts.rows.map((r) => ({ channel: r.channel, recipientRef: r.recipient_ref, noticeAddress: r.notice_address }));
+    const profile = profileOf
+      ? await profileOf(seenContacts).catch(() => ({ refs: [] as (string | null)[], status: 'unavailable' as const }))
+      : { refs: [] as (string | null)[], status: 'off' as const };
+    const refs = seenContacts.map((_, i) => profile.refs[i] ?? null);
     return {
       generatedAt: now.toISOString(),
       days,
       channels: channels.rows.map((r) => ({ channel: r.channel, contacts: r.n })),
       linked: linked.rows.map((r) => ({ channels: [r.a_channel, r.b_channel], contacts: [r.a, r.b] })),
+      people: peopleByPair(seenContacts.map((c) => c.channel), links, refs),
+      profileMatch: profile.status,
     };
   }
 
