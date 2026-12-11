@@ -1,3 +1,4 @@
+import type { ProfileOf, SeenContact } from '@r4/persistence-postgres';
 import { z } from 'zod';
 
 /**
@@ -130,5 +131,53 @@ export function createCustomerRefLookup(options: CustomerRefLookupOptions): Cust
       number === null ? undefined : byInvoice(number, ask.invoice === undefined ? 'conversation' : 'seller', ask.source),
     ]);
     return invoice ? { ...channel, invoice } : channel;
+  };
+}
+
+export interface ProfileOfOptions {
+  readonly url: string;
+  readonly token: string;
+  readonly fetch?: typeof fetch;
+  /** The whole lookup, inside the console's 5-second read. */
+  readonly budgetMs?: number;
+  readonly concurrency?: number;
+  readonly maxKeys?: number;
+}
+
+/**
+ * (ADR-053, owner 2026-12-11) The same person across channels by Customer Profile, for the counts of
+ * GET /v1/contacts/channels: each contact's own key (the WhatsApp number, or the email a web visitor left) is resolved
+ * to CP's opaque ref, one call per distinct key, a few at a time, within a time budget. Keys go to CP only and refs stay
+ * in R4. A key CP did not answer in time is counted without a ref, and the status says so.
+ */
+export function createProfileOf(options: ProfileOfOptions): ProfileOf {
+  const doFetch = options.fetch ?? fetch;
+  const base = options.url.replace(/\/+$/, '');
+  const { budgetMs = 3000, concurrency = 8, maxKeys = 500 } = options;
+  const keyOf = (c: SeenContact) =>
+    c.channel === 'whatsapp' && c.recipientRef ? `phone=${encodeURIComponent(c.recipientRef)}` : c.noticeAddress ? `email=${encodeURIComponent(c.noticeAddress)}` : null;
+  return async (contacts) => {
+    const keys = [...new Set(contacts.map(keyOf).filter((k): k is string => k !== null))];
+    // ponytail: one CP call per key on every read (CP answers from memory); cache refs per key if CP load shows up.
+    const asked = keys.slice(0, maxKeys);
+    const answered = new Map<string, string | null>();
+    const deadline = AbortSignal.timeout(budgetMs);
+    let next = 0;
+    const worker = async () => {
+      while (next < asked.length && !deadline.aborted) {
+        const key = asked[next++]!;
+        try {
+          const response = await doFetch(`${base}/v1/unified-customers/resolve?${key}`, { headers: { authorization: `Bearer ${options.token}`, accept: 'application/json' }, signal: deadline });
+          const body = response.ok ? resolved.safeParse(await response.json()) : null;
+          if (body?.success && (body.data.status !== 'found' || body.data.customerRef)) answered.set(key, body.data.status === 'found' ? body.data.customerRef! : null);
+        } catch {
+          // not answered: counted without a ref
+        }
+      }
+    };
+    // The budget ends the wait even for a call that ignores the abort.
+    await Promise.race([Promise.all(Array.from({ length: Math.min(concurrency, asked.length) }, worker)), new Promise((done) => deadline.addEventListener('abort', done))]);
+    const status = answered.size === keys.length ? 'ok' : answered.size === 0 ? 'unavailable' : 'partial';
+    return { refs: contacts.map((c) => answered.get(keyOf(c) ?? '') ?? null), status };
   };
 }

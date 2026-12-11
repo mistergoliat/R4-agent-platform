@@ -192,6 +192,14 @@ continuidad para el agente es F3.
     en la ventana, por canal, y por cada par de canales cuántos de ellos están unidos por un vínculo activo a un contacto
     del otro canal que también conversó. Se dan los dos lados porque una persona puede tener dos contactos en un mismo
     canal (dos navegadores, un teléfono). Solo números: ninguna clave, ninguna tarea. (Agregado 2026-12-11.)
+    Además (dueño, 2026-12-11: «sí, crúzalos») `people: [{channels: [a, b], people, byLink, byProfile}]` y
+    `profileMatch: off|ok|partial|unavailable`: las personas que conversaron en los dos canales, unidas por un vínculo
+    activo **o** por el mismo cliente de Customer Profile (cada persona una vez; `byLink` si un vínculo ya une los dos
+    lados, `byProfile` si solo el perfil). R4 resuelve en CP la clave propia de cada contacto (el número de WhatsApp, o
+    el correo que dejó un visitante web para avisos), una llamada por clave distinta, pocas a la vez y con un tope de
+    tiempo dentro de la lectura de la consola; las claves van solo a CP y las referencias no salen de R4. Sin CP, o si
+    CP no responde, se cuenta solo por vínculos y `profileMatch` lo dice. No une: a quien no dejó correo en la web, ni
+    un correo o teléfono que CP no conoce o que es de más de un cliente.
 - **`created_by`** es el `humanRef` del operador, y el nombre visible sale del registro de operadores. Nunca viene del
   cuerpo del pedido.
 

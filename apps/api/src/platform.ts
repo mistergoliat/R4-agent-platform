@@ -31,7 +31,7 @@ import type { ApiConfig } from './config.js';
 import type { PrincipalResolver } from './principal.js';
 import { createServiceReader } from './service-reader.js';
 import { createConsoleOperatorContext } from './console-operator.js';
-import { createCustomerRefLookup } from './customer-ref.js';
+import { createCustomerRefLookup, createProfileOf } from './customer-ref.js';
 import { toContactActivity } from './contact-activity.js';
 
 export interface Platform {
@@ -118,7 +118,8 @@ export async function createPlatform(config: ApiConfig, overrides: PlatformOverr
     const contactLinks = new PostgresContactLinks(pool);
     const customerRef = config.customerProfile
       ? createCustomerRefLookup({ ...config.customerProfile, keyOf: (taskId) => contactLinks.keyOfTask(taskId), textsOf: (taskId) => contactLinks.contactTextsOfTask(taskId), ...(overrides.customerProfileFetch ? { fetch: overrides.customerProfileFetch } : {}) }) : undefined;
-    const app = buildApp({ logger, tasks, agents, readiness, temporal, production, consoleReads: new PostgresConsoleReads(pool, clock), incidents, feedback: new PostgresFeedback(pool, clock), contactLinks, ...(customerRef ? { customerRef } : {}), contact, transcripts: new PostgresTranscripts(pool),
+    const profileOf = config.customerProfile ? createProfileOf({ ...config.customerProfile, ...(overrides.customerProfileFetch ? { fetch: overrides.customerProfileFetch } : {}) }) : undefined;
+    const app = buildApp({ logger, tasks, agents, readiness, temporal, production, consoleReads: new PostgresConsoleReads(pool, clock), incidents, feedback: new PostgresFeedback(pool, clock), contactLinks, ...(customerRef ? { customerRef } : {}), ...(profileOf ? { profileOf } : {}), contact, transcripts: new PostgresTranscripts(pool),
       insights: new PostgresInsights(pool, clock, incidents), knowledge: new PostgresKnowledge(pool), drafts: new PostgresAgentDrafts(pool), artifacts: new PostgresArtifacts(pool), facts: new PostgresArtifactFacts(pool),
       ...(qaPool ? { qa: qaReads(qaPool, clock, logger) } : {}),
       ...(serviceReader ? { serviceReader } : {}),
