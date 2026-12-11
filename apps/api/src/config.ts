@@ -9,6 +9,7 @@ const configSchema = z.object({
   R4_AGENT_DEFINITIONS_DIR: z.string().min(1).default('./agents'),
   R4_DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   R4_SERVICE_READER_TOKEN_SHA256: z.string().optional(),
+  R4_CONTACT_ACTIVITY_TOKEN_SHA256: z.string().optional(),
   R4_CONSOLE_OPERATOR_KEY: z.string().optional(),
   R4_CONSOLE_OPERATORS_FILE: z.string().optional(),
   R4_DESK_OPERATOR_KEY: z.string().optional(),
@@ -29,6 +30,8 @@ export interface ApiConfig {
   readonly dbPoolMax: number;
   /** ADR-049: SHA-256 (hex) of the read-only service token; absent = no service reader. */
   readonly serviceReaderTokenSha256?: string;
+  /** SHA-256 (hex, comma-separated) of the tokens that may read GET /v1/contact-activity (addresses); absent = no route. */
+  readonly contactActivityTokenSha256?: string;
   /** ADR-050: base64url HMAC key (>= 32 bytes) of the console assertion; with the operators file, enables the adapter. */
   readonly consoleOperatorKey?: string;
   /** ADR-050: JSON array of console operators by (issuer, subject); mode 0600 on POSIX. */
@@ -52,6 +55,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): ApiConfig {
   if ((c.R4_CUSTOMER_PROFILE_URL === undefined) !== (c.R4_CUSTOMER_PROFILE_TOKEN === undefined)) {
     throw new Error('invalid configuration:\nR4_CUSTOMER_PROFILE_URL and R4_CUSTOMER_PROFILE_TOKEN go together');
   }
+  // The contact-activity read returns addresses: a generic reader's token must never open it.
+  const generic = new Set(c.R4_SERVICE_READER_TOKEN_SHA256?.split(',') ?? []);
+  if (c.R4_CONTACT_ACTIVITY_TOKEN_SHA256?.split(',').some((h) => generic.has(h))) {
+    throw new Error('invalid configuration:\nR4_CONTACT_ACTIVITY_TOKEN_SHA256 must not share a token with R4_SERVICE_READER_TOKEN_SHA256');
+  }
   return {
     databaseUrl: c.R4_DATABASE_URL,
     ...(c.R4_QA_DATABASE_URL ? { qaDatabaseUrl: c.R4_QA_DATABASE_URL } : {}),
@@ -61,6 +69,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): ApiConfig {
     agentDefinitionsDir: c.R4_AGENT_DEFINITIONS_DIR,
     dbPoolMax: c.R4_DB_POOL_MAX,
     ...(c.R4_SERVICE_READER_TOKEN_SHA256 ? { serviceReaderTokenSha256: c.R4_SERVICE_READER_TOKEN_SHA256 } : {}),
+    ...(c.R4_CONTACT_ACTIVITY_TOKEN_SHA256 ? { contactActivityTokenSha256: c.R4_CONTACT_ACTIVITY_TOKEN_SHA256 } : {}),
     ...(c.R4_CONSOLE_OPERATOR_KEY !== undefined ? { consoleOperatorKey: c.R4_CONSOLE_OPERATOR_KEY } : {}),
     ...(c.R4_CONSOLE_OPERATORS_FILE !== undefined ? { consoleOperatorsFile: c.R4_CONSOLE_OPERATORS_FILE } : {}),
     ...(c.R4_DESK_OPERATOR_KEY !== undefined ? { deskOperatorKey: c.R4_DESK_OPERATOR_KEY } : {}),

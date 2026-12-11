@@ -32,6 +32,7 @@ import type { PrincipalResolver } from './principal.js';
 import { createServiceReader } from './service-reader.js';
 import { createConsoleOperatorContext } from './console-operator.js';
 import { createCustomerRefLookup } from './customer-ref.js';
+import { toContactActivity } from './contact-activity.js';
 
 export interface Platform {
   readonly app: FastifyInstance;
@@ -111,14 +112,17 @@ export async function createPlatform(config: ApiConfig, overrides: PlatformOverr
     };
 
     const serviceReader = overrides.serviceReader ?? createServiceReader(config.serviceReaderTokenSha256);
+    const contact = new PostgresContactStore(pool);
+    const contactActivityReader = createServiceReader(config.contactActivityTokenSha256, 'R4_CONTACT_ACTIVITY_TOKEN_SHA256');
     const incidents = new PostgresIncidents(pool, clock);
     const contactLinks = new PostgresContactLinks(pool);
     const customerRef = config.customerProfile
       ? createCustomerRefLookup({ ...config.customerProfile, keyOf: (taskId) => contactLinks.keyOfTask(taskId), textsOf: (taskId) => contactLinks.contactTextsOfTask(taskId), ...(overrides.customerProfileFetch ? { fetch: overrides.customerProfileFetch } : {}) }) : undefined;
-    const app = buildApp({ logger, tasks, agents, readiness, temporal, production, consoleReads: new PostgresConsoleReads(pool, clock), incidents, feedback: new PostgresFeedback(pool, clock), contactLinks, ...(customerRef ? { customerRef } : {}), contact: new PostgresContactStore(pool), transcripts: new PostgresTranscripts(pool),
+    const app = buildApp({ logger, tasks, agents, readiness, temporal, production, consoleReads: new PostgresConsoleReads(pool, clock), incidents, feedback: new PostgresFeedback(pool, clock), contactLinks, ...(customerRef ? { customerRef } : {}), contact, transcripts: new PostgresTranscripts(pool),
       insights: new PostgresInsights(pool, clock, incidents), knowledge: new PostgresKnowledge(pool), drafts: new PostgresAgentDrafts(pool), artifacts: new PostgresArtifacts(pool), facts: new PostgresArtifactFacts(pool),
       ...(qaPool ? { qa: qaReads(qaPool, clock, logger) } : {}),
       ...(serviceReader ? { serviceReader } : {}),
+      ...(contactActivityReader ? { contactActivity: { allowed: contactActivityReader, read: async (days: number) => toContactActivity(days, await contact.activity(days)) } } : {}),
       ...(humanContext ? { humanContext } : {}),
       ...(config.anonymousWrites ? { anonymousWrites: config.anonymousWrites } : {}),
       ...(overrides.principal ? { principal: overrides.principal } : {}) });
