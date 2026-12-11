@@ -218,10 +218,10 @@ La pantalla «Informes por correo» muestra:
 
 ### Fases
 
-- **F1:** guardado diario; armado del semanal, mensual y trimestral; correo con texto por reglas; pantalla con vista
-  previa. No envía nada.
-- **F2:** envío por correo con su interruptor. Primero la prueba del owner, después el envío automático.
-- **F3:** texto del modelo con su propio interruptor, el validador y el texto por reglas de respaldo.
+- **F1 — semanal:** guardado diario, el informe semanal con texto por reglas, la pantalla con vista previa y la prueba
+  del owner, y su envío automático.
+- **F2 — mensual y trimestral:** sus informes y su envío automático, cada uno en el mismo interruptor de envío.
+- **F3 — texto del modelo:** con su propio interruptor, el validador y el texto por reglas de respaldo.
 
 Las tres se construyen juntas. Se encienden en orden y cada una con el OK del owner.
 
