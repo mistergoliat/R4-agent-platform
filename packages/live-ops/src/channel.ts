@@ -164,6 +164,29 @@ export interface ContactBridgeEvent {
   readonly codeSha256: string;
 }
 
+/**
+ * (ADR-084 D2) An account a channel verified for one conversation: who issued the proof, the account's reference there,
+ * a display hint the contact recognizes (never the full identifier) and until when the proof holds. R4 never interprets
+ * `ref`; it is read only from that conversation's own binding, and it never links contacts (ADR-053).
+ */
+export interface VerifiedAccount {
+  readonly issuer: string;
+  readonly ref: string;
+  readonly hint: string;
+  readonly until: string;
+}
+
+/**
+ * (ADR-084 D2) The channel verified the conversation's account (`account`), or that it has none now (null clears it).
+ * `issuedAt` is when the proof was issued. Never an input: nothing wakes, the agent never sees it.
+ */
+export interface VerifiedAccountEvent {
+  readonly accountRef: string;
+  readonly conversationRef: string;
+  readonly issuedAt: string;
+  readonly account: VerifiedAccount | null;
+}
+
 export interface ParsedNotification {
   readonly inbound: readonly CanonicalInbound[];
   readonly statuses: readonly ProviderStatusEvent[];
@@ -172,6 +195,9 @@ export interface ParsedNotification {
   readonly feedback?: readonly ContactFeedbackEvent[];
   readonly transcripts?: readonly SessionTranscriptEvent[];
   readonly bridges?: readonly ContactBridgeEvent[];
+  readonly verifiedAccounts?: readonly VerifiedAccountEvent[];
+  /** (ADR-084) Why each account proof was dropped without effect (not verified, or not configured): for metrics only. */
+  readonly droppedAccountProofs?: readonly string[];
 }
 
 export type HeaderBag = Readonly<Record<string, string | undefined>>;

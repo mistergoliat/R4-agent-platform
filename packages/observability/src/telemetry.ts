@@ -134,6 +134,8 @@ export const TELEMETRY_EVENTS = [
   // (ADR-053 F2) a bridge code was recorded (outcome) or redeemed (linked or not).
   'contact.bridge_code',
   'contact.link.bridged',
+  // (ADR-084 D2) an account proof of a conversation was recorded, cleared, not applied or dropped (outcome only).
+  'channel.verified_account',
   'inbound.media.deferred_failed',
   'outbound.notice.unavailable',
   'inbound.rejected',

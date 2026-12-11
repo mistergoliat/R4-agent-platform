@@ -6,7 +6,8 @@ import type { Logger } from 'pino';
 import { DomainError, type CatalogPort, type CheckoutConsentSource, type CheckoutService, type QuoteV2Service, type ShippingService } from '@r4-adapters/domains';
 import { identityVerificationSchemaIsCurrent } from '@r4-adapters/identity-verification';
 import { WHATSAPP_CHANNEL_ID, WhatsAppCallTranscriptAdapter, WhatsAppInboundAdapter, WhatsAppMediaDownloader, loadWhatsAppCallConfig, WhatsAppOutboundAdapter, describeWhatsAppConfig, loadWhatsAppCloudConfig, type FetchLike, type WhatsAppCloudConfig } from '@r4-adapters/whatsapp-cloud';
-import { BrevoReplyNotifier, WebInboundAdapter, WebOutboundAdapter, describeWebChannelConfig, describeWebReplyNoticeConfig, loadWebChannelConfig, loadWebReplyNoticeConfig, type WebFetch } from '@r4-adapters/web';
+import { BrevoReplyNotifier, WEB_CHANNEL_ID, WebInboundAdapter, WebOutboundAdapter, describeWebChannelConfig, describeWebReplyNoticeConfig, loadWebChannelConfig, loadWebReplyNoticeConfig, type WebFetch } from '@r4-adapters/web';
+import { STORE_ORDERS_CAPABILITY_ID, STORE_ORDERS_DOMAIN, storeOrdersCapability, type StoreOrdersDeps } from '../capabilities/customer-store-orders.js';
 import { CapabilityRegistry, type CapabilityRegistration } from '@r4/capability-runtime';
 import { systemClock, type Clock, type Principal } from '@r4/contracts';
 import type { ModelProvider } from '@r4/model-gateway';
@@ -173,6 +174,8 @@ export interface SalesProductionWorkerOptions {
   readonly taskObservations?: TaskObservationReader;
   /** (ADR-081 N2) Where channel.notice_address.set records the address; absent (notice off): the capability refuses and the agent never promises the notice. */
   readonly replyNotices?: Pick<ReplyNoticeStore, 'setNoticeAddress'>;
+  /** (ADR-084) Customer Profile's store orders (StoreOrdersHttpClient); required when the selected profile grants customer.store_orders. */
+  readonly storeOrders?: StoreOrdersDeps['orders'];
   /** (R4-J4-R4) The R4_CUSTOMER_* configuration of the worker; required when the selected profile composes Customer and identity verification (v8). */
   readonly customer?: {
     readonly env: Readonly<Record<string, string | undefined>>;
@@ -372,6 +375,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
   }
   // (ADR-081 N2) The contact's notice address, accepted only when they wrote it in this conversation.
   if (capabilityAvailability(profile, NOTICE_ADDRESS_CAPABILITY_ID).available) capabilities.registerWrite(noticeAddressCapability({ conversation: options.store, notices: options.replyNotices ?? null }));
+  const storeOrders = composeStoreOrders(profile, options, capabilities);
   // (R4-J4-R4) v8: the Customer reads and the identity verification; every other profile leaves Customer UNAVAILABLE.
   const customerIdentity = isCustomerIdentityProfile(profile);
   if (customerIdentity) composeCustomerIdentity(profile, options, capabilities);
@@ -386,6 +390,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
       ...(customerIdentity ? [{ domain: SALES_DOMAINS.customer, bindingKind: 'real' as const }, { domain: SALES_DOMAINS.identity, bindingKind: 'real' as const }] : []),
       ...(checkoutReal ? [{ domain: SALES_DOMAINS.checkout, bindingKind: 'real' as const }] : []),
       ...(deskReal ? [{ domain: DESK_DOMAIN, bindingKind: 'real' as const }] : []),
+      ...(storeOrders ? [{ domain: STORE_ORDERS_DOMAIN, bindingKind: 'real' as const }] : []),
     ],
     capabilities.list().map((c) => c.capabilityId),
   );
@@ -414,6 +419,19 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
       ...(SALES_NON_PAUSING_CONSULTATION_PROFILES.has(profileLabel(profile)) ? { consultationsWithoutPause: { expiry: salesConsultationExpiry } } : {}),
     },
   };
+}
+
+/**
+ * (ADR-084 D3) customer.store_orders@1, only where the profile grants it: on the web chat (the only channel whose binding
+ * carries a store session) and with Customer Profile's store orders configured; either missing refuses the composition.
+ * True when composed (its domain is then bound REAL).
+ */
+export function composeStoreOrders(profile: ProductionProfile, options: Pick<SalesProductionWorkerOptions, 'store' | 'storeOrders' | 'logger'>, capabilities: CapabilityRegistry): boolean {
+  if (!capabilityAvailability(profile, STORE_ORDERS_CAPABILITY_ID).available) return false;
+  if (profile.channel.id !== WEB_CHANNEL_ID) throw new Error(`refusing production composition: ${profileLabel(profile)} grants ${STORE_ORDERS_CAPABILITY_ID} outside the web chat (no store session there)`);
+  if (!options.storeOrders) throw new Error(`refusing production composition: ${profileLabel(profile)} reads store orders but Customer Profile is not configured for them (R4_CUSTOMER_PROFILE_BASE_URL, R4_CUSTOMER_PROFILE_BEARER_TOKEN, R4_WEB_STORE_SESSION_SHOP)`);
+  capabilities.register(storeOrdersCapability({ bindings: options.store, channel: WEB_CHANNEL_ID, orders: options.storeOrders, onOutcome: (event) => options.logger.info({ event: 'sales.store_orders', ...event }, 'store orders read') }));
+  return true;
 }
 
 /**
