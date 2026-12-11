@@ -100,6 +100,8 @@ export const CORRELATION_HEADER = 'x-correlation-id';
 const MAX_BODY_BYTES = 256 * 1024;
 
 const taskParams = z.strictObject({ id: uuidSchema });
+// Ventas customer record: an invoice number typed by the seller, optionally narrowed to the web store or the physical store.
+const customerQuery = z.strictObject({ invoice: z.string().regex(/^\d{1,9}$/).optional(), source: z.enum(['web', 'pos']).optional() });
 const runParams = z.strictObject({ id: uuidSchema });
 const agentParams = z.strictObject({ id: agentIdSchema });
 const agentQuery = z.strictObject({ version: z.coerce.number().int().positive().optional() });
@@ -426,7 +428,8 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
       app.get('/v1/tasks/:id/customer', (request) =>
         inContext(request, async () => {
           reader(request);
-          return customerRef(parse(taskParams, request.params, 'path').id);
+          const ask = parse(customerQuery, request.query, 'query');
+          return customerRef(parse(taskParams, request.params, 'path').id, { ...(ask.invoice ? { invoice: ask.invoice } : {}), ...(ask.source ? { source: ask.source } : {}) });
         }),
       );
     }
