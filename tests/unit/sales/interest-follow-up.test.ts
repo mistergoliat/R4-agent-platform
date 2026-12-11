@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FOLLOW_UP_MAX_CHARS, SALES_QUOTE_OPT_OUT_LINE, followUpMessageProblem, interestFollowUpFrame, interestFollowUpText, leadTemperature, planInterestFollowUps, seenProductName,
+  AFTER_SALES_CAPABILITIES, FOLLOW_UP_MAX_CHARS, SALES_QUOTE_OPT_OUT_LINE, acceptFollowUpReply, afterSalesOrPerson, followUpMessageProblem, interestFollowUpFrame, interestFollowUpText, leadTemperature, loadInterestFollowUp, planInterestFollowUps, seenProductName,
   type InterestFollowUpRow,
 } from '@r4-sales/agent/production';
 
@@ -109,5 +109,62 @@ describe('interest follow-up plan', () => {
     expect(planInterestFollowUps([row(19, [product('Rack')], { lastInboundAt: null })])).toEqual([]);
     // It is one channel's source: the candidate carries the row's channel.
     expect(planInterestFollowUps([row(19, [product('Rack')], { channel: 'instagram' })])[0]).toMatchObject({ channel: 'instagram' });
+  });
+});
+
+describe('(ADR-077 T4) the follow-up that sends', () => {
+  const SEND = { example: true };
+
+  it('the flag: off by default (T3); active only when asked; the frame option; anything else refuses to start', () => {
+    for (const mode of [undefined, '', 'off', 'observe', ' OFF ']) expect(loadInterestFollowUp({ R4_PROD_INTEREST_FOLLOWUP_MODE: mode })).toBeNull();
+    expect(loadInterestFollowUp({ R4_PROD_INTEREST_FOLLOWUP_MODE: 'active' })).toEqual({ example: true });
+    expect(loadInterestFollowUp({ R4_PROD_INTEREST_FOLLOWUP_MODE: 'active', R4_PROD_INTEREST_FOLLOWUP_FRAME: 'own_words' })).toEqual({ example: false });
+    expect(() => loadInterestFollowUp({ R4_PROD_INTEREST_FOLLOWUP_MODE: 'on' })).toThrow(/off, observe or active/);
+    expect(() => loadInterestFollowUp({ R4_PROD_INTEREST_FOLLOWUP_FRAME: 'free' })).toThrow(/example or own_words/);
+  });
+
+  it('flag off: exactly T3 (no agent, no exclusion, an open turn is not a candidate by itself)', () => {
+    const [c] = planInterestFollowUps([row(19, [product('Rack')], { personInvolved: true })]);
+    expect(c).not.toHaveProperty('agent');
+    expect(c!.text).toBe(interestFollowUpText('frio', 'Rack'));
+    expect(planInterestFollowUps([row(30, [product('Rack')], { turnOpen: true })])).toEqual([]);
+  });
+
+  it('the agent writes it from the frame; the reference text stays the fallback; the frame option drops the example', () => {
+    const [c] = planInterestFollowUps([row(19, [product('Rack'), PROPOSAL])], SEND);
+    expect(c!.text).toBe(interestFollowUpText('tibio', 'Rack'));
+    expect(c!.agent!.frame).toBe(interestFollowUpFrame('tibio', 'Rack'));
+    expect(c!.agent!.frame).toContain('Ejemplo: «Hola, ¿seguiste viendo Rack?');
+    const [own] = planInterestFollowUps([row(19, [product('Rack')])], { example: false });
+    expect(own!.agent!.frame).toBe(interestFollowUpFrame('frio', 'Rack', false));
+    expect(own!.agent!.frame).not.toContain('Ejemplo');
+    expect(own!.agent!.frame).toContain('No menciones precios, stock, descuentos ni plazos');
+  });
+
+  it('the opt-out line is always the platform\'s, whatever the agent wrote; a reply with a problem is refused, never repaired', () => {
+    expect(acceptFollowUpReply('  Hola, ¿te quedó alguna duda con el rack? ')).toBe(`Hola, ¿te quedó alguna duda con el rack?\n${SALES_QUOTE_OPT_OUT_LINE}`);
+    expect(acceptFollowUpReply(`Hola, ¿seguimos? ${SALES_QUOTE_OPT_OUT_LINE}`)).toBe(`Hola, ¿seguimos? ${SALES_QUOTE_OPT_OUT_LINE}\n${SALES_QUOTE_OPT_OUT_LINE}`);
+    for (const bad of ['El rack sale $399.990', 'Quedan 2 unidades', 'Te hago un 10% de descuento', 'Hola\n\nOtra cosa', 'a'.repeat(FOLLOW_UP_MAX_CHARS + 1), '']) expect(acceptFollowUpReply(bad)).toBeNull();
+    const [c] = planInterestFollowUps([row(19, [product('Rack')])], SEND);
+    expect(c!.agent!.accept('Sigue disponible el rack')).toBeNull();
+  });
+
+  it('after-sales and a person are left out, failing closed, by what was recorded (never by the agent\'s label)', () => {
+    expect(planInterestFollowUps([row(19, [product('Rack')], { personInvolved: true })], SEND)).toEqual([]);
+    for (const id of AFTER_SALES_CAPABILITIES) {
+      expect(planInterestFollowUps([row(19, [product('Rack'), read(id, {}, 'failed')])], SEND), id).toEqual([]);
+      expect(afterSalesOrPerson({ observations: [read(id, {})] as never })).toBe(true);
+    }
+    expect(afterSalesOrPerson({ observations: [product('Rack'), PROPOSAL, SHIPPING] as never })).toBe(false);
+    expect(planInterestFollowUps([row(19, [product('Rack')], { personInvolved: false })], SEND)).toHaveLength(1);
+    // A quote and no temperature still leave it out, as in T3.
+    expect(planInterestFollowUps([row(19, [product('Rack'), QUOTE])], SEND)).toEqual([]);
+    expect(planInterestFollowUps([row(19, [])], SEND)).toEqual([]);
+  });
+
+  it('an open turn stays a candidate until the gate records it, whatever the time or the case (the gate resolves it)', () => {
+    const [c] = planInterestFollowUps([row(23.6, [product('Rack')], { turnOpen: true, idleWaiting: false, contactLastInboundAt: new Date(LAST.getTime() + H) })], SEND);
+    expect(c).toMatchObject({ sourceRef: 'sales.interest-followup:aaaaaaaa-0000-7000-8000-000000000001', deadline: new Date(LAST.getTime() + 23.5 * H) });
+    expect(c!.agent).toBeDefined();
   });
 });

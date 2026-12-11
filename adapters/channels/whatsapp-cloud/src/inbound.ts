@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { CanonicalInbound, HeaderBag, InboundChannelAdapter, ParsedNotification, ProviderStatusEvent, RejectedInbound } from '@r4/live-ops';
+import { ratingOfReplyId, type CanonicalInbound, type ContactFeedbackEvent, type HeaderBag, type InboundChannelAdapter, type ParsedNotification, type ProviderStatusEvent, type RejectedInbound } from '@r4/live-ops';
 import { WHATSAPP_CHANNEL_ID, type WhatsAppCloudConfig } from './config.js';
 
 type Json = Record<string, unknown>;
@@ -65,6 +65,7 @@ export class WhatsAppInboundAdapter implements InboundChannelAdapter {
     const inbound: CanonicalInbound[] = [];
     const statuses: ProviderStatusEvent[] = [];
     const rejected: RejectedInbound[] = [];
+    const feedback: ContactFeedbackEvent[] = [];
     let payload: unknown;
     try {
       payload = JSON.parse(rawBody);
@@ -88,6 +89,11 @@ export class WhatsAppInboundAdapter implements InboundChannelAdapter {
           continue;
         }
         for (const m of messages) {
+          const rating = ratingTap(m, phoneNumberId);
+          if (rating) {
+            feedback.push(rating);
+            continue;
+          }
           const item = this.#message(m, phoneNumberId);
           if ('reason' in item) rejected.push(item);
           else inbound.push(item);
@@ -98,7 +104,7 @@ export class WhatsAppInboundAdapter implements InboundChannelAdapter {
         }
       }
     }
-    return { inbound, statuses, rejected };
+    return { inbound, statuses, rejected, ...(feedback.length ? { feedback } : {}) };
   }
 
   #message(m: unknown, phoneNumberId: string): CanonicalInbound | RejectedInbound {
@@ -164,6 +170,21 @@ export class WhatsAppInboundAdapter implements InboundChannelAdapter {
     const code = firstError && (typeof firstError.code === 'number' || typeof firstError.code === 'string') ? String(firstError.code).slice(0, 32) : null;
     return { channel: WHATSAPP_CHANNEL_ID, providerMessageId: id, status: mapped, occurredAt, eventKey: `${id}:${String(s.status)}:${String(s.timestamp)}`, errorCode: code };
   }
+}
+
+/**
+ * (ADR-067 S3) A tap on a reply button that rates the conversation (`feedbackReplyId`): a `feedback` event, never a
+ * message for the agent. Anything else (another button, an incomplete item) is null and stays a message as before.
+ */
+function ratingTap(m: unknown, phoneNumberId: string): ContactFeedbackEvent | null {
+  if (!isObject(m) || m.type !== 'interactive' || !isObject(m.interactive) || m.interactive.type !== 'button_reply' || !isObject(m.interactive.button_reply)) return null;
+  const replyId = text(m.interactive.button_reply.id);
+  const value = replyId ? ratingOfReplyId(replyId) : null;
+  const id = text(m.id);
+  const from = normalizeWaId(m.from);
+  const occurredAt = whatsappTimestamp(m.timestamp);
+  if (!value || !id || id.length > 256 || !from || !occurredAt) return null;
+  return { accountRef: phoneNumberId, conversationRef: from, eventId: id, scope: 'conversation', value, outboundId: null, comment: null, occurredAt };
 }
 
 /** The provider's file hash as lowercase hex (Meta states it as hex or base64 depending on the surface); null when absent or unusable. */

@@ -1,6 +1,6 @@
 import type { InputContext } from '@r4/contracts';
 import type { AutonomyControlsState } from './autonomy.js';
-import type { ContactFeedbackEvent, OutboundDocument, ProviderStatusEvent, SessionTranscriptEvent } from './channel.js';
+import type { ContactFeedbackEvent, ConversationRating, OutboundDocument, ProviderStatusEvent, ReplyButton, SessionTranscriptEvent } from './channel.js';
 import type { DispatchDecision, DispatchFacts, OutboundOrigin, OutboundStatus, SubmissionDisposition, SubmissionResult } from './delivery.js';
 import type { InboundInspector } from './inspection.js';
 
@@ -238,7 +238,7 @@ export interface DispatchToken {
 }
 
 export type DispatchClaim =
-  | { readonly kind: 'dispatch'; readonly outbound: OutboundRecord; readonly token: DispatchToken; readonly accountRef: string; readonly recipientRef: string; readonly text: string; readonly document: OutboundDocument | null }
+  | { readonly kind: 'dispatch'; readonly outbound: OutboundRecord; readonly token: DispatchToken; readonly accountRef: string; readonly recipientRef: string; readonly text: string; readonly document: OutboundDocument | null; readonly replyButtons: readonly ReplyButton[] | null }
   | { readonly kind: 'held'; readonly outbound: OutboundRecord; readonly reason: string }
   | { readonly kind: 'cancelled'; readonly outbound: OutboundRecord; readonly reason: string };
 
@@ -286,6 +286,11 @@ export interface NewPlatformNotice {
    * The store checks the bytes against `sha256`; a replay must carry the same text and the same document.
    */
   readonly document?: OutboundDocument;
+  /**
+   * (ADR-067 S3) Reply buttons sent with the text (never with a document); a replay must carry the same ones. Only a
+   * channel adapter that supports them sends such a notice; any other refuses it before the provider call.
+   */
+  readonly replyButtons?: readonly ReplyButton[];
 }
 
 export interface ThreadEntry {
@@ -490,6 +495,12 @@ export interface ProductionStore {
    * returns 1 when recorded, 0 for a re-delivery.
    */
   recordFeedback(channel: string, conversationKey: string, feedback: ContactFeedbackEvent): Promise<number>;
+  /**
+   * (ADR-067 S3) The rating `inbound` comments on, or null. It does when the task's latest rating of the conversation on
+   * this channel is `mas_o_menos` or `mal` without a comment, given at most `windowMs` before the inbound, and the contact
+   * sent nothing else since. Also when the inbound was already recorded as that comment (a resumed inbound).
+   */
+  feedbackAwaitingComment(channel: string, conversationKey: string, taskId: string, inbound: { readonly providerEventId: string; readonly occurredAt: string }, windowMs: number): Promise<ConversationRating | null>;
   /**
    * (ADR-069 D2) Records a session transcript against the conversation's task (its open binding, else its newest one;
    * null when none). Idempotent by (channel, eventId): returns 1 when recorded, 0 for a re-delivery.

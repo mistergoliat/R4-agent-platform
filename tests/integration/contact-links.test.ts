@@ -27,6 +27,7 @@ const hash = (code: string) => sha256Hex(code);
 let bed: LiveOpsTestbed;
 let api: Platform;
 let store: PostgresContactLinks;
+const cpAsked: string[] = [];
 
 beforeAll(async () => {
   bed = await LiveOpsTestbed.start({ allowlist: [CUSTOMER, OTHER], autonomy: true });
@@ -37,8 +38,15 @@ beforeAll(async () => {
   const config: ApiConfig = {
     databaseUrl: bed.db.url, host: '127.0.0.1', port: 0, logLevel: 'silent', agentDefinitionsDir: SALES_AGENT_DIR, dbPoolMax: 2,
     serviceReaderTokenSha256: createHash('sha256').update(TOKEN).digest('hex'), consoleOperatorKey: KEY, consoleOperatorsFile: operatorsFile, anonymousWrites: 'disabled',
+    customerProfile: { url: 'http://cp.test', token: 'cp-token-0123456789abcdef' },
   };
-  api = await createPlatform(config, { logger: createSilentLogger() });
+  const customerProfileFetch = ((url: string) => {
+    cpAsked.push(url);
+    const answer = url.endsWith(`phone=${CUSTOMER}`) ? { status: 'found', customerRef: 'uc_0001' }
+      : url.endsWith('invoice=204512') ? { status: 'found', customerRef: 'uc_0002', matchedBy: 'invoice', source: 'web' } : { status: 'not_found' };
+    return Promise.resolve(new Response(JSON.stringify(answer), { status: 200 }));
+  }) as typeof fetch;
+  api = await createPlatform(config, { logger: createSilentLogger(), customerProfileFetch });
 }, 120_000);
 
 afterAll(async () => {
@@ -121,5 +129,61 @@ describe('a person of the team links and undoes (r4-api, contact.link)', () => {
     await expect(bed.rows(`update contact_links set created_by = 'otro' where link_id = $1`, [linkId])).rejects.toThrow(/append-only/);
     await expect(bed.rows(`update contact_links set revoked_at = null, revoked_by = null, revoke_reason = null where link_id = $1`, [linkId])).rejects.toThrow(/append-only/);
     await expect(bed.rows('delete from contact_links where link_id = $1', [linkId])).rejects.toThrow(/append-only/);
+  });
+
+  it('counts contacts per channel in a window and those linked across two channels; counts only', async () => {
+    const customerTask = await bed.taskOf(CUSTOMER);
+    // A web contact's conversation, copied from the WhatsApp one (the testbed has no web channel).
+    const webContact = async (conversationKey: string, daysAgo: number) => {
+      const [task, goal] = [randomUUID(), randomUUID()];
+      await bed.rows(`with t as (
+          insert into agent_tasks select * from jsonb_populate_record(null::agent_tasks, (select to_jsonb(t) from agent_tasks t where task_id = $1)
+            || jsonb_build_object('task_id', $2::uuid, 'idempotency_key', $2::text, 'root_goal_id', $3::uuid, 'current_goal_id', $3::uuid)) returning task_id)
+        insert into goals select * from jsonb_populate_record(null::goals, (select to_jsonb(g) from goals g where g.task_id = $1 and g.parent_goal_id is null)
+          || jsonb_build_object('goal_id', $3::uuid, 'task_id', (select task_id from t)))`, [customerTask, task, goal]);
+      await bed.rows(`insert into channel_conversation_bindings select * from jsonb_populate_record(null::channel_conversation_bindings,
+        (select to_jsonb(b) from channel_conversation_bindings b where task_id = $1)
+        || jsonb_build_object('binding_id', gen_random_uuid(), 'channel', 'web', 'conversation_key', $2::text, 'task_id', $3::uuid, 'created_at', clock_timestamp() - make_interval(days => $4::int)))`,
+      [customerTask, conversationKey, task, daysAgo]);
+      return task;
+    };
+    await webContact(WEB.conversationKey, 0); // linked to CUSTOMER by the bridge code above
+    const secondBrowser = await webContact('f'.repeat(64), 1);
+    await webContact('b'.repeat(64), 20); // only in the 30-day window
+    await store.linkTasks(secondBrowser, customerTask, 'el mismo cliente desde otro computador', 'oidc:camila');
+
+    const read = (query: string, headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` }) => api.app.inject({ method: 'GET', url: `/v1/contacts/channels${query}`, headers });
+    const week = (await read('?days=7')).json();
+    expect(week).toMatchObject({ days: 7, channels: [{ channel: 'web', contacts: 2 }, { channel: 'whatsapp', contacts: 2 }], linked: [{ channels: ['web', 'whatsapp'], contacts: [2, 1] }] });
+    expect((await read('')).json()).toMatchObject({ days: 30, channels: [{ channel: 'web', contacts: 3 }, { channel: 'whatsapp', contacts: 2 }], linked: [{ channels: ['web', 'whatsapp'], contacts: [2, 1] }] });
+    expect(JSON.stringify(week)).not.toMatch(/[0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-|5693333/); // no key, no task, no number
+    expect((await read('?days=7', {})).statusCode).toBe(422);
+    expect((await read('?days=0')).statusCode).toBe(400);
+    expect((await read('?days=32')).statusCode).toBe(400);
+  });
+});
+
+describe('customer of a conversation (Ventas customer record)', () => {
+  it('a reader gets only the Customer Profile reference; the number never leaves R4', async () => {
+    const [a, b] = [await bed.taskOf(CUSTOMER), await bed.taskOf(OTHER)];
+    const read = (task: string, headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` }) => api.app.inject({ method: 'GET', url: `/v1/tasks/${task}/customer`, headers });
+    expect((await read(a, {})).statusCode).toBe(422); // no reader credential: refused like /person
+    const found = await read(a);
+    expect(found.json()).toEqual({ status: 'found', customerRef: 'uc_0001', matchedBy: 'whatsapp' });
+    expect(found.body).not.toContain(CUSTOMER.slice(-8));
+    expect((await read(b)).json()).toEqual({ status: 'not_found', matchedBy: 'whatsapp' });
+    expect(cpAsked).toEqual([`http://cp.test/v1/unified-customers/resolve?phone=${CUSTOMER}`, `http://cp.test/v1/unified-customers/resolve?phone=${OTHER}`]);
+    expect((await read('00000000-0000-4000-8000-000000000000')).statusCode).toBe(404);
+  });
+
+  it('an invoice number the customer wrote, or the seller typed, is resolved apart from the channel', async () => {
+    const b = await bed.taskOf(OTHER);
+    await bed.customer(OTHER, 'wamid.invoice.1', 'Hola, mi factura es la 204512 y no me llega');
+    const read = (query = '') => api.app.inject({ method: 'GET', url: `/v1/tasks/${b}/customer${query}`, headers: { authorization: `Bearer ${TOKEN}` } });
+    expect((await read()).json()).toEqual({ status: 'not_found', matchedBy: 'whatsapp', invoice: { number: '204512', from: 'conversation', status: 'found', customerRef: 'uc_0002', source: 'web' } });
+    expect((await read('?invoice=1002&source=pos')).json()).toMatchObject({ invoice: { number: '1002', from: 'seller', status: 'not_found' } });
+    expect(cpAsked.at(-1)).toBe('http://cp.test/v1/unified-customers/resolve?invoice=1002&source=pos');
+    expect((await read('?invoice=20451x')).statusCode).toBe(400);
+    expect((await read('?invoice=1&source=sap')).statusCode).toBe(400);
   });
 });

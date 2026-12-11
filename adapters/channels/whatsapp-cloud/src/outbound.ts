@@ -41,6 +41,7 @@ export class WhatsAppOutboundAdapter implements OutboundChannelAdapter {
   readonly contractRef = WHATSAPP_CLOUD_CONTRACT_REF;
   readonly customerWindowMs = WHATSAPP_CUSTOMER_WINDOW_MS;
   readonly supportsDocuments = true;
+  readonly supportsReplyButtons = true;
   readonly #config: WhatsAppCloudConfig;
   readonly #fetch: FetchLike;
 
@@ -56,6 +57,13 @@ export class WhatsAppOutboundAdapter implements OutboundChannelAdapter {
       return result({ outcome: 'rejected', providerMessageId: null, httpStatus: null, errorClass: 'foreign_business_number', errorCode: null, retryAfterMs: null });
     }
     let message: Json = { type: 'text', text: { preview_url: false, body: submission.text } };
+    // (ADR-067 S3) Reply buttons: a free-form interactive message, allowed inside the customer-service window (no template).
+    if (submission.replyButtons && submission.replyButtons.length > 0) {
+      message = {
+        type: 'interactive',
+        interactive: { type: 'button', body: { text: submission.text }, action: { buttons: submission.replyButtons.map((b) => ({ type: 'reply', reply: { id: b.id, title: b.title } })) } },
+      };
+    }
     let timeoutMs = options.timeoutMs;
     if (submission.document) {
       const media = await this.#upload(submission.document, options.timeoutMs);

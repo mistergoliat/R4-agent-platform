@@ -96,6 +96,8 @@ describe('SEC-S5: the commercial capabilities exist only in the synthetic compos
       // R4-J4-R5 preparation: the canary rollback readiness counts open identity.start_verification executions.
       'agents/sales/src/cli/canary/identity.ts',
       'agents/sales/src/production/composition.ts',
+      // ADR-077 T4: names the identity capabilities only to keep after-sales conversations out of the follow-up; composes nothing.
+      'agents/sales/src/production/interest-follow-up.ts',
       'agents/sales/src/production/profile-v8.ts',
     ]);
   });

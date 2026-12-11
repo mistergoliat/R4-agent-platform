@@ -18,6 +18,8 @@ import type { TaskRuntime, TemporalRuntime } from '@r4/task-runtime';
 import type { ProductionOperator } from '@r4/live-ops';
 import { ARTIFACT_PROPOSAL_STATES, INCIDENT_SIGNATURE, type PostgresAgentDrafts, type PostgresArtifactFacts, type PostgresArtifacts, type PostgresConsoleReads, type PostgresContactLinks, type PostgresContactStore, type PostgresFeedback, type PostgresIncidents, type PostgresTranscripts, type PostgresInsights, type PostgresKnowledge } from '@r4/persistence-postgres';
 import { resolveCorrelationId, runWithCorrelation } from '@r4/observability';
+import type { ContactActivityRoute } from './contact-activity.js';
+import type { CustomerRefLookup } from './customer-ref.js';
 import { toErrorResponse } from './errors.js';
 import { unauthenticatedPrincipalResolver, type PrincipalResolver } from './principal.js';
 
@@ -54,8 +56,12 @@ export interface AppDependencies {
   readonly feedback?: PostgresFeedback;
   /** (ADR-055) What the contact gate decided: every message on the platform's own initiative (read). */
   readonly contact?: Pick<PostgresContactStore, 'decisions'>;
+  /** Recent conversations and opt-outs by address, behind its own token. Absent (no token hash configured) = no route. */
+  readonly contactActivity?: ContactActivityRoute;
   /** (ADR-053 F2) Links between contacts (the person) and the seller's or console's link/revoke. */
   readonly contactLinks?: PostgresContactLinks;
+  /** (Ventas customer record) CP's customer reference of a conversation, never its key; absent = CP not configured. */
+  readonly customerRef?: CustomerRefLookup;
   /** (ADR-069) Session (call) transcripts (read). */
   readonly transcripts?: PostgresTranscripts;
   /** (ADR-052) Releases, quality funnel, learning gaps and autonomy reads. */
@@ -97,6 +103,8 @@ export const CORRELATION_HEADER = 'x-correlation-id';
 const MAX_BODY_BYTES = 256 * 1024;
 
 const taskParams = z.strictObject({ id: uuidSchema });
+// Ventas customer record: an invoice number typed by the seller, optionally narrowed to the web store or the physical store.
+const customerQuery = z.strictObject({ invoice: z.string().regex(/^\d{1,9}$/).optional(), source: z.enum(['web', 'pos']).optional() });
 const runParams = z.strictObject({ id: uuidSchema });
 const agentParams = z.strictObject({ id: agentIdSchema });
 const agentQuery = z.strictObject({ version: z.coerce.number().int().positive().optional() });
@@ -222,6 +230,20 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
       return deps.tasks.getRun(id);
     }),
   );
+
+  if (deps.contactActivity) {
+    // Returns addresses: only its own token opens it. The generic service reader and operators get 403, before any parsing.
+    const { allowed, read } = deps.contactActivity;
+    const activityQuery = z.strictObject({ days: z.coerce.number().int().min(1).max(31).default(14) });
+    app.get('/v1/contact-activity', (request, reply) =>
+      inContext(request, async () => {
+        if (!allowed(request)) {
+          return reply.status(403).send({ error: { code: 'contact_activity_forbidden', message: 'this read needs the contact-activity token', correlationId: request.id } });
+        }
+        return read(parse(activityQuery, request.query, 'query').days);
+      }),
+    );
+  }
 
   if (deps.temporal) {
     // R4-E. Operator-plane seams (no UI): every human operation needs a
@@ -395,6 +417,13 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
         return operator;
       };
       const reason = z.string().trim().min(3).max(500);
+      // Counts for a period: contacts per channel and those linked across two channels. No key, no task.
+      app.get('/v1/contacts/channels', (request) =>
+        inContext(request, async () => {
+          reader(request);
+          return links.contactsByChannel(parse(z.strictObject({ days: z.coerce.number().int().min(1).max(31).default(30) }), request.query, 'query').days);
+        }),
+      );
       app.get('/v1/tasks/:id/person', (request) =>
         inContext(request, async () => {
           reader(request);
@@ -414,6 +443,17 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
           const operator = withLinkScope(request);
           const { id } = parse(taskParams, request.params, 'path');
           return { link: await links.revoke(id, parse(z.strictObject({ reason }), request.body ?? undefined, 'body').reason, operator.humanRef) };
+        }),
+      );
+    }
+
+    if (deps.customerRef) {
+      const customerRef = deps.customerRef;
+      app.get('/v1/tasks/:id/customer', (request) =>
+        inContext(request, async () => {
+          reader(request);
+          const ask = parse(customerQuery, request.query, 'query');
+          return customerRef(parse(taskParams, request.params, 'path').id, { ...(ask.invoice ? { invoice: ask.invoice } : {}), ...(ask.source ? { source: ask.source } : {}) });
         }),
       );
     }

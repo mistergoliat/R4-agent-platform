@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { PlatformError, RUN_FAILURE_HANDOFF_REASONS, sha256Hex } from '@r4/contracts';
 import {
+  CONTACT_TURN_INPUT_SOURCE,
   conversationLockKey,
+  replyButtonsProblem,
   statusAfterEvidence,
   statusAfterOperatorResolution,
   type AutonomyControlChange,
@@ -9,6 +11,8 @@ import {
   type AutonomyControlsState,
   type ClaimOutboundCommand,
   type ContactFeedbackEvent,
+  type ConversationRating,
+  type ReplyButton,
   type SessionTranscriptEvent,
   type ConversationBindingRecord,
   type ConversationMigration,
@@ -36,12 +40,28 @@ import {
   type SubmissionDisposition,
   type SubmissionResult,
   type TaskStateFacts,
+  type ContactTurnState,
   type ThreadEntry,
 } from '@r4/live-ops';
 import { query, withTransaction, type Pool, type PoolClient } from './pool.js';
 import { iso, type Row } from './rows.js';
 
 type Db = Pool | PoolClient;
+
+/**
+ * (ADR-077 T4) A response `s` is held from delivery when the newest input its context saw opened a contact turn: the
+ * contact gate's sweep delivers it, checked, or the source's own text (ContactSweep). Once the contact writes again,
+ * the next response sees that input and is delivered as usual.
+ */
+const HELD_RESPONSE = `exists (
+  select 1 from task_inputs hi join context_snapshot_items hs on hs.snapshot_id = s.context_snapshot_id and hs.item_id = 'memory:' || hi.memory_entry_id::text
+   where hi.task_id = s.task_id and hi.source_ref = '${CONTACT_TURN_INPUT_SOURCE}'
+     and not exists (select 1 from task_inputs hj join context_snapshot_items hk on hk.snapshot_id = s.context_snapshot_id and hk.item_id = 'memory:' || hj.memory_entry_id::text
+                      where hj.task_id = s.task_id and (hj.received_at, hj.input_id) > (hi.received_at, hi.input_id)))`;
+/** (ADR-077 T4) Likewise for a human request `h` opened while the task's newest input was a contact turn's: its notice is held. */
+const HELD_REQUEST = `exists (
+  select 1 from task_inputs hi where hi.task_id = h.task_id and hi.source_ref = '${CONTACT_TURN_INPUT_SOURCE}' and hi.received_at <= h.created_at
+     and not exists (select 1 from task_inputs hj where hj.task_id = h.task_id and hj.received_at <= h.created_at and (hj.received_at, hj.input_id) > (hi.received_at, hi.input_id)))`;
 
 const isoOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : iso(v));
 
@@ -346,6 +366,7 @@ export class PostgresProductionStore implements ProductionStore {
          join agent_run_steps s on s.task_id = b.task_id and s.decision_type = 'respond' and s.outcome = 'recorded'
          join agent_tasks t on t.task_id = s.task_id
         where not exists (select 1 from outbound_messages o where o.response_step_id = s.step_id)
+          and not ${HELD_RESPONSE}
         order by s.created_at, s.step_id limit $1`,
       [command.limit],
     )).rows;
@@ -421,6 +442,7 @@ export class PostgresProductionStore implements ProductionStore {
           and h.payload->>'initiatedBy' = 'platform' and h.payload->>'reason' = any($1::text[])
           and b.channel = any($3::text[]) -- each gateway words only the fallback of its own channels (the text is per channel)
           and not exists (select 1 from outbound_messages o where o.human_request_id = h.request_id)
+          and not ${HELD_REQUEST}
         order by h.created_at, h.request_id limit $2`,
       [[...RUN_FAILURE_HANDOFF_REASONS], command.limit, [...command.channels]],
     )).rows;
@@ -446,6 +468,7 @@ export class PostgresProductionStore implements ProductionStore {
                                     where s.run_id = h.run_id and s.decision_type = 'respond' and s.outcome = 'recorded' and s.created_at >= h.created_at)))
           and b.profile = any($1::text[])
           and not exists (select 1 from outbound_messages o where o.human_request_id = h.request_id)
+          and not ${HELD_REQUEST}
         order by h.created_at, h.request_id limit $2`,
       [[...command.profiles], command.limit],
     )).rows;
@@ -476,15 +499,21 @@ export class PostgresProductionStore implements ProductionStore {
         throw new PlatformError('validation', 'invalid_document', 'the notice document must be one PDF of 1 byte to 5 MiB with a plain file name');
       }
     }
+    // (ADR-067 S3) Only the id and the title of each button are kept, in order.
+    const buttons = command.replyButtons ? JSON.stringify(command.replyButtons.map((b) => ({ id: b.id, title: b.title }))) : null;
+    if (command.replyButtons) {
+      const problem = document ? 'a notice with a document carries no reply buttons' : replyButtonsProblem(command.replyButtons);
+      if (problem) throw new PlatformError('validation', 'invalid_reply_buttons', problem);
+    }
     return withTransaction(this.#pool, async (c) => {
       const binding = (await c.query<Row>('select * from channel_conversation_bindings where task_id = $1', [command.taskId])).rows[0];
       if (!binding) throw new PlatformError('precondition', 'task_not_channel_bound', 'the task is not bound to a channel conversation');
       const textSha = sha256Hex(command.text);
       const inserted = (await c.query<Row>(
-        `insert into outbound_messages (outbound_id, origin, notice_key, task_id, binding_id, channel, idempotency_key, content_sha256, body, status, profile, correlation_id)
-         values ($1, 'platform', $2, $3, $4, $5, $6, $7, $8, 'pending', $9, $10)
+        `insert into outbound_messages (outbound_id, origin, notice_key, task_id, binding_id, channel, idempotency_key, content_sha256, body, status, profile, correlation_id, reply_buttons)
+         values ($1, 'platform', $2, $3, $4, $5, $6, $7, $8, 'pending', $9, $10, $11::jsonb)
          on conflict (task_id, notice_key) where notice_key is not null do nothing returning *`,
-        [randomUUID(), command.noticeKey, command.taskId, binding.binding_id, binding.channel, `r4-notice:${sha256Hex(`${command.taskId}|${command.noticeKey}`).slice(0, 40)}`, textSha, command.text, binding.profile, command.correlationId],
+        [randomUUID(), command.noticeKey, command.taskId, binding.binding_id, binding.channel, `r4-notice:${sha256Hex(`${command.taskId}|${command.noticeKey}`).slice(0, 40)}`, textSha, command.text, binding.profile, command.correlationId, buttons],
       )).rows[0];
       if (inserted) {
         if (document) {
@@ -494,9 +523,73 @@ export class PostgresProductionStore implements ProductionStore {
       }
       const existing = (await c.query<Row>(`select * from outbound_messages where task_id = $1 and notice_key = $2`, [command.taskId, command.noticeKey])).rows[0]!;
       const existingDocument = (await c.query<Row>('select sha256 from outbound_documents where outbound_id = $1', [existing.outbound_id])).rows[0];
-      if (existing.content_sha256 !== textSha || (existingDocument?.sha256 ?? null) !== (document?.sha256 ?? null)) throw new PlatformError('conflict', 'idempotency_key_reused', 'noticeKey was already used for a different notice');
+      if (existing.content_sha256 !== textSha || (existingDocument?.sha256 ?? null) !== (document?.sha256 ?? null) || JSON.stringify(existing.reply_buttons ?? null) !== (buttons ?? 'null')) throw new PlatformError('conflict', 'idempotency_key_reused', 'noticeKey was already used for a different notice');
       return { record: outboundFromRow(existing), replayed: true };
     });
+  }
+
+  /**
+   * (ADR-077 T4, `ContactTurns.state`) The contact turn opened on the task for `sourceRef`, or null. Its replies are the
+   * recorded responses whose context saw the turn's input (held by HELD_RESPONSE); a run failure is the platform hold a
+   * failed run left after the turn opened, while no person took it.
+   */
+  async contactTurn(taskId: string, sourceRef: string): Promise<ContactTurnState | null> {
+    const row = (await query<Row>(
+      this.#pool,
+      `select i.received_at, t.status <> 'running' as ended,
+              coalesce((select jsonb_agg(jsonb_build_object('stepId', s.step_id, 'text', s.decision->>'content') order by s.created_at, s.step_id)
+                          from agent_run_steps s
+                         where s.task_id = i.task_id and s.decision_type = 'respond' and s.outcome = 'recorded'
+                           and exists (select 1 from context_snapshot_items hs where hs.snapshot_id = s.context_snapshot_id and hs.item_id = 'memory:' || i.memory_entry_id::text)), '[]'::jsonb) as replies,
+              exists (select 1 from task_inputs j where j.task_id = i.task_id and (j.received_at, j.input_id) > (i.received_at, i.input_id)) as superseded,
+              (select h.request_id from human_requests h
+                where h.task_id = i.task_id and h.kind = 'handoff' and h.status = 'requested' and h.payload->>'initiatedBy' = 'platform'
+                  and h.payload->>'reason' = any($3::text[]) and h.created_at >= i.received_at
+                order by h.created_at desc limit 1) as failure,
+              exists (select 1 from human_requests h
+                       where h.task_id = i.task_id and h.kind = 'handoff' and h.status in ('requested', 'active')
+                         and not (h.status = 'requested' and h.payload->>'initiatedBy' = 'platform' and h.payload->>'reason' = any($3::text[]) and h.created_at >= i.received_at)) as human_owned
+         from task_inputs i join agent_tasks t on t.task_id = i.task_id
+        where i.task_id = $1 and i.source_ref = $2 and i.external_key = $4`,
+      [taskId, CONTACT_TURN_INPUT_SOURCE, [...RUN_FAILURE_HANDOFF_REASONS], sourceRef],
+    )).rows[0];
+    if (!row) return null;
+    return {
+      openedAt: new Date(iso(row.received_at)), ended: row.ended === true, replies: row.replies as { stepId: string; text: string }[], superseded: row.superseded === true,
+      humanOwned: row.human_owned === true, failure: row.failure ? { requestId: row.failure as string } : null,
+    };
+  }
+
+  /** (ADR-077 T4, `ContactTurns.deliverReply`) The held response, delivered as `text`: one outbound per response, replayed as is. */
+  async deliverHeldResponse(stepId: string, text: string): Promise<string> {
+    const inserted = (await query<Row>(
+      this.#pool,
+      `insert into outbound_messages (outbound_id, origin, response_step_id, task_id, run_id, binding_id, channel, idempotency_key, content_sha256, body, status, profile, correlation_id)
+       select $1, 'agent', s.step_id, s.task_id, s.run_id, b.binding_id, b.channel, 'r4-out:' || s.step_id::text, $2, $3, 'pending', b.profile, t.correlation_id
+         from agent_run_steps s join channel_conversation_bindings b on b.task_id = s.task_id join agent_tasks t on t.task_id = s.task_id
+        where s.step_id = $4 and s.decision_type = 'respond'
+       on conflict (response_step_id) do nothing returning outbound_id`,
+      [randomUUID(), sha256Hex(text), text, stepId],
+    )).rows[0];
+    if (inserted) return inserted.outbound_id as string;
+    const existing = (await query<Row>(this.#pool, 'select outbound_id from outbound_messages where response_step_id = $1', [stepId])).rows[0];
+    if (!existing) throw new PlatformError('not_found', 'response_not_found', 'no channel-bound response with that step');
+    return existing.outbound_id as string;
+  }
+
+  /** (ADR-077 T4, `ContactTurns.deliverOnFailure`) `text` as the notice of a run-failure handoff (held by HELD_REQUEST); replayed as is. */
+  async deliverOnRunFailure(requestId: string, text: string): Promise<string> {
+    const requests = (await query<Row>(
+      this.#pool,
+      `select h.request_id, h.task_id, h.run_id, b.binding_id, b.channel, b.profile, t.correlation_id
+         from human_requests h join channel_conversation_bindings b on b.task_id = h.task_id join agent_tasks t on t.task_id = h.task_id
+        where h.request_id = $1 and h.kind = 'handoff'`,
+      [requestId],
+    )).rows;
+    const created = await this.#humanRequestOutbounds(requests, 'r4-contact-turn', text);
+    const id = created[0]?.outboundId ?? (await query<Row>(this.#pool, 'select outbound_id from outbound_messages where human_request_id = $1', [requestId])).rows[0]?.outbound_id;
+    if (!id) throw new PlatformError('not_found', 'handoff_not_found', 'no channel-bound handoff with that request');
+    return id as string;
   }
 
   createOperatorOutbound(command: NewOperatorOutbound): Promise<{ record: OutboundRecord; replayed: boolean }> {
@@ -553,7 +646,8 @@ export class PostgresProductionStore implements ProductionStore {
       let text: string;
       if (outbound.origin === 'agent') {
         const step = (await c.query<Row>('select context_snapshot_id, decision->>\'content\' as content from agent_run_steps where step_id = $1', [outbound.responseStepId])).rows[0]!;
-        text = String(step.content);
+        // (ADR-077 T4) A held response is delivered as the contact gate released it (its body); every other as recorded.
+        text = row.body === null ? String(step.content) : (row.body as string);
         // Causal staleness: a contact input exists that the context which produced this response never evaluated.
         if (step.context_snapshot_id) {
           supersededByNewerInput = (await c.query(
@@ -622,6 +716,7 @@ export class PostgresProductionStore implements ProductionStore {
       const record = outboundFromRow(claimed);
       return {
         kind: 'dispatch', outbound: record, accountRef: binding.accountRef, recipientRef: binding.recipientRef, text, document,
+        replyButtons: Array.isArray(row.reply_buttons) ? (row.reply_buttons as ReplyButton[]) : null,
         token: { outboundId: record.outboundId, owner: command.owner, generation: record.leaseGeneration, attempt: record.attempts },
       };
     });
@@ -968,6 +1063,25 @@ export class PostgresProductionStore implements ProductionStore {
       [channel, conversationKey, f.scope, f.value, f.outboundId, f.comment, f.eventId, f.occurredAt],
     );
     return r.rowCount ?? 0;
+  }
+
+  async feedbackAwaitingComment(channel: string, conversationKey: string, taskId: string, inbound: { readonly providerEventId: string; readonly occurredAt: string }, windowMs: number): Promise<ConversationRating | null> {
+    // On the contact's (provider) clock: the rating and the inbound both carry the time the contact acted.
+    const r = await query<Row>(
+      this.#pool,
+      `select coalesce(
+         (select f.value from customer_feedback f where f.channel = $1 and f.event_id = $3 and f.comment is not null),
+         (select l.value from (
+            select f.value, f.comment, f.occurred_at from customer_feedback f
+             where f.channel = $1 and f.task_id = $2 and f.scope = 'conversation' and f.value <> 'shown'
+             order by f.occurred_at desc, f.received_at desc, f.feedback_id desc limit 1) l
+           where l.value in ('mas_o_menos', 'mal') and l.comment is null
+             and $4::timestamptz >= l.occurred_at and $4::timestamptz < l.occurred_at + $5::int * interval '1 millisecond'
+             and not exists (select 1 from inbound_events i where i.channel = $1 and i.conversation_key = $6 and i.provider_event_id <> $3
+                               and i.status <> 'rejected' and i.occurred_at >= l.occurred_at))) as value`,
+      [channel, taskId, inbound.providerEventId, inbound.occurredAt, windowMs, conversationKey],
+    );
+    return (r.rows[0]?.value as ConversationRating | null | undefined) ?? null;
   }
 
   async recordTranscript(channel: string, conversationKey: string, t: SessionTranscriptEvent): Promise<number> {

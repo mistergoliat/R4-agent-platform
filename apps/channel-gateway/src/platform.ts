@@ -7,6 +7,9 @@ import { createLogger } from '@r4/observability';
 import { PostgresAgentDefinitionStore, PostgresContactLinks, PostgresContactStore, PostgresReplyNotices, PostgresExecutionStore, PostgresProductionStore, PostgresRetention, PostgresTaskRuntimeStore, PostgresTranscripts, PostgresWorkerPresenceStore, checkDatabaseReadiness, coreSchemaHead, createPool, migrationStatus, type Pool, type RetentionPack } from '@r4/persistence-postgres';
 import {
   AutonomyControls,
+  CONTACT_TURN_INPUT_SOURCE,
+  autonomyEnabledFor,
+  type ContactTurns,
   CaseIdleCloser,
   ReplyNoticeSweep,
   ChannelIngress,
@@ -19,6 +22,7 @@ import {
   type ContactOptOut,
   type ContactRules,
   type ContactSource,
+  type ChannelIngressOptions,
   type ConversationLane,
   type MediaPerception,
   type NoticeText,
@@ -71,6 +75,8 @@ export interface GatewayBindings {
   readonly replyNotice?: { readonly notifier: ReplyNotifier };
   /** (ADR-082 D1) A «mal» of the conversation wakes the agent, for these profiles, with the pack's frame (absent: no rating wakes anything). */
   readonly badRating?: { readonly profiles: readonly string[]; readonly frame: (comment: string | null) => string };
+  /** (ADR-067 S3) The fixed answers to a rating and the window of its comment (absent: a rating is only recorded). */
+  readonly feedbackReplies?: ChannelIngressOptions['feedbackReplies'];
 }
 
 export interface GatewayOverrides {
@@ -187,9 +193,26 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
     // The pack's own contact (opt-out words and its source) needs R4_PROD_CONTACT_MODE; observed sources do not.
     const mainContact = production.contactMode && bindings.contact ? { ...bindings.contact, mode: production.contactMode } : null;
     const contacts = mainContact || bindings.contactObserved ? new PostgresContactStore(pool) : null;
+    // (ADR-077 T4) The agent's turn for a candidate the agent writes: a system input on its task (idempotent by its
+    // source reference), never while the kill switch, the channel switch or the denylist keeps autonomy off.
+    const turns: ContactTurns = {
+      async open(c, frame, at) {
+        if (!autonomyEnabledFor(await controls.state(), c.channel).enabled || production.rollout.denylist.includes(c.conversationKey)) return false;
+        try {
+          await temporal.submitInput(c.taskId, { externalKey: c.sourceRef, content: frame, sourceRef: CONTACT_TURN_INPUT_SOURCE, occurredAt: at.toISOString() }, { kind: 'system', ref: 'contact' }, `contact:${c.sourceRef}`);
+          return true;
+        } catch (error) {
+          if (error instanceof PlatformError && ['task_not_accepting_input', 'task_terminal'].includes(error.code)) return false;
+          throw error;
+        }
+      },
+      state: (taskId, sourceRef) => store.contactTurn(taskId, sourceRef),
+      deliverReply: (stepId, text) => store.deliverHeldResponse(stepId, text),
+      deliverOnFailure: (requestId, text) => store.deliverOnRunFailure(requestId, text),
+    };
     const contact = contacts
       ? new ContactSweep({
-          store, contacts, logger,
+          store, contacts, logger, turns,
           ...(mainContact ? { source: mainContact.source } : {}),
           ...(bindings.contactObserved ? { observed: bindings.contactObserved.sources } : {}),
           rules: (mainContact ?? bindings.contactObserved!).rules, mode: mainContact?.mode ?? 'observe',
@@ -202,6 +225,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
       ...(bindings.media ? { media: bindings.media } : {}),
       ...(contacts && mainContact ? { contact: { store: contacts, optOut: mainContact.optOut } } : {}),
       ...(bindings.badRating ? { badRating: bindings.badRating } : {}),
+      ...(bindings.feedbackReplies ? { feedbackReplies: bindings.feedbackReplies } : {}),
       ...(bindings.bridge ? { bridge: { store: new PostgresContactLinks(pool), ...(bindings.bridge.pattern ? { pattern: bindings.bridge.pattern } : {}) } } : {}),
       ...(workingSignals ? { onAutonomousInput: (input: Parameters<WorkingSignals['started']>[0]) => workingSignals.started(input) } : {}),
     });

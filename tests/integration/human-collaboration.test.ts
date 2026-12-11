@@ -462,6 +462,39 @@ describe('cancellation of human work', () => {
     await expect(platform.temporal.respondHuman(humans[0]!.requestId, { responseKey: 'late', outcome: 'approve', content: 'Too late.' }, HUMAN)).rejects.toMatchObject({ code: 'human_request_terminal' });
   });
 
+  it('(owner 2026-12-10) requeue: an active handoff goes back to the queue, never to the agent; only handoff.reassign may do it', async () => {
+    const taskId = await createActionTask(platform);
+    const w = await worker({ script: sequence([handoff('The customer wants a person.')]) });
+    await w.platform.worker.runOnce();
+    const asked = (await platform.temporal.inspect(taskId)).humans[0]!;
+    await platform.temporal.respondHuman(asked.requestId, { responseKey: 'take', outcome: 'accept', content: 'Mine.' }, HUMAN);
+    const REASSIGNER = { humanRef: 'desk-auto', scopes: ['handoff.reassign' as const], correlationId: 'requeue-test' };
+    const requeue = { responseKey: 'requeue-1', outcome: 'requeue' as const, content: 'The customer waited too long without a reply.' };
+
+    // handoff.manage alone (any seller, even the holder) cannot; nor can requeue touch a request that is not active.
+    await expect(platform.temporal.respondHuman(asked.requestId, requeue, OTHER_HUMAN)).rejects.toMatchObject({ code: 'human_scope_denied' });
+    const queued = await platform.temporal.respondHuman(asked.requestId, requeue, REASSIGNER);
+    expect(queued).toMatchObject({ kind: 'handoff', status: 'requested', humanRef: null, payload: { summary: 'The customer wants a person.', initiatedBy: 'operator' } });
+    expect(queued.requestId).not.toBe(asked.requestId);
+    // Idempotent on its key; the released request cannot be requeued again.
+    expect((await platform.temporal.respondHuman(asked.requestId, requeue, REASSIGNER)).requestId).toBe(asked.requestId);
+    await expect(platform.temporal.respondHuman(asked.requestId, { ...requeue, responseKey: 'requeue-2' }, REASSIGNER)).rejects.toMatchObject({ code: 'handoff_not_active' });
+
+    const inspected = await platform.temporal.inspect(taskId);
+    expect(inspected.humans.map((h) => [h.requestId, h.status, h.humanRef])).toEqual(expect.arrayContaining([[asked.requestId, 'released', 'operator-one'], [queued.requestId, 'requested', null]]));
+    expect(inspected.ownership).toMatchObject({ owner: 'none', humanRef: null, blockedBy: ['human_handoff'] });
+    expect(inspected.wait).toMatchObject({ kind: 'WAIT_FOR_HUMAN', referenceId: queued.requestId });
+    expect((await platform.tasks.getTask(taskId)).task.status).toBe('blocked');
+    // The agent does not resume: no claim, no model call.
+    expect(await w.platform.worker.runOnce()).toEqual({ kind: 'idle' });
+    expect(w.provider.callCount).toBe(1);
+    expect(await events(taskId, 'task.woken')).toEqual([]);
+
+    // Anyone may take it from the queue now.
+    await platform.temporal.respondHuman(queued.requestId, { responseKey: 'take-2', outcome: 'accept', content: 'I have it.' }, OTHER_HUMAN);
+    expect((await platform.temporal.inspect(taskId)).ownership).toMatchObject({ owner: 'human', humanRef: 'operator-two' });
+  });
+
   it('cancels a pending handoff request, a consultation and a timer wait durably', async () => {
     for (const decision of [handoff('Please take over.'), consult('Help?'), waitUntil('2099-01-01T00:00:00.000Z')]) {
       const taskId = await createActionTask(platform);

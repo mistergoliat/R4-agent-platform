@@ -156,6 +156,9 @@ describe('ADR-050 console operator assertion', () => {
     it('fails the boot when the desk file grants beyond take / give back / answer, the key is shared, or half configured', () => {
       const tooMuch = operatorsFile([{ issuer: ISS, subject: SUB, operatorRef: 'felipe', scopes: ['handoff.manage', 'autonomy.control'] }]);
       expect(() => createConsoleOperatorContext({ deskKey: DESK_KEY, deskOperatorsFile: tooMuch, clock })).toThrow(/R4_DESK_OPERATORS_FILE grants a scope beyond handoff.manage, consultation.answer/);
+      // (owner 2026-12-10) The desk may send a held conversation back to the queue: an automation entry with only that scope boots.
+      const requeuer = operatorsFile([{ issuer: 'urn:desk', subject: 'automation', operatorRef: 'desk-auto', scopes: ['handoff.reassign'] }]);
+      expect(() => createConsoleOperatorContext({ deskKey: DESK_KEY, deskOperatorsFile: requeuer, clock })).not.toThrow();
       expect(() => createConsoleOperatorContext({ key: KEY, operatorsFile: FILE, deskKey: KEY, deskOperatorsFile: DESK_FILE, clock })).toThrow(/must differ/);
       expect(() => createConsoleOperatorContext({ deskKey: DESK_KEY, clock })).toThrow(/R4_DESK_OPERATOR_KEY and R4_DESK_OPERATORS_FILE must be set together/);
       expect(() => createConsoleOperatorContext({ deskKey: DESK_KEY, deskOperatorsFile: operatorsFile('nope'), clock })).toThrow(/R4_DESK_OPERATORS_FILE is not JSON/);

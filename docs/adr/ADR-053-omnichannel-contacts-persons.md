@@ -187,6 +187,11 @@ continuidad para el agente es F3.
     existente).
   - `POST /v1/contacts/links/:id/revoke {reason}`.
   - `GET /v1/tasks/:id/person` → `{contacts: [{channel, taskIds, link: {linkId, method, createdBy, createdAt}}]}`.
+  - `GET /v1/contacts/channels?days=N` (1–31, por defecto 30; lector de servicio u operador) → `{days, channels:
+    [{channel, contacts}], linked: [{channels: [a, b], contacts: [nA, nB]}]}`. Cuenta los contactos con una conversación
+    en la ventana, por canal, y por cada par de canales cuántos de ellos están unidos por un vínculo activo a un contacto
+    del otro canal que también conversó. Se dan los dos lados porque una persona puede tener dos contactos en un mismo
+    canal (dos navegadores, un teléfono). Solo números: ninguna clave, ninguna tarea. (Agregado 2026-12-11.)
 - **`created_by`** es el `humanRef` del operador, y el nombre visible sale del registro de operadores. Nunca viene del
   cuerpo del pedido.
 
