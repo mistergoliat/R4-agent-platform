@@ -92,7 +92,8 @@ describe('sales-web@37: sales-web@36 plus the order status of a logged-in visito
   it('definition v37 = v36 with the order-status line and the anonymous-visitor line, nothing else', () => {
     const { instructions: ia, version: _va, description: _da, ...ra } = loadSalesWebAgentDefinition(36);
     const { instructions: ib, version: _vb, description: _db, ...rb } = loadSalesWebAgentDefinition(37);
-    expect(rb).toEqual(ra);
+    // The model is offered customer.store_orders only with its scope (the X37S exam without it never called it).
+    expect(rb).toEqual({ ...ra, capabilityScopes: [...ra.capabilityScopes, 'customer.store_orders.read'] });
     const before = ia.split('\n');
     const after = ib.split('\n');
     expect(before.filter((l) => !after.includes(l))).toEqual([

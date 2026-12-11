@@ -15,7 +15,8 @@
     "quote.create",
     "quote.email",
     "desk.opportunity.write",
-    "channel.notice_address"
+    "channel.notice_address",
+    "customer.store_orders.read"
   ],
   "skills": [],
   "modelRequirements": {
