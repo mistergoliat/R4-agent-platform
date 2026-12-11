@@ -13,13 +13,16 @@ import type {
   ParsedNotification,
   RejectedInbound,
   SubmissionResult,
+  VerifiedAccount,
+  VerifiedAccountEvent,
 } from '@r4/live-ops';
 
 /**
  * Web chat channel (ADR-046). The edge (the service behind the website's chat iframe) is the "provider": it owns visitor
  * sessions and consent, signs every notification it sends to R4, and receives R4's replies. This adapter is pure transport:
  * it knows no agent, store, product or cart. The only page information it carries is a validated, explicitly unverified
- * hint appended to the visitor's text and (ADR-079 D2) the open product as the input's structured context.
+ * hint appended to the visitor's text and (ADR-079 D2) the open product as the input's structured context. (ADR-084)
+ * It also verifies the store's signed proof of the visitor's session, which the edge carries but cannot forge.
  *
  * Signature (both directions): `x-r4-web-timestamp: <epoch ms>` and `x-r4-web-signature: sha256=<hex>` where the hex is
  * HMAC-SHA256(secret, `${timestamp}.${rawBody}`). Fails closed on a missing, malformed, stale or wrong signature.
@@ -54,6 +57,8 @@ export interface WebChannelConfig {
   /** Base URL of the edge's R4 endpoints (`/r4/v1/outbound`, `/r4/v1/working`). */
   readonly edgeUrl: string;
   readonly maxSkewMs: number;
+  /** (ADR-084) The key the store signs session proofs with, and the shop it names. Null: every proof is dropped. */
+  readonly storeSession: { readonly key: string; readonly shop: string } | null;
 }
 
 export function loadWebChannelConfig(env: Readonly<Record<string, string | undefined>>, options: { readonly allowNetwork: boolean }): WebChannelConfig {
@@ -61,9 +66,17 @@ export function loadWebChannelConfig(env: Readonly<Record<string, string | undef
   const sharedSecret = env.R4_WEB_SHARED_SECRET ?? '';
   const edgeUrl = (env.R4_WEB_EDGE_URL?.trim() ?? '').replace(/\/+$/, '');
   const maxSkewMs = Number(env.R4_WEB_MAX_SKEW_MS ?? 300_000);
+  const storeKey = env.R4_WEB_STORE_SESSION_KEY ?? '';
+  const storeShop = env.R4_WEB_STORE_SESSION_SHOP?.trim() ?? '';
   const problems: string[] = [];
   if (!SLUG.test(accountRef)) problems.push('R4_WEB_ACCOUNT_REF must be a slug');
   if (sharedSecret.length < 32) problems.push('R4_WEB_SHARED_SECRET must have at least 32 characters');
+  if (storeKey) {
+    if (storeKey.length < 32 || storeKey.length > 200) problems.push('R4_WEB_STORE_SESSION_KEY must have 32 to 200 characters');
+    // The edge holds the shared secret; it must never be able to sign a store session.
+    if (storeKey === sharedSecret) problems.push('R4_WEB_STORE_SESSION_KEY must differ from R4_WEB_SHARED_SECRET');
+    if (!SLUG.test(storeShop)) problems.push('R4_WEB_STORE_SESSION_SHOP must be a slug when R4_WEB_STORE_SESSION_KEY is set');
+  }
   let url: URL | null = null;
   try {
     url = new URL(edgeUrl);
@@ -77,12 +90,65 @@ export function loadWebChannelConfig(env: Readonly<Record<string, string | undef
   }
   if (!Number.isInteger(maxSkewMs) || maxSkewMs < 1_000 || maxSkewMs > 900_000) problems.push('R4_WEB_MAX_SKEW_MS must be an integer in [1000, 900000]');
   if (problems.length > 0) throw new Error(`invalid web channel configuration: ${problems.join('; ')}`);
-  return Object.freeze({ accountRef, sharedSecret, edgeUrl, maxSkewMs });
+  return Object.freeze({ accountRef, sharedSecret, edgeUrl, maxSkewMs, storeSession: storeKey ? Object.freeze({ key: storeKey, shop: storeShop }) : null });
 }
 
-/** Never echoes the secret. */
+/** Never echoes a secret. */
 export function describeWebChannelConfig(config: WebChannelConfig): Record<string, string> {
-  return { channel: WEB_CHANNEL_ID, accountRef: config.accountRef, edgeUrl: config.edgeUrl, sharedSecret: 'set' };
+  return { channel: WEB_CHANNEL_ID, accountRef: config.accountRef, edgeUrl: config.edgeUrl, sharedSecret: 'set', storeSession: config.storeSession ? `on (${config.storeSession.shop})` : 'off' };
+}
+
+/** (ADR-084 D1) A store session proof holds 10 minutes from its issue; R4 allows 60 s of clock skew either way. */
+export const STORE_SESSION_TTL_S = 600;
+const STORE_SESSION_SKEW_S = 60;
+const STORE_SESSION_CLAIM = /^s1\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/;
+const STORE_SESSION_KEYS = new Set(['v', 'shop', 'sub', 'hint', 'conv', 'iat', 'exp']);
+const STORE_ACCOUNT = /^[1-9][0-9]{0,9}$/;
+/** The masked account email as the store writes it (`an***@example.com`): printable, no spaces, one @. */
+const STORE_ACCOUNT_HINT = /^[\x21-\x3f\x41-\x7e]{1,2}\*\*\*@[\x21-\x3f\x41-\x7e]{1,253}$/;
+const storeSessionMac = (key: string, body: string): string => createHmac('sha256', key).update(`r4-store-session|s1|${body}`, 'utf8').digest('base64url');
+
+/** (ADR-084 D1) What the store signs: `s1.<payload in base64url>.<HMAC-SHA256 in base64url>` (tests and tooling). */
+export function signStoreSessionClaim(key: string, payload: Record<string, unknown>): string {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  return `s1.${body}.${storeSessionMac(key, body)}`;
+}
+
+export type StoreSessionVerification = { readonly ok: true; readonly issuedAt: string; readonly account: VerifiedAccount | null } | { readonly ok: false; readonly reason: string };
+
+/**
+ * (ADR-084 D1) Verifies the store's proof of the visitor's session in one conversation: a valid signature (constant
+ * time), not expired (`exp` = `iat` + 10 min) nor issued in the future, the configured shop and this very conversation.
+ * The payload has exactly v, shop, sub, hint, conv, iat (an `exp` key, when present, must be `iat` + 600). `sub` null
+ * (with `hint` null) is a valid proof that there is no session: its account is null. The reason never carries the claim.
+ */
+export function verifyStoreSessionClaim(claim: unknown, expected: { readonly key: string; readonly shop: string; readonly conversationRef: string }, nowMs: number): StoreSessionVerification {
+  const fail = (reason: string) => ({ ok: false as const, reason });
+  const match = typeof claim === 'string' && claim.length <= 1024 ? STORE_SESSION_CLAIM.exec(claim) : null;
+  if (!match) return fail('malformed');
+  const body = match[1]!;
+  const want = Buffer.from(storeSessionMac(expected.key, body));
+  const got = Buffer.from(match[2]!);
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return fail('invalid_signature');
+  let p: unknown;
+  try {
+    p = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+  } catch {
+    return fail('malformed');
+  }
+  if (!isObject(p) || Object.keys(p).some((k) => !STORE_SESSION_KEYS.has(k)) || p.v !== 1 || typeof p.shop !== 'string' || typeof p.conv !== 'string' || !Number.isSafeInteger(p.iat) || (p.iat as number) <= 0) return fail('malformed');
+  const iat = p.iat as number;
+  const exp = iat + STORE_SESSION_TTL_S;
+  if (p.exp !== undefined && p.exp !== exp) return fail('malformed');
+  const signedIn = typeof p.sub === 'string' && STORE_ACCOUNT.test(p.sub) && typeof p.hint === 'string' && STORE_ACCOUNT_HINT.test(p.hint);
+  if (!signedIn && !(p.sub === null && p.hint === null)) return fail('malformed');
+  const now = nowMs / 1000;
+  if (iat > now + STORE_SESSION_SKEW_S) return fail('issued_in_future');
+  if (exp + STORE_SESSION_SKEW_S <= now) return fail('expired');
+  if (p.shop !== expected.shop) return fail('other_shop');
+  if (p.conv !== expected.conversationRef) return fail('other_conversation');
+  const at = (s: number) => new Date(s * 1000).toISOString();
+  return { ok: true, issuedAt: at(iat), account: signedIn ? { issuer: `store:${expected.shop}`, ref: p.sub as string, hint: p.hint as string, until: at(exp) } : null };
 }
 
 export function signWebBody(secret: string, timestamp: string, rawBody: string): string {
@@ -183,6 +249,8 @@ export class WebInboundAdapter implements InboundChannelAdapter {
     const presence: ContactPresenceEvent[] = [];
     const feedback: ContactFeedbackEvent[] = [];
     const bridges: ContactBridgeEvent[] = [];
+    const accounts: VerifiedAccountEvent[] = [];
+    const dropped: string[] = [];
     let payload: unknown;
     try {
       payload = JSON.parse(rawBody);
@@ -214,6 +282,19 @@ export class WebInboundAdapter implements InboundChannelAdapter {
         else bridges.push({ accountRef: this.#config.accountRef, conversationRef: e.conversationRef, codeSha256: e.codeSha256 });
         continue;
       }
+      // (ADR-084 D2) The store's signed proof of the visitor's session in this conversation, verified here (the edge only
+      // carries it). A proof that does not verify is dropped without effect; only the reason is kept, never the proof.
+      if (e.type === 'store_session') {
+        const session = this.#config.storeSession;
+        if (typeof e.conversationRef !== 'string' || !REF.test(e.conversationRef) || typeof e.claim !== 'string') rejected.push({ providerEventId: id, reason: 'invalid_event' });
+        else if (!session) dropped.push('not_configured');
+        else {
+          const verified = verifyStoreSessionClaim(e.claim, { key: session.key, shop: session.shop, conversationRef: e.conversationRef }, this.#now());
+          if (verified.ok) accounts.push({ accountRef: this.#config.accountRef, conversationRef: e.conversationRef, issuedAt: verified.issuedAt, account: verified.account });
+          else dropped.push(verified.reason);
+        }
+        continue;
+      }
       // (ADR-067 D1) A rating of the conversation or of one reply: closed lists, delivered apart, never an input.
       if (e.type === 'feedback') {
         const scope = e.scope === 'conversation' || e.scope === 'message' ? e.scope : null;
@@ -243,7 +324,10 @@ export class WebInboundAdapter implements InboundChannelAdapter {
         });
       }
     }
-    return { inbound, statuses: [], rejected, ...(presence.length ? { presence } : {}), ...(feedback.length ? { feedback } : {}), ...(bridges.length ? { bridges } : {}) };
+    return {
+      inbound, statuses: [], rejected, ...(presence.length ? { presence } : {}), ...(feedback.length ? { feedback } : {}), ...(bridges.length ? { bridges } : {}),
+      ...(accounts.length ? { verifiedAccounts: accounts } : {}), ...(dropped.length ? { droppedAccountProofs: dropped } : {}),
+    };
   }
 }
 
