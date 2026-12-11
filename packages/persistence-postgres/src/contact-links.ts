@@ -131,6 +131,14 @@ export class PostgresContactLinks implements ContactLinkStore {
     return { channel: row.channel, phone: row.redacted_at ? null : row.recipient_ref, email: row.notice_address };
   }
 
+  /** The customer's messages of the task, newest first (at most 50): read for an invoice number they wrote. */
+  async contactTextsOfTask(taskId: string): Promise<string[]> {
+    const r = await this.#pool.query<{ text: string | null }>(
+      `select m.content->>'text' as text from task_inputs i join memory_entries m on m.entry_id = i.memory_entry_id
+        where i.task_id = $1 order by i.received_at desc limit 50`, [taskId]);
+    return r.rows.flatMap((row) => (row.text ? [row.text] : []));
+  }
+
   async #contactOf(db: Pool | PoolClient, taskId: string): Promise<ContactRef> {
     const r = await db.query<{ channel: string; conversation_key: string }>('select channel, conversation_key from channel_conversation_bindings where task_id = $1', [taskId]);
     const row = r.rows[0];

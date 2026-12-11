@@ -114,7 +114,7 @@ export async function createPlatform(config: ApiConfig, overrides: PlatformOverr
     const incidents = new PostgresIncidents(pool, clock);
     const contactLinks = new PostgresContactLinks(pool);
     const customerRef = config.customerProfile
-      ? createCustomerRefLookup({ ...config.customerProfile, keyOf: (taskId) => contactLinks.keyOfTask(taskId), ...(overrides.customerProfileFetch ? { fetch: overrides.customerProfileFetch } : {}) }) : undefined;
+      ? createCustomerRefLookup({ ...config.customerProfile, keyOf: (taskId) => contactLinks.keyOfTask(taskId), textsOf: (taskId) => contactLinks.contactTextsOfTask(taskId), ...(overrides.customerProfileFetch ? { fetch: overrides.customerProfileFetch } : {}) }) : undefined;
     const app = buildApp({ logger, tasks, agents, readiness, temporal, production, consoleReads: new PostgresConsoleReads(pool, clock), incidents, feedback: new PostgresFeedback(pool, clock), contactLinks, ...(customerRef ? { customerRef } : {}), contact: new PostgresContactStore(pool), transcripts: new PostgresTranscripts(pool),
       insights: new PostgresInsights(pool, clock, incidents), knowledge: new PostgresKnowledge(pool), drafts: new PostgresAgentDrafts(pool), artifacts: new PostgresArtifacts(pool), facts: new PostgresArtifactFacts(pool),
       ...(qaPool ? { qa: qaReads(qaPool, clock, logger) } : {}),

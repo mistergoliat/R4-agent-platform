@@ -42,7 +42,9 @@ beforeAll(async () => {
   };
   const customerProfileFetch = ((url: string) => {
     cpAsked.push(url);
-    return Promise.resolve(new Response(JSON.stringify(url.endsWith(`phone=${CUSTOMER}`) ? { status: 'found', customerRef: 'uc_0001' } : { status: 'not_found' }), { status: 200 }));
+    const answer = url.endsWith(`phone=${CUSTOMER}`) ? { status: 'found', customerRef: 'uc_0001' }
+      : url.endsWith('invoice=204512') ? { status: 'found', customerRef: 'uc_0002', matchedBy: 'invoice', source: 'web' } : { status: 'not_found' };
+    return Promise.resolve(new Response(JSON.stringify(answer), { status: 200 }));
   }) as typeof fetch;
   api = await createPlatform(config, { logger: createSilentLogger(), customerProfileFetch });
 }, 120_000);
@@ -141,5 +143,16 @@ describe('customer of a conversation (Ventas customer record)', () => {
     expect((await read(b)).json()).toEqual({ status: 'not_found', matchedBy: 'whatsapp' });
     expect(cpAsked).toEqual([`http://cp.test/v1/unified-customers/resolve?phone=${CUSTOMER}`, `http://cp.test/v1/unified-customers/resolve?phone=${OTHER}`]);
     expect((await read('00000000-0000-4000-8000-000000000000')).statusCode).toBe(404);
+  });
+
+  it('an invoice number the customer wrote, or the seller typed, is resolved apart from the channel', async () => {
+    const b = await bed.taskOf(OTHER);
+    await bed.customer(OTHER, 'wamid.invoice.1', 'Hola, mi factura es la 204512 y no me llega');
+    const read = (query = '') => api.app.inject({ method: 'GET', url: `/v1/tasks/${b}/customer${query}`, headers: { authorization: `Bearer ${TOKEN}` } });
+    expect((await read()).json()).toEqual({ status: 'not_found', matchedBy: 'whatsapp', invoice: { number: '204512', from: 'conversation', status: 'found', customerRef: 'uc_0002', source: 'web' } });
+    expect((await read('?invoice=1002&source=pos')).json()).toMatchObject({ invoice: { number: '1002', from: 'seller', status: 'not_found' } });
+    expect(cpAsked.at(-1)).toBe('http://cp.test/v1/unified-customers/resolve?invoice=1002&source=pos');
+    expect((await read('?invoice=20451x')).statusCode).toBe(400);
+    expect((await read('?invoice=1&source=sap')).statusCode).toBe(400);
   });
 });
