@@ -192,6 +192,8 @@ describe('package boundaries', () => {
       // R4-J4-R4: the @8 branch of the worker composition, the gateway's confirm client and the @8 profile.
       'agents/sales/src/production/composition.ts',
       'agents/sales/src/production/gateway-identity.ts',
+      // ADR-077 T4: names customer.get_purchase_history only to keep after-sales conversations out of the follow-up; binds nothing.
+      'agents/sales/src/production/interest-follow-up.ts',
       'agents/sales/src/production/profile-v8.ts',
     ]);
   });

@@ -145,6 +145,8 @@ export const TELEMETRY_EVENTS = [
   'reply_notice.finished',
   'reply_notice.expired',
   'contact.decided',
+  'contact.turn_opened',
+  'contact.turn_resolved',
   'contact.failed',
   'outbound.created',
   'outbound.held',

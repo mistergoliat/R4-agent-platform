@@ -54,6 +54,46 @@ export interface ContactCandidate {
   readonly replyButtons?: readonly ReplyButton[];
   /** The platform notice key it is sent under (`^[a-z][a-z0-9._:-]{2,199}$`). */
   readonly noticeKey: string;
+  /**
+   * (ADR-077 T4) Present: in `active`, the agent writes the message in its own turn, opened with `frame` once the gate
+   * lets the candidate out. Its reply is held, never delivered as written: `accept` returns the message to send (the
+   * reply plus the source's own additions), or null when the reply fails the source's checks. `text` goes instead when
+   * it fails, when the turn fails or ends without exactly one reply, or when it takes longer than CONTACT_TURN_WAIT_MS.
+   * Observed, or without `ContactTurns`: exactly a candidate without it (`text`).
+   */
+  readonly agent?: { readonly frame: string; accept(reply: string): string | null };
+}
+
+/** (ADR-077 T4) The source reference of the input that opens a contact turn: what answers it is held from delivery. */
+export const CONTACT_TURN_INPUT_SOURCE = 'r4:contact-turn';
+/** How long a contact turn may take before the source's own text goes instead. */
+export const CONTACT_TURN_WAIT_MS = 10 * 60_000;
+
+/** (ADR-077 T4) What became of a contact turn (the system input keyed by the candidate's source reference). */
+export interface ContactTurnState {
+  readonly openedAt: Date;
+  /** The agent's turn is over: its task no longer runs. */
+  readonly ended: boolean;
+  /** The agent's responses to the turn, in order (held: none was delivered). */
+  readonly replies: readonly { readonly stepId: string; readonly text: string }[];
+  /** The contact wrote after the turn was opened. */
+  readonly superseded: boolean;
+  /** A handoff is requested or active that is not the platform hold of a failed run of the turn. */
+  readonly humanOwned: boolean;
+  /** The platform hold a failed run of the turn left, still `requested`; null when none. */
+  readonly failure: { readonly requestId: string } | null;
+}
+
+/** (ADR-077 T4) The agent turns the gate opens for candidates with `agent`. */
+export interface ContactTurns {
+  /** Opens the turn: one system input on the candidate's task, keyed by its source reference. False: not now (autonomy is off). */
+  open(candidate: ContactCandidate, frame: string, at: Date): Promise<boolean>;
+  /** The turn of a source reference; null when none was opened. */
+  state(taskId: string, sourceRef: string): Promise<ContactTurnState | null>;
+  /** Delivers the held response as `text` (idempotent per response); its outbound id. */
+  deliverReply(stepId: string, text: string): Promise<string>;
+  /** Sends `text` as the notice of the platform hold a failed run left (sent while no person took it); its outbound id. */
+  deliverOnFailure(requestId: string, text: string): Promise<string>;
 }
 
 export interface ContactSource {
@@ -168,6 +208,8 @@ export interface ContactSweepOptions {
   readonly rules: ContactRules;
   readonly mode: ContactMode;
   readonly logger: StructuredLogger;
+  /** (ADR-077 T4) Absent: a candidate's `agent` is ignored and its `text` is what goes out. */
+  readonly turns?: ContactTurns;
 }
 
 export class ContactSweep {
@@ -190,6 +232,13 @@ export class ContactSweep {
     for (const c of candidates) {
       try {
         const mode: ContactMode = c.template ? 'observe' : sourceMode;
+        const turns = mode === 'active' && c.agent ? this.#o.turns : undefined;
+        // An open turn was already let out by the gate: it is resolved, never decided again.
+        const turn = turns ? await turns.state(c.taskId, c.sourceRef) : null;
+        if (turns && turn) {
+          await this.#resolveTurn(c, turn, turns, now, tally);
+          continue;
+        }
         const gate = decideContact({
           now,
           optedOut: await contacts.optedOut(c.channel, c.conversationKey),
@@ -202,6 +251,11 @@ export class ContactSweep {
         const outcome: ContactOutcome = gate.outcome === 'stopped' ? 'stopped' : gate.outcome === 'wait' || late ? 'dropped' : 'send';
         if (gate.outcome === 'wait' && !late) continue;
         const rule = gate.outcome === 'send' && late ? 'deadline' : gate.rule;
+        if (outcome === 'send' && turns) {
+          // The agent writes it: the decision is recorded once its turn is resolved (a later sweep).
+          if (await turns.open(c, c.agent!.frame, now)) emitTelemetry(logger, 'contact.turn_opened', { channel: c.channel, taskId: c.taskId, purpose: c.purpose, sourceRef: c.sourceRef });
+          continue;
+        }
         let outboundId: string | null = null;
         if (outcome === 'send' && mode === 'active') {
           outboundId = (await store.createPlatformNotice({ taskId: c.taskId, noticeKey: c.noticeKey, text: c.text, correlationId: `contact:${c.sourceRef}`, ...(c.replyButtons ? { replyButtons: c.replyButtons } : {}) })).record.outboundId;
@@ -216,5 +270,45 @@ export class ContactSweep {
         emitTelemetry(logger, 'contact.failed', { channel: c.channel, taskId: c.taskId, sourceRef: c.sourceRef, error: error instanceof PlatformError ? error.code : 'infrastructure' });
       }
     }
+  }
+
+  /**
+   * (ADR-077 T4) The gate let the candidate out and the agent's turn is open. Nothing goes once the contact wrote, a
+   * person took the conversation or the deadline passed. Otherwise the agent's one reply goes if the source accepts it;
+   * if not (refused, several, none, a failed run, or no answer within CONTACT_TURN_WAIT_MS) the source's own text.
+   * Idempotent: a crash between the delivery and the decision replays the same delivery.
+   */
+  async #resolveTurn(c: ContactCandidate, turn: ContactTurnState, turns: ContactTurns, now: Date, tally: { sent: number; dropped: number }): Promise<void> {
+    const { store, contacts, rules, logger } = this.#o;
+    const dropped = turn.superseded ? 'contact_wrote' : turn.humanOwned ? 'human' : now.getTime() > c.deadline.getTime() ? 'deadline' : null;
+    let text = c.text;
+    let rule = dropped ?? 'reference';
+    let outboundId: string | null = null;
+    if (!dropped) {
+      if (!turn.ended && !turn.failure && now.getTime() - turn.openedAt.getTime() < CONTACT_TURN_WAIT_MS) return;
+      const reply = turn.ended && turn.replies.length === 1 ? turn.replies[0]! : null;
+      const accepted = reply ? c.agent!.accept(reply.text) : null;
+      if (reply && accepted !== null) {
+        text = accepted;
+        rule = 'allowed';
+        outboundId = await turns.deliverReply(reply.stepId, accepted);
+      } else if (turn.failure) {
+        outboundId = await turns.deliverOnFailure(turn.failure.requestId, text);
+      } else {
+        try {
+          outboundId = (await store.createPlatformNotice({ taskId: c.taskId, noticeKey: c.noticeKey, text, correlationId: `contact:${c.sourceRef}` })).record.outboundId;
+        } catch (error) {
+          // The notice of this key was enqueued before a crash, with a text the source words differently now (what the
+          // agent read in its turn): it stays the one message; only its outbound id is not linked.
+          if (!(error instanceof PlatformError) || error.code !== 'idempotency_key_reused') throw error;
+        }
+      }
+      emitTelemetry(logger, 'contact.turn_resolved', { channel: c.channel, taskId: c.taskId, sourceRef: c.sourceRef, replies: turn.replies.length, accepted: rule === 'allowed', failed: turn.failure !== null, ended: turn.ended });
+    }
+    const outcome: ContactOutcome = dropped ? 'dropped' : 'send';
+    const recorded = await contacts.recordDecision({ sourceRef: c.sourceRef, purpose: c.purpose, channel: c.channel, conversationKey: c.conversationKey, taskId: c.taskId, mode: 'active', outcome, rule, rulesVersion: rules.version, text, template: null, outboundId });
+    if (!recorded) return;
+    tally[outcome === 'send' ? 'sent' : 'dropped'] += 1;
+    emitTelemetry(logger, 'contact.decided', { channel: c.channel, taskId: c.taskId, purpose: c.purpose, sourceRef: c.sourceRef, mode: 'active', outcome, rule });
   }
 }
