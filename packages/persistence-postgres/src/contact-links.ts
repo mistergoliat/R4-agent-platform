@@ -258,13 +258,13 @@ export class PostgresContactLinks implements ContactLinkStore {
     };
   }
 
-  /** The task's own channel key, for the customer lookup (never returned to a caller): the WhatsApp number unless redacted, the web visitor's notice email. */
+  /** The task's own channel key, for the customer lookup (never returned to a caller): the WhatsApp number or the web visitor's notice email, neither once redacted. */
   async keyOfTask(taskId: string): Promise<{ channel: string; phone: string | null; email: string | null }> {
     const r = await this.#pool.query<{ channel: string; recipient_ref: string; redacted_at: Date | null; notice_address: string | null }>(
       'select channel, recipient_ref, redacted_at, notice_address from channel_conversation_bindings where task_id = $1', [taskId]);
     const row = r.rows[0];
     if (!row) throw new PlatformError('not_found', 'task_without_contact', 'the task has no conversation with a contact');
-    return { channel: row.channel, phone: row.redacted_at ? null : row.recipient_ref, email: row.notice_address };
+    return { channel: row.channel, phone: row.redacted_at ? null : row.recipient_ref, email: row.redacted_at ? null : row.notice_address };
   }
 
   /** The customer's messages of the task, newest first (at most 50): read for an invoice number they wrote. */

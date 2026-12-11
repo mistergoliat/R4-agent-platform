@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { CORE_REDACTED_COLUMNS, PostgresProductionStore, PostgresRetention, type Pool, type PoolClient } from '@r4/persistence-postgres';
+import { CORE_REDACTED_COLUMNS, PostgresContactLinks, PostgresProductionStore, PostgresRetention, type Pool, type PoolClient } from '@r4/persistence-postgres';
 import { migrateSales } from '@r4-sales/agent';
 import { SALES_RETENTION } from '@r4-sales/agent/production';
 import { createMigratedTestDatabase, openPool, type TestDatabase } from '../support/database.js';
@@ -36,12 +36,13 @@ async function tx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
   }
 }
 
-interface Seeded { readonly taskId: string; readonly bindingId: string; readonly channel: string; readonly key: string; readonly recipient: string; readonly secret: string }
+interface Seeded { readonly taskId: string; readonly bindingId: string; readonly channel: string; readonly key: string; readonly recipient: string; readonly secret: string; readonly notice: string }
 
 /** One finished conversation whose every customer-content column carries `secret` (synthetic data only). */
 async function seed(channel: string, options: { open?: boolean; handoffOpen?: boolean; linkTo?: Seeded } = {}): Promise<Seeded> {
   const secret = `SECRET-${channel}-${randomUUID()}`;
   const recipient = `contact-${randomUUID()}`;
+  const notice = `${secret}@example.test`; // the email left for the reply notice (ADR-081)
   const key = hex(recipient);
   const [task, goal, agentGoal, binding, entry, input, run, snapshot, s1, s2, s3, obs, prop, dec, exe, att, rec, hr, out1, out2] = Array.from({ length: 20 }, () => randomUUID()) as [string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, string];
   const now = new Date().toISOString();
@@ -50,7 +51,8 @@ async function seed(channel: string, options: { open?: boolean; handoffOpen?: bo
     await ins(c, 'agent_tasks', { task_id: task, task_type: 'conversation', agent_id: 'probe', agent_version: 1, status: 'completed', root_goal_id: goal, current_goal_id: goal, requested_by_kind: 'service', requested_by_ref: 'test', input: j({ channel }), result: j({ summary: secret }), version: 1, created_at: now, updated_at: now, ...common });
     await ins(c, 'goals', { goal_id: goal, task_id: task, description: 'attend the conversation', success_criteria: ['answered'], status: 'active', origin: 'requester', version: 1, created_at: now, updated_at: now, ...common });
     await ins(c, 'goals', { goal_id: agentGoal, task_id: task, parent_goal_id: goal, description: `quote for ${secret}`, success_criteria: [secret], status: 'active', origin: 'agent', version: 1, created_at: now, updated_at: now, ...common });
-    await ins(c, 'channel_conversation_bindings', { binding_id: binding, channel, conversation_key: key, account_ref: 'acct-1', recipient_ref: recipient, task_id: task, status: options.open ? 'open' : 'closed', closed_at: options.open ? null : now, closed_reason: options.open ? null : 'task_terminal', autonomy: 'autonomous', eligibility_reason: 'allowlisted', rollout_fingerprint: 'r', profile: 'probe@1', profile_fingerprint: 'p', last_inbound_at: now });
+    await ins(c, 'channel_conversation_bindings', { binding_id: binding, channel, conversation_key: key, account_ref: 'acct-1', recipient_ref: recipient, task_id: task, status: options.open ? 'open' : 'closed', closed_at: options.open ? null : now, closed_reason: options.open ? null : 'task_terminal', autonomy: 'autonomous', eligibility_reason: 'allowlisted', rollout_fingerprint: 'r', profile: 'probe@1', profile_fingerprint: 'p', last_inbound_at: now, notice_address: notice, notice_address_at: now });
+    await ins(c, 'reply_notices', { notice_id: randomUUID(), binding_id: binding, task_id: task, absence_at: now, address: notice, status: 'sent', finished_at: now });
     await ins(c, 'memory_entries', { entry_id: entry, task_id: task, memory_type: 'CONVERSATIONAL', content: j({ text: secret }), occurred_at: now, recorded_at: now, sensitivity: 'NORMAL', recorded_by_kind: 'user', recorded_by_ref: `${channel}:${key.slice(0, 32)}`, ...common });
     await ins(c, 'task_inputs', { input_id: input, task_id: task, external_key: `evt-${input}`, source_ref: `channel:${channel}`, actor_kind: 'user', actor_ref: `${channel}:${key.slice(0, 32)}`, request_hash: hex(secret), memory_entry_id: entry, received_at: now, ...common });
     await ins(c, 'agent_runs', { run_id: run, task_id: task, sequence: 1, agent_id: 'probe', agent_version: 1, status: 'completed', termination_reason: 'completed', termination_code: 'completed', termination_message: '', model_calls: 2, input_tokens: 1200, output_tokens: 80, capability_calls: 1, result: j({ reply: secret }), version: 1, started_at: now, finished_at: now, created_at: now, updated_at: now, ...common });
@@ -85,7 +87,7 @@ async function seed(channel: string, options: { open?: boolean; handoffOpen?: bo
     await ins(c, 'sales.quote_autonomous_decisions', { execution_key: `q-${task}`, task_id: task, preview_id: hex(`pv-${task}`), outcome: 'authorized', reason_code: 'eligible', snapshot: j({ customer: { name: secret }, gross: 1000 }), limits: j({ max: 5000 }), measurements: j({ gross: 1000 }), quote_request: j({ customer: { email: secret }, promotion: { code: 'P1' }, lines: [{ itemKey: 'A1' }] }) });
     await ins(c, 'sales.quote_v2_requests', { execution_key: `q-${task}`, task_id: task, workspace_version: 1, request: j({ customer: { email: secret }, lines: [{ itemKey: 'A1', quantity: 1 }] }), request_sha256: hex(`req-${task}`) });
   });
-  return { taskId: task, bindingId: binding, channel, key, recipient, secret };
+  return { taskId: task, bindingId: binding, channel, key, recipient, secret, notice };
 }
 
 const TABLES = async (): Promise<string[]> =>
@@ -134,9 +136,10 @@ describe('conversation retention (ADR-070)', () => {
     const batches = await retention().sweep({ channels: ['instagram'], dryRun: true, months: 0 });
     expect(batches).toHaveLength(1);
     expect(batches[0]).toMatchObject({ conversations: 1, applied: false });
-    expect(batches[0]!.rows).toMatchObject({ memory_entries: 1, agent_run_steps: 3, outbound_messages: 1, channel_conversation_bindings: 1, 'sales.quote_v2_requests': 1 });
+    expect(batches[0]!.rows).toMatchObject({ memory_entries: 1, agent_run_steps: 3, outbound_messages: 1, channel_conversation_bindings: 1, reply_notices: 1, 'sales.quote_v2_requests': 1 });
     expect(await dump()).toBe(before);
     expect(before).toContain(c.secret);
+    expect(before).toContain(c.notice);
   });
 
   it('anonymizes an expired conversation of the listed channel: its text and address are gone, every other column is unchanged', async () => {
@@ -147,6 +150,8 @@ describe('conversation retention (ADR-070)', () => {
     expect(batches.map((b) => b.conversations)).toEqual([1]);
     const rows = batches[0]!.rows;
     for (const t of [...Object.keys(CORE_REDACTED_COLUMNS), ...Object.keys(SALES_RETENTION.columns), 'session_transcripts']) expect(rows[t], t).toBeGreaterThan(0);
+    // The redaction clears the notice email itself: nothing is left for the backfill of the same run.
+    expect(rows).toMatchObject({ channel_conversation_bindings_backfill: 0, reply_notices_backfill: 0 });
 
     const after = await dump();
     expect(after).not.toContain(wa.secret);
@@ -157,9 +162,13 @@ describe('conversation retention (ADR-070)', () => {
     // Metrics: rows, ids, times, statuses, hashes, tokens and costs are exactly as before.
     expect(await kept()).toEqual(before);
 
-    const [b] = (await pool.query('select recipient_ref, redacted_at from channel_conversation_bindings where binding_id = $1', [wa.bindingId])).rows;
+    const [b] = (await pool.query('select recipient_ref, redacted_at, notice_address, notice_address_at from channel_conversation_bindings where binding_id = $1', [wa.bindingId])).rows;
     expect(b.recipient_ref).toBe(hex(wa.recipient));
     expect(b.redacted_at).not.toBeNull();
+    expect(b).toMatchObject({ notice_address: null, notice_address_at: null });
+    expect((await pool.query('select address from reply_notices where binding_id = $1', [wa.bindingId])).rows).toEqual([{ address: '[borrado]' }]);
+    expect(after).not.toContain(wa.notice);
+    expect(after).toContain(web.notice);
     const [doc] = (await pool.query('select bytes, purged_at from outbound_documents d join outbound_messages o using (outbound_id) where o.task_id = $1', [wa.taskId])).rows;
     expect(doc).toMatchObject({ bytes: null });
     expect(doc.purged_at).not.toBeNull();
@@ -220,6 +229,29 @@ describe('conversation retention (ADR-070)', () => {
       owner: 'gw', channels: ['whatsapp'], leaseMs: 10_000, holdRecheckMs: 10, customerWindowMs: () => null, deniedNow: () => false, decide: () => ({ kind: 'dispatch' }),
     });
     expect(claim).toMatchObject({ kind: 'cancelled', reason: 'conversation_closed' });
+  });
+
+  it('a later run clears the notice email left on a conversation redacted before it was, even with nothing due; a redacted binding never yields it', async () => {
+    const c = await seed('web');
+    await retention().redactConversationOf(c.taskId, { dryRun: false });
+    // What a redaction before the fix left behind (the binding trigger does not guard these columns, nor any reply_notices trigger).
+    await pool.query('update channel_conversation_bindings set notice_address = $2, notice_address_at = clock_timestamp() where binding_id = $1', [c.bindingId, c.notice]);
+    await pool.query('update reply_notices set address = $2 where binding_id = $1', [c.bindingId, c.notice]);
+    expect(await new PostgresContactLinks(pool).keyOfTask(c.taskId)).toEqual({ channel: 'web', phone: null, email: null });
+
+    const before = await dump();
+    expect(before).toContain(c.notice);
+    const preview = await retention().sweep({ channels: ['web'], dryRun: true });
+    expect(preview).toEqual([{ conversations: 0, applied: false, rows: expect.objectContaining({ channel_conversation_bindings: 0, reply_notices: 0, channel_conversation_bindings_backfill: 1, reply_notices_backfill: 1 }) }]);
+    expect(await dump()).toBe(before);
+    expect(await retention().sweep({ channels: ['whatsapp'], dryRun: false })).toEqual([]); // the channel filter holds
+    expect(await dump()).toBe(before);
+
+    expect(await retention().sweep({ channels: ['web'], dryRun: false })).toEqual([{ ...preview[0], applied: true }]);
+    expect(await dump()).not.toContain(c.notice);
+    expect((await pool.query('select notice_address, notice_address_at from channel_conversation_bindings where binding_id = $1', [c.bindingId])).rows).toEqual([{ notice_address: null, notice_address_at: null }]);
+    expect((await pool.query('select address from reply_notices where binding_id = $1', [c.bindingId])).rows).toEqual([{ address: '[borrado]' }]);
+    expect(await retention().sweep({ channels: null, dryRun: false })).toEqual([]); // idempotent
   });
 });
 
