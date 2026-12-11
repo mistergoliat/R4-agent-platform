@@ -1,6 +1,7 @@
 export * from './app.js';
 export * from './config.js';
 export * from './console-operator.js';
+export * from './contact-activity.js';
 export * from './customer-ref.js';
 export * from './errors.js';
 export * from './platform.js';

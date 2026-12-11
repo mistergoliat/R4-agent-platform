@@ -21,6 +21,47 @@ export interface ContactDecisionView {
 }
 export const CONTACT_DECISIONS_LIMIT = 500;
 
+/** A contact with a message in the window, or an opt-out in force, with the parts of its address still known. */
+export interface ContactActivityRow {
+  readonly kind: 'conversation' | 'opt_out';
+  readonly channel: string;
+  /** The recipient of the contact's newest binding not redacted by retention; null when every binding is redacted. */
+  readonly recipientRef: string | null;
+  /** The newest address the contact left for reply notices on a binding not redacted by retention; null when none. */
+  readonly noticeAddress: string | null;
+  /** conversation: its newest message (inbound or outbound, any origin); opt_out: when the contact opted out. */
+  readonly at: Date;
+}
+
+/**
+ * Contacts with a message (inbound, or outbound of any origin) in the last `days` × 24 h of the temporal clock, plus
+ * every opt-out in force whatever its age. Newest first; a contact with neither part of an address left is omitted.
+ * ponytail: scans the bindings and outbound messages of the window (no created_at index on outbound); add one if it grows.
+ */
+const CONTACT_ACTIVITY = `
+  with activity as (
+    select 'conversation' as kind, channel, conversation_key, max(at) as at from (
+      select channel, conversation_key, coalesce(last_inbound_at, created_at) as at from channel_conversation_bindings
+       where coalesce(last_inbound_at, created_at) > $1::timestamptz - make_interval(days => $2)
+      union all
+      select b.channel, b.conversation_key, o.created_at from outbound_messages o join channel_conversation_bindings b on b.binding_id = o.binding_id
+       where o.created_at > $1::timestamptz - make_interval(days => $2)
+    ) m group by channel, conversation_key
+    union all
+    select 'opt_out', channel, conversation_key, opted_out_at from contact_opt_outs where revoked_at is null
+  ), addresses as (
+    select channel, conversation_key,
+           (array_agg(recipient_ref order by created_at desc) filter (where redacted_at is null))[1] as recipient_ref,
+           (array_agg(notice_address order by created_at desc) filter (where redacted_at is null and notice_address is not null))[1] as notice_address
+      from channel_conversation_bindings
+     where (channel, conversation_key) in (select channel, conversation_key from activity)
+     group by channel, conversation_key
+  )
+  select a.kind, a.channel, d.recipient_ref, d.notice_address, a.at
+    from activity a join addresses d using (channel, conversation_key)
+   where d.recipient_ref is not null or d.notice_address is not null
+   order by a.at desc, a.kind, a.channel`;
+
 /** (ADR-055) Opt-outs and contact decisions (migration 0029). */
 export class PostgresContactStore implements ContactStore {
   readonly #pool: Pool;
@@ -75,6 +116,13 @@ export class PostgresContactStore implements ContactStore {
         enqueued: d.outbound_id !== null,
       })),
     };
+  }
+
+  /** Read-only: who is talking with the platform, or asked not to be written to (for a reader that keeps them out of other contact). */
+  async activity(days: number): Promise<{ asOf: Date; rows: ContactActivityRow[] }> {
+    const asOf = (await query<{ now: Date }>(this.#pool, 'select r4_now() as now')).rows[0]!.now;
+    const r = await query<{ kind: ContactActivityRow['kind']; channel: string; recipient_ref: string | null; notice_address: string | null; at: Date }>(this.#pool, CONTACT_ACTIVITY, [asOf, days]);
+    return { asOf, rows: r.rows.map((row) => ({ kind: row.kind, channel: row.channel, recipientRef: row.recipient_ref, noticeAddress: row.notice_address, at: row.at })) };
   }
 
   async recordDecision(d: ContactDecisionRecord): Promise<boolean> {

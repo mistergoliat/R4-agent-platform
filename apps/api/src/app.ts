@@ -18,6 +18,7 @@ import type { TaskRuntime, TemporalRuntime } from '@r4/task-runtime';
 import type { ProductionOperator } from '@r4/live-ops';
 import { ARTIFACT_PROPOSAL_STATES, INCIDENT_SIGNATURE, type PostgresAgentDrafts, type PostgresArtifactFacts, type PostgresArtifacts, type PostgresConsoleReads, type PostgresContactLinks, type PostgresContactStore, type PostgresFeedback, type PostgresIncidents, type PostgresTranscripts, type PostgresInsights, type PostgresKnowledge } from '@r4/persistence-postgres';
 import { resolveCorrelationId, runWithCorrelation } from '@r4/observability';
+import type { ContactActivityRoute } from './contact-activity.js';
 import type { CustomerRefLookup } from './customer-ref.js';
 import { toErrorResponse } from './errors.js';
 import { unauthenticatedPrincipalResolver, type PrincipalResolver } from './principal.js';
@@ -55,6 +56,8 @@ export interface AppDependencies {
   readonly feedback?: PostgresFeedback;
   /** (ADR-055) What the contact gate decided: every message on the platform's own initiative (read). */
   readonly contact?: Pick<PostgresContactStore, 'decisions'>;
+  /** Recent conversations and opt-outs by address, behind its own token. Absent (no token hash configured) = no route. */
+  readonly contactActivity?: ContactActivityRoute;
   /** (ADR-053 F2) Links between contacts (the person) and the seller's or console's link/revoke. */
   readonly contactLinks?: PostgresContactLinks;
   /** (Ventas customer record) CP's customer reference of a conversation, never its key; absent = CP not configured. */
@@ -227,6 +230,20 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
       return deps.tasks.getRun(id);
     }),
   );
+
+  if (deps.contactActivity) {
+    // Returns addresses: only its own token opens it. The generic service reader and operators get 403, before any parsing.
+    const { allowed, read } = deps.contactActivity;
+    const activityQuery = z.strictObject({ days: z.coerce.number().int().min(1).max(31).default(14) });
+    app.get('/v1/contact-activity', (request, reply) =>
+      inContext(request, async () => {
+        if (!allowed(request)) {
+          return reply.status(403).send({ error: { code: 'contact_activity_forbidden', message: 'this read needs the contact-activity token', correlationId: request.id } });
+        }
+        return read(parse(activityQuery, request.query, 'query').days);
+      }),
+    );
+  }
 
   if (deps.temporal) {
     // R4-E. Operator-plane seams (no UI): every human operation needs a
