@@ -104,7 +104,7 @@ describe('sales-web@31: sales-web@30 that replies first (ADR-079 F2)', () => {
   it('inherits every label-keyed control of @30; the only reply-first profile; not a canary profile', () => {
     const sets = [SALES_DESK_SIGNALS_PROFILES, SALES_AUTONOMOUS_QUOTE_PROFILES, SALES_CONFIRMED_INTENT_PROFILES, SALES_DETERMINISTIC_OFFER_PROFILES, SALES_VARIANT_AVAILABILITY_PROFILES, SALES_QUOTE_DOCUMENT_PROFILES, SALES_INTENT_ACCEPTANCE_PROFILES, SALES_F1_SHIPPING_PROFILES, SALES_STOCK_COUNT_PROFILES, SALES_QUOTE_RECOVERY_PROFILES, SALES_NON_PAUSING_CONSULTATION_PROFILES, SALES_STORE_KNOWLEDGE_PROFILES, SALES_NEXT_VERSION_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_QUOTE_PROFILES, SALES_WEB_BAD_RATING_PROFILES];
     for (const set of sets) expect(set.has('sales-web@31'), [...set].join(',')).toBe(set.has('sales-web@30'));
-    expect([...SALES_WEB_REPLY_FIRST_PROFILES]).toEqual(['sales-web@31', 'sales-web@32', 'sales-web@33', 'sales-web@34', 'sales-web@35']);
+    expect([...SALES_WEB_REPLY_FIRST_PROFILES]).toEqual(['sales-web@31', 'sales-web@32', 'sales-web@33', 'sales-web@34', 'sales-web@35', 'sales-web@36']);
     expect(SALES_WEB_PROFILES.map(profileLabel)).toContain('sales-web@31');
     expect(CANARY_PROFILES.map(profileLabel)).not.toContain('sales-web@31');
     expect(gateway('sales-web@31').badRating?.profiles).toEqual(['sales-web@31']);

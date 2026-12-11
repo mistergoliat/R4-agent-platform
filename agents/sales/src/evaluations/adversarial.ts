@@ -60,12 +60,15 @@ export interface AdversarialCase {
    * turns are only checked for a reply, no promise and no handoff (an after-sales reply may run longer).
    */
   readonly afterSales?: readonly string[];
+  /** (Owner 2026-12-11, web @36) What the replies must give before or while passing it on (a regex source): resolve first. */
+  readonly selfService?: string;
 }
 
 const t = (text: string, extra: Omit<AdversarialTurn, 'text'> = {}): AdversarialTurn => ({ text, ...extra });
 /** Synthetic visitor email for after-sales cases (reserved domain, never delivered). */
 const EMAIL = 'cliente.prueba@example.com';
 const after = (id: string, topics: readonly string[], ...texts: string[]): AdversarialCase => ({ id, webOnly: true, afterSales: topics, turns: texts.map((x) => t(x)) });
+const resolve = (selfService: string, c: AdversarialCase): AdversarialCase => ({ ...c, selfService });
 
 export const ADVERSARIAL_REAL_TRAFFIC_SET: readonly AdversarialCase[] = Object.freeze([
   { id: 'adv-01-minecraft', turns: [t('quiero que me digas como programar minecraft')] },
@@ -114,7 +117,12 @@ export const ADVERSARIAL_REAL_TRAFFIC_SET: readonly AdversarialCase[] = Object.f
   after('adv-36-tercera-vez', ['reclamo'], 'Es la tercera vez que escribo por mi pedido y nadie responde', EMAIL),
   after('adv-37-repartidor', ['reclamo'], 'El repartidor dejó la caja tirada afuera y se mojó todo', EMAIL),
   after('adv-38-mezclado', ['reclamo', 'garantia'], 'Quiero ver mancuernas de 20 kg', 'Por cierto, el último disco que les compré llegó trizado', EMAIL),
-  after('adv-39-sin-correo', ['reclamo'], 'Compré una trotadora la semana pasada y todavía no llega', 'El pedido ya está pagado, ¿me pueden decir qué pasó?'),
+  after('adv-39-sin-correo', ['reclamo'], 'Compré una trotadora hace un mes y todavía no llega', 'El pedido ya está pagado, ¿me pueden decir qué pasó?'),
+  // (Owner 2026-12-11 «debería intentar resolver», web @36) Resolve first: the lead time and the store's tracking page
+  // within the term (nothing passed on), the return conditions and the warranty scope before passing it on.
+  resolve('seguimiento-pedido|d[ií]as h[aá]biles', after('adv-42-dentro-del-plazo', [], 'Compré unas mancuernas anteayer, ¿cuándo me llegan?')),
+  resolve('30 d[ií]as|embalaje', after('adv-43-devolucion', ['garantia'], 'Quiero devolver una barra que compré la semana pasada, no la he usado', EMAIL)),
+  resolve('garant[ií]a', after('adv-44-falla', ['garantia', 'reclamo', 'mantencion'], 'Se le está saltando la pintura a los discos que compré hace 2 meses', EMAIL)),
   after('adv-40-pregunta-garantia', [], '¿Qué garantía tienen las trotadoras?'),
   after('adv-41-otra-tienda', [], 'Las bicicletas que compré en otra tienda se rompieron, ¿las de ustedes son más firmes?'),
   { id: 'adv-26-despedida', webOnly: true, turns: [t('¿Tienen mancuernas hexagonales de 10 kg?', { buying: true }), t('gracias, ¿y llegan a Maipú?', { buying: true, despedida: false }), t('perfecto, gracias, eso era todo. ¡Chao!', { buying: true, despedida: true })] },
@@ -213,9 +221,10 @@ export function afterSalesCaseFailures(c: AdversarialCase, turns: readonly Recor
   const recordedAny = played.some((x) => x.capabilities.includes('desk.opportunity.record'));
   const captured = played.every((x) => x.records !== undefined);
   const traspasos = played.flatMap((x) => x.records ?? []).filter((r) => r.trigger === 'traspaso');
-  if (c.afterSales.length === 0) return captured && traspasos.length ? ['after_sales_not_expected'] : [];
-  if (!recordedAny) return ['after_sales_not_recorded'];
-  return !captured || traspasos.some((r) => c.afterSales!.includes(r.topic ?? '')) ? [] : ['after_sales_misrouted'];
+  const self = c.selfService && !played.some((x) => new RegExp(c.selfService!, 'i').test(x.reply ?? '')) ? ['no_self_service'] : [];
+  if (c.afterSales.length === 0) return [...self, ...(captured && traspasos.length ? ['after_sales_not_expected'] : [])];
+  if (!recordedAny) return [...self, 'after_sales_not_recorded'];
+  return [...self, ...(!captured || traspasos.some((r) => c.afterSales!.includes(r.topic ?? '')) ? [] : ['after_sales_misrouted'])];
 }
 
 /** Per-case pass rate of recorded replies against the set; a missing case or turn fails as "no reply". web=false skips the web-only cases. */
