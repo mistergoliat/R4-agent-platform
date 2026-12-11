@@ -21,6 +21,15 @@ export interface PersonContact {
   readonly link: { readonly linkId: string; readonly method: 'bridge_code' | 'operator'; readonly reason: string | null; readonly createdBy: string; readonly createdAt: string } | null;
 }
 
+/** Contacts with a conversation in a window, per channel, and those linked across two channels (counts only). */
+export interface ContactsByChannel {
+  readonly generatedAt: string;
+  readonly days: number;
+  readonly channels: readonly { readonly channel: string; readonly contacts: number }[];
+  /** A pair of channels (in name order) and how many contacts of each side are linked to the other side. */
+  readonly linked: readonly { readonly channels: readonly [string, string]; readonly contacts: readonly [number, number] }[];
+}
+
 /** (ADR-053 F2) Bridge codes, links between contacts and the person they form (migration 0034). */
 export class PostgresContactLinks implements ContactLinkStore {
   readonly #pool: Pool;
@@ -119,6 +128,37 @@ export class PostgresContactLinks implements ContactLinkStore {
         link: row.link_id && row.method && row.created_by && row.created_at
           ? { linkId: row.link_id, method: row.method, reason: row.reason, createdBy: row.created_by, createdAt: row.created_at.toISOString() } : null,
       })),
+    };
+  }
+
+  /**
+   * How many contacts had a conversation in the last `days` days, per channel, and, for each pair of channels, how many
+   * of them are joined by an active link to a contact of the other channel that also had one. Counts only, never a key.
+   * Both sides are counted because a person may have two contacts on one side (two browsers, one phone).
+   */
+  async contactsByChannel(days: number): Promise<ContactsByChannel> {
+    const now = new Date();
+    const since = new Date(now.getTime() - days * 86_400_000);
+    const seen = 'select distinct channel, conversation_key from channel_conversation_bindings where task_id is not null and created_at >= $1';
+    const [channels, linked] = await Promise.all([
+      query<{ channel: string; n: number }>(this.#pool, `select channel, count(*)::int as n from (${seen}) s group by channel order by channel`, [since]),
+      query<{ a_channel: string; b_channel: string; a: number; b: number }>(
+        this.#pool,
+        `with seen as (${seen})
+         select l.a_channel, l.b_channel, count(distinct l.a_key)::int as a, count(distinct l.b_key)::int as b
+           from contact_links l
+           join seen sa on sa.channel = l.a_channel and sa.conversation_key = l.a_key
+           join seen sb on sb.channel = l.b_channel and sb.conversation_key = l.b_key
+          where l.revoked_at is null and l.a_channel <> l.b_channel
+          group by 1, 2 order by 1, 2`,
+        [since],
+      ),
+    ]);
+    return {
+      generatedAt: now.toISOString(),
+      days,
+      channels: channels.rows.map((r) => ({ channel: r.channel, contacts: r.n })),
+      linked: linked.rows.map((r) => ({ channels: [r.a_channel, r.b_channel], contacts: [r.a, r.b] })),
     };
   }
 
