@@ -15,7 +15,8 @@ import { readDefinition } from './common.js';
  * another store, not open, another channel, Customer Profile down, slow or malformed) is the same `{ session: 'none' }`
  * to the model; what really happened goes only to `onOutcome`, for metrics. The output is an allowlist: reference,
  * purchase date, product names, the current state and the delivery method. Never an amount, an address, an email, a
- * name, a phone or a RUT.
+ * name, a phone or a RUT. An order sent by an external carrier has no state (null): the store records nothing after
+ * the handover, so its last state would read as "on its way" forever (owner, 2026-12-11).
  */
 export const STORE_ORDERS_CAPABILITY_ID = 'customer.store_orders';
 export const STORE_ORDERS_SCOPE = 'customer.store_orders.read';
@@ -50,7 +51,7 @@ const modelOrder = z.strictObject({
   reference: z.string(),
   purchasedAt: z.string(),
   products: z.array(z.string()).max(10),
-  state: z.strictObject({ name: z.string(), at: z.string(), kind: z.enum(STORE_ORDER_STATE_KINDS) }),
+  state: z.strictObject({ name: z.string(), at: z.string(), kind: z.enum(STORE_ORDER_STATE_KINDS) }).nullable(),
   deliveryMethod: z.enum(STORE_ORDER_DELIVERY_METHODS),
 });
 export type StoreOrder = z.infer<typeof modelOrder>;
@@ -186,7 +187,7 @@ export function storeOrdersCapability(deps: StoreOrdersDeps): CapabilityRegistra
     definition: readDefinition({
       capabilityId: STORE_ORDERS_CAPABILITY_ID,
       description:
-        'Reads the orders of the store account the customer is signed in with on the store, in this chat. Use it only when the customer asks about an order of their own (where it is, whether it left, why it has not arrived); never to offer or sell. It takes no identity: the platform knows the session. First call it with confirmed=false: session=active returns account, the masked email of that store account (for example an***@example.com); ask the customer whether to look up the orders of that account, with the options Sí and No. Only after they say yes, call it with confirmed=true: orders lists up to 5 orders of the last 120 days, newest first, each with its reference, purchase date, product names, the last state the store recorded (name, date and kind) and the delivery method. That state is the last record, not live tracking: say it with its date; never say an order arrived unless its kind is delivered or picked_up, and never say that it did not arrive. session=none means there is no session to use: continue as you would without it and never say why. The result never carries amounts, addresses or personal data: never state any.',
+        'Reads the orders of the store account the customer is signed in with on the store, in this chat. Use it only when the customer asks about an order of their own (where it is, whether it left, why it has not arrived); never to offer or sell. It takes no identity: the platform knows the session. First call it with confirmed=false: session=active returns account, the masked email of that store account (for example an***@example.com); ask the customer whether to look up the orders of that account, with the options Sí and No. Only after they say yes, call it with confirmed=true: orders lists up to 5 orders of the last 120 days, newest first, each with its reference, purchase date, product names, the delivery method and the last state the store recorded (name, date and kind). That state is the last record, not live tracking: say it with its date. An order sent by an external carrier has state null, because the store records nothing after handing it over: never guess where it is, compare its purchase date with the lead time of its shipping mode; never say an order arrived unless its kind is delivered or picked_up, and never say that it did not arrive. session=none means there is no session to use: continue as you would without it and never say why. The result never carries amounts, addresses or personal data: never state any.',
       owner: 'customer',
       requiredScopes: [STORE_ORDERS_SCOPE],
       freshnessTtlMs: 10 * 60_000,
@@ -223,7 +224,7 @@ export function storeOrdersCapability(deps: StoreOrdersDeps): CapabilityRegistra
       }
       // Rebuilt field by field: nothing the owner adds ever reaches the model.
       const allowed = orders.slice(0, 5).map((o) => ({
-        reference: o.reference, purchasedAt: o.purchasedAt, products: o.products.slice(0, 10), state: { name: o.state.name, at: o.state.at, kind: o.state.kind }, deliveryMethod: o.deliveryMethod,
+        reference: o.reference, purchasedAt: o.purchasedAt, products: o.products.slice(0, 10), state: o.state && o.deliveryMethod !== 'external_carrier' ? { name: o.state.name, at: o.state.at, kind: o.state.kind } : null, deliveryMethod: o.deliveryMethod,
       }));
       report('orders', null, allowed.length);
       return { session: 'active' as const, account: account.hint, orders: allowed };

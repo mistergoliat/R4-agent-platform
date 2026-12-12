@@ -13,7 +13,7 @@ const ISSUER = 'store:shop-prod';
 const ACCOUNT: VerifiedAccount = { issuer: ISSUER, ref: '4711', hint: 'an***@example.com', until: '2026-12-11T15:09:30.000Z' };
 const ORDER: StoreOrder = {
   reference: 'ABCDEFGHI', purchasedAt: '2026-12-03', products: ['Trotadora X', 'Mancuernas 10 kg'],
-  state: { name: 'Entregado al transportista', at: '2026-12-05', kind: 'handed_to_carrier' }, deliveryMethod: 'external_carrier',
+  state: { name: 'En Reparto', at: '2026-12-05', kind: 'out_for_delivery' }, deliveryMethod: 'direct_dispatch',
 };
 const context = { execution: { taskId: 'task-1', correlationId: 'c' }, attempt: 1, signal: new AbortController().signal } as never;
 type Binding = { channel: string; status: 'open' | 'closed'; account: VerifiedAccount | null } | null;
@@ -45,6 +45,12 @@ describe('customer.store_orders@1', () => {
     expect(await h.run(true)).toEqual({ session: 'active', account: 'an***@example.com', orders: [ORDER] });
     expect(h.calls).toEqual(['4711']);
     expect(h.outcomes).toMatchObject([{ outcome: 'orders', reason: null, orders: 1 }]);
+  });
+
+  it('an order sent by an external carrier reaches the model without a state (the store never closes them)', async () => {
+    const carrier: StoreOrder = { ...ORDER, state: { name: 'Entregado a BlueExpress', at: '2026-12-05', kind: 'handed_to_carrier' }, deliveryMethod: 'external_carrier' };
+    expect(await harness({ orders: () => Promise.resolve([carrier, ORDER]) }).run(true))
+      .toEqual({ session: 'active', account: 'an***@example.com', orders: [{ ...carrier, state: null }, ORDER] });
   });
 
   it('nothing the owner adds reaches the model, and the output schema refuses any extra field', async () => {
@@ -136,7 +142,7 @@ describe('Customer Profile store-orders client', () => {
 
   it('an unknown delivery method reads as unknown; a state without a name is kept as ""', async () => {
     const [order] = await client(json({ orders: [{ ...ORDER, deliveryMethod: 'drone', state: { ...ORDER.state, name: '' } }] })).client.recentOrders('4711');
-    expect(order).toMatchObject({ deliveryMethod: 'unknown', state: { name: '', kind: 'handed_to_carrier' } });
+    expect(order).toMatchObject({ deliveryMethod: 'unknown', state: { name: '', kind: 'out_for_delivery' } });
   });
 
   it('never asks for an account that is not a store customer id', async () => {
