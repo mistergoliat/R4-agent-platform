@@ -36,8 +36,8 @@ describe('holder requests (ADR-070 D5)', () => {
 describe('redaction surface (ADR-070 D2)', () => {
   it('never rewrites an id, a time other than the purge mark, a status, a hash, a token count or a cost', () => {
     const columns = [...Object.values(CORE_REDACTED_COLUMNS), ...Object.values(SALES_RETENTION.columns)].flat();
-    // The only times rewritten are the purge marks themselves.
-    expect(columns.filter((c) => c.endsWith('_at')).sort()).toEqual(['purged_at', 'redacted_at']);
+    // The only times rewritten are the purge marks themselves, and the time of the notice address, cleared with it.
+    expect(columns.filter((c) => c.endsWith('_at')).sort()).toEqual(['notice_address_at', 'purged_at', 'redacted_at']);
     for (const c of columns.filter((x) => !x.endsWith('_at'))) expect(c, c).not.toMatch(/(^|_)(id|status|outcome|sha256|hash|tokens|version|key|calls|value)$/);
   });
 });

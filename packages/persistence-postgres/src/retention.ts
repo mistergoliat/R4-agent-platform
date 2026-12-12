@@ -37,7 +37,8 @@ export const CORE_REDACTED_COLUMNS: Readonly<Record<string, readonly string[]>> 
   contact_decisions: ['text', 'template'],
   inbound_events: ['content', 'conversation_ref'],
   contact_links: ['reason', 'revoke_reason'],
-  channel_conversation_bindings: ['recipient_ref', 'redacted_at'],
+  channel_conversation_bindings: ['recipient_ref', 'redacted_at', 'notice_address', 'notice_address_at'],
+  reply_notices: ['address'],
 };
 
 /** An agent pack's own tables (outside Core): redacted in the same transaction, for the same tasks. */
@@ -139,7 +140,12 @@ export class PostgresRetention {
     const channels = options.channels ? [...options.channels] : null;
     const due = await this.#due(this.#pool, channels, months, batch * (options.maxBatches ?? RETENTION_MAX_BATCHES), null);
     const results: RetentionBatch[] = [];
-    for (let i = 0; i < due.length; i += batch) results.push(await this.#redact(due.slice(i, i + batch), channels, months, options.dryRun));
+    for (let i = 0; i < due.length; i += batch) results.push(await this.#redact(due.slice(i, i + batch), channels, months, options.dryRun, i === 0));
+    if (due.length === 0) {
+      // Nothing due: the run still clears notice addresses left on bindings redacted before they were (a batch only if any).
+      const leftovers = await this.#redact([], channels, months, options.dryRun, true);
+      if (Object.values(leftovers.rows).some((n) => n > 0)) results.push(leftovers);
+    }
     return results;
   }
 
@@ -150,7 +156,7 @@ export class PostgresRetention {
   async redactConversationOf(taskId: string, options: { readonly dryRun: boolean }): Promise<RetentionBatch & { readonly channel: string }> {
     const conversation = await this.#conversationOf(taskId);
     if (conversation.redacted) throw new PlatformError('conflict', 'conversation_already_redacted', `the conversation of task ${taskId} is already anonymized`);
-    const result = await this.#redact([conversation], [conversation.channel], 0, options.dryRun);
+    const result = await this.#redact([conversation], [conversation.channel], 0, options.dryRun, false);
     if (result.conversations === 0) {
       throw new PlatformError('precondition', 'conversation_not_closed', `the conversation of task ${taskId} has an open binding, an open handoff or a message still to send: close the case first`);
     }
@@ -187,7 +193,8 @@ export class PostgresRetention {
     return r.rows.map((row) => ({ channel: row.channel, conversationKey: row.conversation_key }));
   }
 
-  async #redact(candidates: readonly Conversation[], channels: string[] | null, months: number, dryRun: boolean): Promise<RetentionBatch> {
+  /** `backfill`: also clear the notice addresses left on bindings of `channels` redacted before this fix (once per sweep). */
+  async #redact(candidates: readonly Conversation[], channels: string[] | null, months: number, dryRun: boolean, backfill: boolean): Promise<RetentionBatch> {
     let client: PoolClient;
     try {
       client = await this.#pool.connect();
@@ -213,10 +220,27 @@ export class PostgresRetention {
       for (const [table, sql] of TASK_STATEMENTS) rows[table] = (await client.query(sql, [taskIds])).rowCount ?? 0;
       for (const [table, sql] of CONVERSATION_STATEMENTS) rows[table] = (await client.query(sql, [due.map((c) => c.channel), due.map((c) => c.conversationKey)])).rowCount ?? 0;
       for (const pack of this.#packs) Object.assign(rows, await pack.redact(client, taskIds));
+      const redacted = mine.map((b) => b.binding_id);
       rows.channel_conversation_bindings = (await client.query(
-        `update channel_conversation_bindings set recipient_ref = encode(sha256(convert_to(recipient_ref, 'UTF8')), 'hex'), redacted_at = clock_timestamp() where binding_id = any($1::uuid[])`,
-        [mine.map((b) => b.binding_id)],
+        `update channel_conversation_bindings set recipient_ref = encode(sha256(convert_to(recipient_ref, 'UTF8')), 'hex'), notice_address = null, notice_address_at = null,
+            redacted_at = clock_timestamp() where binding_id = any($1::uuid[])`,
+        [redacted],
       )).rowCount ?? 0;
+      // (ADR-081) The email a web visitor left for the reply notice: gone from the binding above and from every notice sent to it.
+      rows.reply_notices = (await client.query(`update reply_notices set address = ${X} where binding_id = any($1::uuid[])`, [redacted])).rowCount ?? 0;
+      if (backfill) {
+        // Bindings redacted before the notice address was part of the redaction. Idempotent; needs no migration.
+        rows.channel_conversation_bindings_backfill = (await client.query(
+          `update channel_conversation_bindings set notice_address = null, notice_address_at = null
+            where redacted_at is not null and notice_address is not null and ($1::text[] is null or channel = any($1::text[]))`,
+          [channels],
+        )).rowCount ?? 0;
+        rows.reply_notices_backfill = (await client.query(
+          `update reply_notices n set address = ${X} from channel_conversation_bindings b
+            where b.binding_id = n.binding_id and b.redacted_at is not null and n.address <> ${X} and ($1::text[] is null or b.channel = any($1::text[]))`,
+          [channels],
+        )).rowCount ?? 0;
+      }
       await client.query(dryRun ? 'rollback' : 'commit');
       return { conversations: due.length, rows, applied: !dryRun };
     } catch (error) {
