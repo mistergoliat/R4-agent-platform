@@ -262,7 +262,16 @@ export class ChannelIngress {
       if (recorded === 'recorded') bridges += 1;
       emitTelemetry(this.#o.logger, 'contact.bridge_code', { channel, outcome: recorded, correlationId });
     }
-    return { status: 200, body: { ok: true, ...results, ...(parsed.presence ? { presence } : {}), ...(parsed.feedback ? { feedback } : {}), ...(parsed.transcripts ? { transcripts } : {}), ...(parsed.bridges ? { bridges } : {}), ...(adapter.returnsOutcomes ? { landed } : {}) } };
+    // (ADR-084 D2) An account the channel verified for a conversation: kept on its open binding only, never an input.
+    // The account itself is never logged (only the outcome).
+    for (const reason of parsed.droppedAccountProofs ?? []) emitTelemetry(this.#o.logger, 'channel.verified_account', { channel, outcome: 'dropped', reason: reason.slice(0, 32), correlationId });
+    let accounts = 0;
+    for (const a of parsed.verifiedAccounts ?? []) {
+      const written = await this.#o.store.recordVerifiedAccount(channel, conversationKey(this.#o.secrets.identityHashKey, channel, a.accountRef, a.conversationRef), a);
+      accounts += written;
+      emitTelemetry(this.#o.logger, 'channel.verified_account', { channel, outcome: written === 0 ? 'not_applied' : a.account ? 'recorded' : 'cleared', correlationId });
+    }
+    return { status: 200, body: { ok: true, ...results, ...(parsed.presence ? { presence } : {}), ...(parsed.feedback ? { feedback } : {}), ...(parsed.transcripts ? { transcripts } : {}), ...(parsed.bridges ? { bridges } : {}), ...(parsed.verifiedAccounts ? { accounts } : {}), ...(adapter.returnsOutcomes ? { landed } : {}) } };
   }
 
   /**

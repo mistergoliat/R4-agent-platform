@@ -14,6 +14,8 @@ import {
   type ConversationRating,
   type ReplyButton,
   type SessionTranscriptEvent,
+  type VerifiedAccount,
+  type VerifiedAccountEvent,
   type ConversationBindingRecord,
   type ConversationMigration,
   type ConversationMigrationResult,
@@ -1046,6 +1048,34 @@ export class PostgresProductionStore implements ProductionStore {
       [conversationKey, state, at],
     );
     return r.rowCount ?? 0;
+  }
+
+  async recordVerifiedAccount(channel: string, conversationKey: string, event: Pick<VerifiedAccountEvent, 'issuedAt' | 'account'>): Promise<number> {
+    const a = event.account;
+    // A proof issued more than 60 s (clock skew) before the last write is stale: an old proof re-sent after a newer one
+    // (a logout, another account) never brings the old account back.
+    const r = await query(
+      this.#pool,
+      `update channel_conversation_bindings
+          set verified_account_issuer = $3, verified_account_ref = $4, verified_account_hint = $5, verified_account_until = $6::timestamptz, verified_account_at = clock_timestamp()
+        where channel = $1 and conversation_key = $2 and status = 'open'
+          and (verified_account_at is null or verified_account_at <= $7::timestamptz + interval '60 seconds')`,
+      [channel, conversationKey, a?.issuer ?? null, a?.ref ?? null, a?.hint ?? null, a?.until ?? null, event.issuedAt],
+    );
+    return r.rowCount ?? 0;
+  }
+
+  async verifiedAccountByTask(taskId: string): Promise<{ channel: string; status: 'open' | 'closed'; account: VerifiedAccount | null } | null> {
+    const r = await query<Row>(
+      this.#pool,
+      'select channel, status, verified_account_issuer, verified_account_ref, verified_account_hint, verified_account_until from channel_conversation_bindings where task_id = $1',
+      [taskId],
+    );
+    const row = r.rows[0];
+    if (!row) return null;
+    const account = row.verified_account_ref === null ? null
+      : { issuer: row.verified_account_issuer as string, ref: row.verified_account_ref as string, hint: row.verified_account_hint as string, until: iso(row.verified_account_until) };
+    return { channel: row.channel as string, status: row.status as 'open' | 'closed', account };
   }
 
   async recordFeedback(channel: string, conversationKey: string, f: ContactFeedbackEvent): Promise<number> {
