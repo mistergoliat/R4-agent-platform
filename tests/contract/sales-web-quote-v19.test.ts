@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -97,7 +97,7 @@ describe('sales-web@19: the formal quote by email (ADR-057 C4)', () => {
 describe('definition sales-web v19 = v18 + the formal quote by email', () => {
   const v18 = loadSalesWebAgentDefinition(18);
   const v19 = loadSalesWebAgentDefinition(19);
-  const v26 = (JSON.parse(require('node:fs').readFileSync(`${SALES_AGENT_DIR}/candidates/sales.v26.candidate.json`, 'utf8')) as { instructions: string }).instructions.split('\n');
+  const v26 = (JSON.parse(readFileSync(`${SALES_AGENT_DIR}/candidates/sales.v26.candidate.json`, 'utf8')) as { instructions: string }).instructions.split('\n');
   const l18 = v18.instructions.split('\n');
   const l19 = v19.instructions.split('\n');
 

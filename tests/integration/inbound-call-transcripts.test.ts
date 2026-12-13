@@ -132,7 +132,7 @@ describe('the whole call as a record of the conversation (ADR-069)', { timeout: 
 
   it('the thread shows it by reference; the lines are read apart, as data', async () => {
     const [binding] = await bed.rows<{ task_id: string }>("select task_id from channel_conversation_bindings where recipient_ref = $1 and status = 'open'", [CALLER]);
-    const thread = (await bed.api.app.inject({ method: 'GET', url: `/v1/tasks/${binding!.task_id}/thread` })).json();
+    const thread = (await bed.api.app.inject({ method: 'GET', url: `/v1/tasks/${binding!.task_id}/thread` })).json<{ entries: { kind: string; text: string | null; refs: Record<string, string> }[] }>();
     const calls = thread.entries.filter((e) => e.refs.type === 'session.transcript');
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ kind: 'event', text: null, refs: { modality: 'call', lines: '3', truncated: 'false', durationS: '191', unbacked: '1' } });

@@ -957,7 +957,7 @@ export class PostgresProductionStore implements ProductionStore {
     for (const r of transcripts) {
       entries.push(entry(iso(r.started_at), r.transcript_id as string, 'event', null, {
         type: 'session.transcript', transcriptId: r.transcript_id as string, modality: r.modality as string,
-        durationS: String(r.duration_s), lines: String(r.lines), truncated: String(r.truncated), unbacked: r.unbacked === null ? null : String(r.unbacked),
+        durationS: String(r.duration_s), lines: String(r.lines), truncated: String(r.truncated), unbacked: r.unbacked === null ? null : String(Number(r.unbacked)),
       }, null));
     }
     const events = (await query<Row>(

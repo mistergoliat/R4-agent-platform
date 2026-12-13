@@ -30,6 +30,7 @@
 // the webhook URL. Exit code: 0 OK, 1 WARN, 2 CRITICAL.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { dirname, join } from 'node:path';
 
 const home = homedir();
@@ -88,7 +89,7 @@ async function openAiSpend() {
         const response = await fetch(url, { headers: { authorization: `Bearer ${usageKey}` }, signal: AbortSignal.timeout(15_000) });
         if (response.ok || attempt === 2 || !(response.status === 429 || response.status >= 500)) return response;
         const after = Number(response.headers.get('retry-after'));
-        await new Promise((r) => setTimeout(r, Math.min(Number.isFinite(after) && after > 0 ? after * 1000 : retryMs * (attempt + 1), 30_000)));
+        await sleep(Math.min(Number.isFinite(after) && after > 0 ? after * 1000 : retryMs * (attempt + 1), 30_000));
       }
     };
     for (let i = 0; i < 6; i++) { // 6 pages of 31 daily buckets is far more than a month plus a week
