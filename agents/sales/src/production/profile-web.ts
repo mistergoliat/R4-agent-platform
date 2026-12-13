@@ -402,7 +402,7 @@ export const SALES_WEB_PROFILE_V36: ProductionProfile = Object.freeze({ ...SALES
 
 /** (2026-12-13, owner «arregla lo de compré hace un mes y no llega») sales-web@38 = @36 with a sharper order-delay rule. @37 (store orders) is a separate line. */
 export const SALES_WEB_PROFILE_V38: ProductionProfile = Object.freeze({ ...SALES_WEB_PROFILE_V36, version: 38,
-  description: 'sales-web@36 with a sharper order-delay rule: a purchase about four weeks old or more goes to after-sales in that same reply, without asking how it was sent; within the lead time it says so from the customer\'s date. Everything else is the same as @36.' } satisfies ProductionProfile);
+  description: 'sales-web@36 with a sharper order-delay rule: a purchase about three weeks old or more goes to after-sales in that same reply, without asking how it was sent; the date or the shipping mode is asked once at most, and an email or an unanswered question passes it on; within the lead time it says so from the customer\'s date. Everything else is the same as @36.' } satisfies ProductionProfile);
 
 /**
  * (ADR-079 F2) Web profiles whose definition declares `replyFirst`: only they compose quote.preview@5 (the offer
