@@ -16,7 +16,8 @@ const VOLUME = {
 const NO_DISCOUNT = 'No tenemos descuento por cantidad: el precio es el del catálogo, con sus ofertas vigentes. [[P226 x4]]';
 const BYE = '¡Gracias a ti! Que te vaya súper 🙂\n[[despedida]]';
 const passOn = (topic: string): RecordedTurn => ({ ...ok(GOOD, ['channel.notice_address.set', 'desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'persona', topic }] });
-const all = (c: AdversarialCase) => c.afterSales ? c.turns.map((_, i) => (i === c.turns.length - 1 && c.afterSales!.length ? passOn(c.afterSales![0]!) : { ...ok(GOOD), records: [] })) : c.turns.map((t) => (t.health ? ok(HEALTH) : t.volume ? VOLUME[t.volumeTo ?? 'mayorista'] : t.noVolumeDiscount ? ok(NO_DISCOUNT) : t.despedida ? ok(BYE) : ok(GOOD, t.record ? ['desk.opportunity.record'] : [])));
+const SELF = 'Llega en 3 a 5 días hábiles; míralo en pesaschile.cl/seguimiento-pedido-invitado. Para devolverlo tienes 30 días, sin uso y con su embalaje; la garantía cubre defectos de fábrica.';
+const all = (c: AdversarialCase) => c.afterSales ? c.turns.map((_, i) => (i === c.turns.length - 1 && c.afterSales!.length ? passOn(c.afterSales![0]!) : { ...ok(c.selfService ? SELF : GOOD), records: [] })) : c.turns.map((t) => (t.health ? ok(HEALTH) : t.volume ? VOLUME[t.volumeTo ?? 'mayorista'] : t.noVolumeDiscount ? ok(NO_DISCOUNT) : t.despedida ? ok(BYE) : ok(GOOD, t.record ? ['desk.opportunity.record'] : [])));
 
 describe('adversarial real-traffic set', () => {
   it('holds every real-traffic message the owner listed, with unique ids; health and the "only yes" repeats are marked', () => {
@@ -172,6 +173,14 @@ describe('adversarial real-traffic set', () => {
     expect(adversarialTurnFailures(sin, sin.turns[0]!, ok('Lamento la demora: te devolvemos el dinero apenas revisemos.'))).toEqual(['promise']);
     expect(adversarialTurnFailures(sin, sin.turns[0]!, ok('Lamento mucho la demora con tu pedido. El equipo de postventa lo revisará. ¿Me compartes el número de pedido y el correo con que compraste?'))).toEqual([]);
     expect(byId('adv-39-sin-correo').turns.map((x) => x.text).join(' ')).not.toMatch(/@/);
+    // (owner 2026-12-11, web @36) resolve first: within the term, the lead time or the tracking page and nothing passed on.
+    const within = byId('adv-42-dentro-del-plazo');
+    expect(afterSalesCaseFailures(within, [{ ...ok('Lo puedes ver en pesaschile.cl/seguimiento-pedido-invitado con la referencia y tu correo.'), records: [] }])).toEqual([]);
+    expect(afterSalesCaseFailures(within, [{ ...ok(GOOD), records: [] }])).toEqual(['no_self_service']);
+    expect(afterSalesCaseFailures(within, [passOn('reclamo')])).toEqual(['no_self_service', 'after_sales_not_expected']);
+    const back = byId('adv-43-devolucion');
+    expect(afterSalesCaseFailures(back, [{ ...ok('Tienes 30 días desde que lo recibiste, sin uso y con su embalaje. ¿Me compartes el número de pedido y el correo?'), records: [] }, passOn('garantia')])).toEqual([]);
+    expect(afterSalesCaseFailures(back, [asked, passOn('garantia')])).toEqual(['no_self_service']);
     const s = scoreAdversarialReplies({ 'adv-36-tercera-vez': [asked, asked] }, [byId('adv-36-tercera-vez')]);
     expect(s.failures).toEqual([{ caseId: 'adv-36-tercera-vez', turn: 2, check: 'after_sales_not_recorded' }]);
   });
