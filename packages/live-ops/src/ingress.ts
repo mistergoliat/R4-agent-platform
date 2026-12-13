@@ -135,6 +135,17 @@ export function unsupportedContentMarker(contentType: string): string {
  * in the same transaction that records the input — the input is never lost
  * and never starts autonomous work.
  */
+/**
+ * PostgreSQL stores no U+0000 in text or jsonb: one in what a contact wrote would fail every write it reaches. It is
+ * dropped from every string of a parsed notification, at the boundary (the signature was already checked on the raw body).
+ */
+function withoutNul<T>(value: T): T {
+  if (typeof value === 'string') return (value.includes('\u0000') ? value.replaceAll('\u0000', '') : value) as T;
+  if (Array.isArray(value)) return value.map(withoutNul) as T;
+  if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutNul(v)])) as T;
+  return value;
+}
+
 export class ChannelIngress {
   readonly #o: ChannelIngressOptions;
   /** By ingress route (`route` ?? channel); (ADR-068) a channel may have a second, internal ingress (its call gateway). */
@@ -198,7 +209,9 @@ export class ChannelIngress {
    * persisted). 200 once every item is durable — including items that could
    * not be canonicalized (recorded as rejected: a provider retry cannot fix
    * them, so no retry loop). 500 only on an infrastructure failure, so the
-   * provider re-delivers (safe: dedupe).
+   * provider re-delivers (safe: dedupe). Items are isolated: one that fails
+   * never stops the items after it (often another contact's message); the 500
+   * is answered once every item was tried.
    */
   async receive(route: string, rawBody: string, headers: HeaderBag, correlationId: string): Promise<WebhookResponse> {
     const adapter = this.#adapters.get(route);
@@ -209,59 +222,85 @@ export class ChannelIngress {
       emitTelemetry(this.#o.logger, 'inbound.authentication_failed', { channel, reason: auth.reason, correlationId });
       return { status: 401, body: { error: 'unauthenticated' } };
     }
-    const parsed = adapter.parse(rawBody);
+    const parsed = withoutNul(adapter.parse(rawBody));
     const results = { ingested: 0, deferred: 0, duplicates: 0, failed: 0, rejected: 0, statuses: 0 };
-    for (const item of parsed.rejected) {
-      const providerEventId = item.providerEventId ?? `unidentified:${sha256Hex(rawBody).slice(0, 48)}`;
+    let threw = 0;
+    const isolated = async (step: string, item: () => Promise<void>): Promise<void> => {
+      try {
+        await item();
+      } catch (error) {
+        threw += 1;
+        emitTelemetry(this.#o.logger, 'inbound.item_failed', { channel, step, error: error instanceof PlatformError ? error.code : 'infrastructure', correlationId });
+      }
+    };
+    const reject = async (providerEventId: string | null, reason: string): Promise<void> => {
       const { created } = await this.#o.store.recordInbound({
-        inboundId: this.#o.ids.next(), channel, providerEventId, contentKind: 'rejected', contentType: null, content: null, contentSha256: null,
-        conversationKey: null, accountRef: null, conversationRef: null, occurredAt: null, status: 'rejected', failureCode: item.reason.slice(0, 120), correlationId,
+        inboundId: this.#o.ids.next(), channel, providerEventId: providerEventId ?? `unidentified:${sha256Hex(rawBody).slice(0, 48)}`, contentKind: 'rejected', contentType: null, content: null, contentSha256: null,
+        conversationKey: null, accountRef: null, conversationRef: null, occurredAt: null, status: 'rejected', failureCode: reason.slice(0, 120), correlationId,
       });
-      if (created) emitTelemetry(this.#o.logger, 'inbound.rejected', { channel, reason: item.reason.slice(0, 64), correlationId });
+      if (created) emitTelemetry(this.#o.logger, 'inbound.rejected', { channel, reason: reason.slice(0, 64), correlationId });
       results.rejected += 1;
-    }
+    };
+    for (const item of parsed.rejected) await isolated('rejected', () => reject(item.providerEventId ?? null, item.reason));
     const landed: { taskId: string; inputId: string }[] = [];
     for (const inbound of parsed.inbound) {
-      const outcome = await this.ingest(inbound, correlationId);
-      if (outcome.kind === 'ingested' && adapter.returnsOutcomes) landed.push({ taskId: outcome.taskId, inputId: outcome.inputId });
-      if (outcome.kind === 'ingested') results.ingested += 1;
-      else if (outcome.kind === 'deferred') results.deferred += 1;
-      else if (outcome.kind === 'duplicate') results.duplicates += 1;
-      else results.failed += 1;
+      await isolated('inbound', async () => {
+        // Not canonical after all (e.g. a text that was only NUL characters): a provider retry cannot fix it.
+        if (!canonicalInboundSchema.safeParse(inbound).success) return reject(typeof inbound.providerEventId === 'string' && inbound.providerEventId ? inbound.providerEventId : null, 'not_canonical');
+        const outcome = await this.ingest(inbound, correlationId);
+        if (outcome.kind === 'ingested' && adapter.returnsOutcomes) landed.push({ taskId: outcome.taskId, inputId: outcome.inputId });
+        if (outcome.kind === 'ingested') results.ingested += 1;
+        else if (outcome.kind === 'deferred') results.deferred += 1;
+        else if (outcome.kind === 'duplicate') results.duplicates += 1;
+        else results.failed += 1;
+      });
     }
     for (const status of parsed.statuses) {
-      await this.#o.delivery.applyProviderStatus(status);
-      results.statuses += 1;
+      await isolated('status', async () => {
+        await this.#o.delivery.applyProviderStatus(status);
+        results.statuses += 1;
+      });
     }
     // (ADR-057 D3) Presence is a hint for the people on the desk, never an input: nothing wakes, nothing is recorded as inbound.
     let presence = 0;
     for (const p of parsed.presence ?? []) {
-      presence += await this.#o.store.recordPresence(conversationKey(this.#o.secrets.identityHashKey, channel, p.accountRef, p.conversationRef), p.state, p.occurredAt);
+      await isolated('presence', async () => {
+        presence += await this.#o.store.recordPresence(conversationKey(this.#o.secrets.identityHashKey, channel, p.accountRef, p.conversationRef), p.state, p.occurredAt);
+      });
     }
     // (ADR-067 D1) A rating is an Evaluation signal of the channel, never an input: nothing wakes, the agent never sees it.
     // (ADR-082 D1) The one exception: a «mal» of the whole conversation, where the pack composed it.
     let feedback = 0;
     for (const f of parsed.feedback ?? []) {
-      const key = conversationKey(this.#o.secrets.identityHashKey, channel, f.accountRef, f.conversationRef);
-      feedback += await this.#o.store.recordFeedback(channel, key, f);
-      // Also on a re-delivery: the input is idempotent by binding, so a crash between the two is healed by the edge's retry.
-      if (f.scope === 'conversation' && f.value === 'mal') await this.#badRating(channel, key, f, correlationId);
-      if (f.scope === 'conversation' && f.value !== 'shown') await this.#ratingReply(channel, key, f, correlationId);
+      await isolated('feedback', async () => {
+        const key = conversationKey(this.#o.secrets.identityHashKey, channel, f.accountRef, f.conversationRef);
+        feedback += await this.#o.store.recordFeedback(channel, key, f);
+        // Also on a re-delivery: the input is idempotent by binding, so a crash between the two is healed by the edge's retry.
+        if (f.scope === 'conversation' && f.value === 'mal') await this.#badRating(channel, key, f, correlationId);
+        if (f.scope === 'conversation' && f.value !== 'shown') await this.#ratingReply(channel, key, f, correlationId);
+      });
     }
     // (ADR-069 D2) A session transcript is a record of the conversation, never an input: nothing wakes, the agent never sees it.
     let transcripts = 0;
     for (const t of parsed.transcripts ?? []) {
-      transcripts += await this.#o.store.recordTranscript(channel, conversationKey(this.#o.secrets.identityHashKey, channel, t.accountRef, t.conversationRef), t);
+      await isolated('transcript', async () => {
+        transcripts += await this.#o.store.recordTranscript(channel, conversationKey(this.#o.secrets.identityHashKey, channel, t.accountRef, t.conversationRef), t);
+      });
     }
     // (ADR-053 F2) A bridge code the channel gave a conversation: only its hash, never an input. The sender shows the
     // code only once it is recorded (`bridges` = how many were recorded; `limited` or `duplicate` are not).
     let bridges = 0;
     for (const b of parsed.bridges ?? []) {
-      if (!this.#o.bridge) break;
-      const recorded = await this.#o.bridge.store.recordBridgeCode({ channel, conversationKey: conversationKey(this.#o.secrets.identityHashKey, channel, b.accountRef, b.conversationRef) }, b.codeSha256);
-      if (recorded === 'recorded') bridges += 1;
-      emitTelemetry(this.#o.logger, 'contact.bridge_code', { channel, outcome: recorded, correlationId });
+      const bridge = this.#o.bridge;
+      if (!bridge) break;
+      await isolated('bridge', async () => {
+        const recorded = await bridge.store.recordBridgeCode({ channel, conversationKey: conversationKey(this.#o.secrets.identityHashKey, channel, b.accountRef, b.conversationRef) }, b.codeSha256);
+        if (recorded === 'recorded') bridges += 1;
+        emitTelemetry(this.#o.logger, 'contact.bridge_code', { channel, outcome: recorded, correlationId });
+      });
     }
+    // Something was not made durable: the provider re-delivers the notification (what already landed is a duplicate).
+    if (threw > 0) return { status: 500, body: { error: 'partial_failure', failed: threw } };
     return { status: 200, body: { ok: true, ...results, ...(parsed.presence ? { presence } : {}), ...(parsed.feedback ? { feedback } : {}), ...(parsed.transcripts ? { transcripts } : {}), ...(parsed.bridges ? { bridges } : {}), ...(adapter.returnsOutcomes ? { landed } : {}) } };
   }
 
@@ -389,6 +428,10 @@ export class ChannelIngress {
       this.#inFlight.add(record.inboundId);
       try {
         out.push(await this.#process(record));
+      } catch (error) {
+        // One row that fails never blocks the rows after it: it stays `received` for the next sweep.
+        // ponytail: no attempt cap, a row that always fails is retried every sweep; add a counter column if one ever does.
+        emitTelemetry(this.#o.logger, 'inbound.item_failed', { channel: record.channel, step: 'resume', inboundId: record.inboundId, error: error instanceof PlatformError ? error.code : 'infrastructure' });
       } finally {
         this.#inFlight.delete(record.inboundId);
       }

@@ -107,6 +107,56 @@ describe('inbound idempotency', () => {
   });
 });
 
+describe('one bad item never takes the notification, or the resume sweep, down with it', () => {
+  const OTHER = '56922223333';
+  const statuses = (b: LiveOpsTestbed) => b.rows<{ provider_event_id: string; status: string }>(`select provider_event_id, status from inbound_events order by provider_event_id`);
+  /** Fault injection in the database: writing the input of these provider events fails (not a validation error: infrastructure). */
+  const breakInputs = async (b: LiveOpsTestbed, ...externalKeys: string[]) => {
+    await b.rows(`create or replace function test_break_input() returns trigger language plpgsql as $$ begin
+      if new.external_key in (${externalKeys.map((k) => `'${k}'`).join(', ')}) then raise exception 'injected fault'; end if; return new; end; $$`);
+    await b.rows('drop trigger if exists test_break_input on task_inputs');
+    await b.rows('create trigger test_break_input before insert on task_inputs for each row execute function test_break_input()');
+  };
+
+  it('a NUL character in a contact text is dropped at the boundary: every item of the notification lands', async () => {
+    bed = await LiveOpsTestbed.start({ allowlist: [CUSTOMER, OTHER], autonomy: true });
+    const body = notification(CANARY_PHONE_ID, { messages: [{ id: 'wamid.nul', from: CUSTOMER, text: 'hola\u0000 mundo' }, { id: 'wamid.ok', from: OTHER, text: 'hola' }] });
+    expect(await bed.webhook(body)).toMatchObject({ status: 200, body: { ingested: 2, failed: 0 } });
+    expect(await statuses(bed)).toEqual([{ provider_event_id: 'wamid.nul', status: 'ingested' }, { provider_event_id: 'wamid.ok', status: 'ingested' }]);
+    expect(await bed.rows(`select content->>'text' as text from memory_entries where memory_type = 'CONVERSATIONAL' order by 1`)).toEqual([{ text: 'hola' }, { text: 'hola mundo' }]);
+  });
+
+  it('a text that is only NUL characters is recorded as rejected and acknowledged (no retry loop)', async () => {
+    bed = await LiveOpsTestbed.start({ allowlist: [CUSTOMER], autonomy: true });
+    const body = notification(CANARY_PHONE_ID, { messages: [{ id: 'wamid.only-nul', from: CUSTOMER, text: '\u0000\u0000' }] });
+    expect(await bed.webhook(body)).toMatchObject({ status: 200, body: { rejected: 1, ingested: 0 } });
+    expect(await statuses(bed)).toEqual([{ provider_event_id: 'wamid.only-nul', status: 'rejected' }]);
+  });
+
+  it('an item that fails does not stop the items after it; the notification is answered 500 so the provider re-delivers', async () => {
+    bed = await LiveOpsTestbed.start({ allowlist: [CUSTOMER, OTHER], autonomy: true });
+    await breakInputs(bed, 'wamid.poison');
+    const body = notification(CANARY_PHONE_ID, { messages: [{ id: 'wamid.poison', from: CUSTOMER, text: 'hola' }, { id: 'wamid.after', from: OTHER, text: 'hola' }] });
+    expect((await bed.webhook(body)).status).toBe(500);
+    expect(await statuses(bed)).toEqual([{ provider_event_id: 'wamid.after', status: 'ingested' }, { provider_event_id: 'wamid.poison', status: 'received' }]);
+    // The fault is gone: the resume sweep settles the item that stayed `received`; the re-delivery is two duplicates.
+    await bed.rows('drop trigger test_break_input on task_inputs');
+    expect((await bed.gateway.ingress.resumeUnsettled(0)).map((o) => o.kind)).toEqual(['ingested']);
+    expect(await bed.webhook(body)).toMatchObject({ status: 200, body: { duplicates: 2 } });
+  });
+
+  it('the resume sweep goes on after a row that fails', async () => {
+    bed = await LiveOpsTestbed.start({ allowlist: [CUSTOMER, OTHER], autonomy: true });
+    // Two rows left `received` (their inputs could not be written); then only the older one keeps failing.
+    await breakInputs(bed, 'wamid.poison', 'wamid.after');
+    await bed.customer(CUSTOMER, 'wamid.poison', 'Hola');
+    await bed.customer(OTHER, 'wamid.after', 'Hola');
+    await breakInputs(bed, 'wamid.poison');
+    expect((await bed.gateway.ingress.resumeUnsettled(0)).map((o) => o.kind)).toEqual(['ingested']);
+    expect(await statuses(bed)).toEqual([{ provider_event_id: 'wamid.after', status: 'ingested' }, { provider_event_id: 'wamid.poison', status: 'received' }]);
+  });
+});
+
 describe('outbound identity, dispatch and unknown outcomes', () => {
   it('one outbound per accepted respond, whatever the number of materializations', async () => {
     const { taskId } = await withPendingResponse();
