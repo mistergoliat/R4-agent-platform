@@ -46,6 +46,8 @@ import { isCheckoutLaneProfile, isQuoteLaneProfile, isSalesLaneProfile, salesCat
 import { assertF1CanaryWriteCeiling } from '../production/profile-v12.js';
 import { QUOTE_PARITY_REQUIRED_PROFILES, loadQuoteParityGuard } from '../capabilities/parity-guard.js';
 import { DESK_OPPORTUNITY_CAPABILITY_ID, loadDeskIngestConfig } from '../capabilities/desk-opportunity.js';
+import { OWNED_AND_SUGGESTED_CAPABILITY_ID } from '../capabilities/customer-owned-and-suggested.js';
+import { CustomerHistoryHttpClient, loadCustomerHistoryConfig } from '@r4-adapters/customer-history-http';
 import { SALES_PRODUCTION_PROCESSES, schedulerConfigurationStatus } from '../production/topology.js';
 import { flag, loadLocalEnv, option, print } from './common.js';
 import { VALIDATION_SCENARIOS, VALIDATION_SECRETS, validationIdentity, type ScenarioResult } from './production-validation.js';
@@ -191,6 +193,16 @@ function deskOf(production: ReturnType<typeof loadProductionConfig>) {
   return { deskIngest: loadDeskIngestConfig(process.env, { allowNetwork: production.config.allowNetwork }) };
 }
 
+/**
+ * (ADR-083) Customer Profile owned products and the opportunity engine, read only when the selected profile grants
+ * customer.owned_and_suggested. A service without its variables is left out (the capability answers that there is no
+ * history); a malformed one refuses the worker. Nothing is called here; the tokens are never logged.
+ */
+function customerHistoryOf(production: ReturnType<typeof loadProductionConfig>) {
+  if (!capabilityAvailability(workerProfile(production), OWNED_AND_SUGGESTED_CAPABILITY_ID).available) return {};
+  return { customerHistory: new CustomerHistoryHttpClient({ config: loadCustomerHistoryConfig(process.env, { allowNetwork: production.config.allowNetwork }), fetch: (url, init) => fetch(url, init) }) };
+}
+
 /** (ADR-081 N2) The notice address is recorded only while the web gateway sends the notice (R4_WEB_REPLY_NOTICE=on, the same flag). */
 function replyNoticesOf(pool: ReturnType<typeof createPool>): { replyNotices?: PostgresReplyNotices } {
   return process.env.R4_WEB_REPLY_NOTICE === 'on' ? { replyNotices: new PostgresReplyNotices(pool) } : {};
@@ -206,7 +218,7 @@ function composition() {
   const quotes = productionQuotes(production);
   // (ADR-078) A profile that reads only the signed store graph composes in the plan with a graph it never reads.
   const planGraph = SALES_NEXT_VERSION_PROFILES.has(profileLabel(workerProfile(production))) ? { storeGraph: { get: () => { throw new Error('plan only'); } } } : {};
-  return composeSalesProductionWorker({ pool: { query: () => Promise.reject(new Error('plan only')) } as never, store: noStore, storeKnowledge: planOnly, ...planGraph, production, modelProvider: { providerId: 'plan', invoke: () => Promise.reject(new Error('plan only')) }, logger: createLogger({ service: 'plan', level: 'silent' }), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production), ...deskOf(production), taskObservations });
+  return composeSalesProductionWorker({ pool: { query: () => Promise.reject(new Error('plan only')) } as never, store: noStore, storeKnowledge: planOnly, ...planGraph, production, modelProvider: { providerId: 'plan', invoke: () => Promise.reject(new Error('plan only')) }, logger: createLogger({ service: 'plan', level: 'silent' }), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env), ...autonomousLimits(production), ...customerOf(production), ...customerHistoryOf(production), ...checkoutOf(production), ...deskOf(production), taskObservations });
 }
 
 /** (ADR-046) A web worker reports what it reads to the store chat, through the same signed edge as its replies. */
@@ -408,7 +420,7 @@ async function worker(production: ReturnType<typeof loadProductionConfig>): Prom
   const storeGraph = isSalesWebProfile(workerProfile(production)) || readsStoreGraph(workerProfile(production)) ? (await SignedStoreGraph.load(signedStoreGraphRead(pool), logger))?.start() ?? null : null;
   // (ADR-058 G5b) Facts answered in R4 for products: part of each product sheet Pesín reads (WhatsApp and web).
   const productFacts = catalog ? (await ProductFactsSource.load(productFactsRead(pool), logger)).start() : null;
-  const composed = composeSalesProductionWorker({ pool, store: new PostgresProductionStore(pool), production, modelProvider: model.provider, logger, ...(storeGraph ? { storeGraph } : {}), ...(productFacts ? { productFacts } : {}), storeKnowledge: storeKnowledgeRead(pool), ...replyNoticesOf(pool), ...webProgressOf(production, pool), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production, logger), ...deskOf(production), taskObservations: new PostgresObservationStore(pool), quoteRecovery: loadQuoteRecovery(process.env) , catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env) });
+  const composed = composeSalesProductionWorker({ pool, store: new PostgresProductionStore(pool), production, modelProvider: model.provider, logger, ...(storeGraph ? { storeGraph } : {}), ...(productFacts ? { productFacts } : {}), storeKnowledge: storeKnowledgeRead(pool), ...replyNoticesOf(pool), ...webProgressOf(production, pool), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), ...autonomousLimits(production), ...customerOf(production), ...customerHistoryOf(production), ...checkoutOf(production, logger), ...deskOf(production), taskObservations: new PostgresObservationStore(pool), quoteRecovery: loadQuoteRecovery(process.env) , catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env) });
   await assertSalesProductionPrerequisites(workerProfile(production), pool);
   // (M3) What the operator needs to see from the logs: whether the quote-recovery source was composed, and the promotional-quotes switch.
   const features = { quoteRecovery: composed.bindings.contextSources?.some((s) => s.id === QUOTE_RECOVERY_SOURCE_ID) === true, storeKnowledge: composed.bindings.contextSources?.some((s) => s.id === STORE_KNOWLEDGE_SOURCE_ID) === true, promotionalQuotes: loadPromotionalQuotes(process.env), replyNotice: replyNoticesOf(pool).replyNotices !== undefined };

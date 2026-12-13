@@ -1,0 +1,21 @@
+{
+  "name": "@r4-adapters/customer-history-http",
+  "version": "0.0.0",
+  "private": true,
+  "description": "ADR-083 HTTP adapter behind customer.owned_and_suggested: Customer Profile owned-products by the conversation's verified phone, then the opportunity engine's opportunities by the returned customer reference (kept in memory, never returned or logged). Two read-only routes, bearer auth, no redirects, a deadline of at most 2.5 s each, allowlist projection, typed outcomes (an owner failure is never thrown). Transport only. Outside R4 Core.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@r4-adapters/domains": "*"
+  }
+}

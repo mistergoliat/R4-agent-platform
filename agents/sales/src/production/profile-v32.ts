@@ -28,7 +28,7 @@ export const SALES_QUOTE_LANE_V32_PROFILE_LABEL = 'sales-production@32';
  * exported file), add the signed higher model to product reads and record opportunities with desk.opportunity.record@3.
  * Strings, not imports: profile-web imports this pack's profiles.
  */
-export const SALES_NEXT_VERSION_PROFILES: ReadonlySet<string> = new Set([SALES_QUOTE_LANE_V32_PROFILE_LABEL, 'sales-web@27', 'sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33']);
+export const SALES_NEXT_VERSION_PROFILES: ReadonlySet<string> = new Set([SALES_QUOTE_LANE_V32_PROFILE_LABEL, 'sales-web@27', 'sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33', 'sales-production@33']);
 
 /** (ADR-078 D1) Whether a worker of this profile loads the signed store graph: it grants a read that uses it. */
 export function readsStoreGraph(profile: ProductionProfile): boolean {

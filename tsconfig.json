@@ -31,6 +31,7 @@
       "@r4-adapters/quote-http": ["./adapters/domains/quote/http/src/index.ts"],
       "@r4-adapters/checkout-http": ["./adapters/domains/checkout/http/src/index.ts"],
       "@r4-adapters/customer-http": ["./adapters/domains/customer/http/src/index.ts"],
+      "@r4-adapters/customer-history-http": ["./adapters/domains/customer-history/http/src/index.ts"],
       "@r4-adapters/identity-http": ["./adapters/domains/identity/http/src/index.ts"],
       "@r4-adapters/identity-verification": ["./adapters/domains/identity/verification/src/index.ts"],
       "@r4-adapters/openai-compatible": ["./adapters/models/openai-compatible/src/index.ts"],
@@ -46,5 +47,5 @@
       "@r4-graph/curator": ["./agents/graph-curator/src/index.ts"]
     }
   },
-  "include": ["packages/*/src", "apps/*/src", "adapters/domains/src", "adapters/domains/catalog/http/src", "adapters/domains/shipping/http/src", "adapters/domains/quote/http/src", "adapters/domains/checkout/http/src", "adapters/domains/customer/http/src", "adapters/domains/identity/http/src", "adapters/domains/identity/verification/src", "adapters/models/*/src", "adapters/channels/*/src", "adapters/connectors/*/src", "agents/sales/src", "agents/graph-curator/src", "tests", "vitest.config.ts", "eslint.config.js"]
+  "include": ["packages/*/src", "apps/*/src", "adapters/domains/src", "adapters/domains/catalog/http/src", "adapters/domains/shipping/http/src", "adapters/domains/quote/http/src", "adapters/domains/checkout/http/src", "adapters/domains/customer/http/src", "adapters/domains/customer-history/http/src", "adapters/domains/identity/http/src", "adapters/domains/identity/verification/src", "adapters/models/*/src", "adapters/channels/*/src", "adapters/connectors/*/src", "agents/sales/src", "agents/graph-curator/src", "tests", "vitest.config.ts", "eslint.config.js"]
 }

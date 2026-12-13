@@ -70,6 +70,9 @@
       "path": "../../adapters/domains/customer/http"
     },
     {
+      "path": "../../adapters/domains/customer-history/http"
+    },
+    {
       "path": "../../adapters/domains/identity/http"
     },
     {

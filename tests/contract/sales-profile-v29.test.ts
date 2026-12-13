@@ -112,7 +112,7 @@ describe('@29 lane gate and selection', () => {
   it('lane only, never a production profile; first in the cohort lanes, @28 its rollback', () => {
     expect(() => selectedSalesProductionProfile(env('sales-production@29').config)).toThrow(/not a Sales production profile/);
     expect(selectedSalesProductionProfile(env('sales-production@29').config, { lane: true })).toBe(SALES_PRODUCTION_PROFILE_V29);
-    expect(SALES_COHORT_LANE_PROFILES.slice(0, 5)).toEqual(['sales-production@32', 'sales-production@31', 'sales-production@30', 'sales-production@29', 'sales-production@28']);
+    expect(SALES_COHORT_LANE_PROFILES.slice(0, 6)).toEqual(['sales-production@33', 'sales-production@32', 'sales-production@31', 'sales-production@30', 'sales-production@29', 'sales-production@28']);
   });
 });
 
