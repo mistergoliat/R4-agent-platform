@@ -55,6 +55,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci --no-audit --no-fund
+      # one test runs an ops script that imports the built packages
+      - run: npm run build
       - run: npm run test:integration
 
   # Not blocking yet: four boundary tests fail on main (core-purity,
