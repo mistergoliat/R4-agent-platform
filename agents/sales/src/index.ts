@@ -27,6 +27,7 @@ export * from './capabilities/quote-v4.js';
 export * from './capabilities/quote-v5.js';
 export * from './capabilities/quote-email.js';
 export * from './capabilities/notice-address.js';
+export * from './capabilities/customer-store-orders.js';
 export * from './capabilities/desk-opportunity.js';
 export * from './capabilities/quote-document.js';
 export * from './capabilities/confirmation-grammar.js';
