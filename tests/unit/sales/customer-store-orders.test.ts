@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CapabilityRegistry } from '@r4/capability-runtime';
-import { assertProductionComposition, type ProductionProfile, type VerifiedAccount } from '@r4/live-ops';
+import { assertProductionComposition, type ProductionProfile, type ThreadEntry, type VerifiedAccount } from '@r4/live-ops';
 import {
   STORE_ORDERS_CAPABILITY_ID, STORE_ORDERS_CONTRACT_REF, STORE_ORDERS_DOMAIN, StoreOrdersHttpClient, StoreOrdersUnavailable, loadStoreOrdersConfig, storeOrdersCapability, storeOrdersOutput,
   type StoreOrder, type StoreOrdersFetch, type StoreOrdersOutcome,
@@ -17,13 +17,16 @@ const ORDER: StoreOrder = {
 };
 const context = { execution: { taskId: 'task-1', correlationId: 'c' }, attempt: 1, signal: new AbortController().signal } as never;
 type Binding = { channel: string; status: 'open' | 'closed'; account: VerifiedAccount | null } | null;
+const said = (kind: ThreadEntry['kind'], text: string, i: number): ThreadEntry => ({ cursor: `2026-12-11T14:5${i}:00.000Z|${i}`, at: '', kind, text, refs: {}, delivery: null });
+/** The customer asked, the agent showed the account and asked, the customer answered. */
+const ASKED: ThreadEntry[] = [said('contact', '¿Dónde está mi pedido?', 1), said('agent', 'Puedo revisar los pedidos de la cuenta an***@example.com. ¿Quieres? [[opciones: Sí | No]]', 2), said('contact', 'Sí', 3)];
 
-function harness(options: { binding?: Binding; orders?: () => Promise<readonly StoreOrder[]> } = {}) {
+function harness(options: { binding?: Binding; orders?: () => Promise<readonly StoreOrder[]>; thread?: ThreadEntry[] } = {}) {
   const calls: string[] = [];
   const outcomes: StoreOrdersOutcome[] = [];
   const binding: Binding = options.binding === undefined ? { channel: 'web', status: 'open', account: ACCOUNT } : options.binding;
   const cap = storeOrdersCapability({
-    bindings: { verifiedAccountByTask: (taskId) => Promise.resolve(taskId === 'task-1' ? binding : null) },
+    bindings: { verifiedAccountByTask: (taskId) => Promise.resolve(taskId === 'task-1' ? binding : null), thread: () => Promise.resolve(options.thread ?? ASKED) },
     channel: 'web',
     orders: { issuer: ISSUER, recentOrders: (ref) => (calls.push(ref), (options.orders ?? (() => Promise.resolve([ORDER])))()) },
     now: () => NOW,
@@ -45,6 +48,24 @@ describe('customer.store_orders@1', () => {
     expect(await h.run(true)).toEqual({ session: 'active', account: 'an***@example.com', orders: [ORDER] });
     expect(h.calls).toEqual(['4711']);
     expect(h.outcomes).toMatchObject([{ outcome: 'orders', reason: null, orders: 1 }]);
+  });
+
+  it('confirmed=true reads only after the agent showed this account and the customer answered; otherwise only the account', async () => {
+    const notAsked: [string, ThreadEntry[]][] = [
+      ['no reply yet', [said('contact', '¿Dónde está mi pedido?', 1)]],
+      ['asked something else', [said('contact', 'Mi pedido no ha llegado', 1), said('agent', '¿Cuándo lo compraste?', 2), said('contact', 'Sí', 3)]],
+      ['shown but not answered (same turn)', [said('contact', '¿Dónde está mi pedido?', 1), said('agent', 'Cuenta an***@example.com. ¿La reviso?', 2)]],
+      ['shown in an older reply only', [...ASKED, said('agent', 'Tu pedido figura como Embalando.', 4), said('contact', '¿Y el otro?', 5)]],
+      ['another account shown', [said('contact', '¿Mi pedido?', 1), said('agent', 'Cuenta zz***@example.com. ¿La reviso?', 2), said('contact', 'Sí', 3)]],
+    ];
+    for (const [why, thread] of notAsked) {
+      const h = harness({ thread });
+      expect(await h.run(true), why).toEqual({ session: 'active', account: 'an***@example.com' });
+      expect(h.calls, why).toEqual([]);
+      expect(h.outcomes, why).toMatchObject([{ outcome: 'account', reason: 'not_asked' }]);
+    }
+    const markdown = [said('contact', '¿Mi pedido?', 1), said('agent', 'Puedo revisar la cuenta **an\\*\\*\\*@example.com**. ¿Quieres?', 2), said('contact', 'dale', 3)];
+    expect(await harness({ thread: markdown }).run(true)).toMatchObject({ orders: [ORDER] });
   });
 
   it('an order sent by an external carrier reaches the model without a state (the store never closes them)', async () => {
@@ -91,7 +112,7 @@ describe('customer.store_orders@1', () => {
   });
 
   it('takes no identity input and registers (its JSON schemas build); the description names no personal data source', () => {
-    const registration = storeOrdersCapability({ bindings: { verifiedAccountByTask: () => Promise.resolve(null) }, channel: 'web', orders: { issuer: ISSUER, recentOrders: () => Promise.resolve([]) } });
+    const registration = storeOrdersCapability({ bindings: { verifiedAccountByTask: () => Promise.resolve(null), thread: () => Promise.resolve([]) }, channel: 'web', orders: { issuer: ISSUER, recentOrders: () => Promise.resolve([]) } });
     expect(registration.input.safeParse({ confirmed: true }).success).toBe(true);
     expect(registration.input.safeParse({ confirmed: true, email: 'ana@example.com' }).success).toBe(false);
     expect(registration.input.safeParse({ confirmed: true, customerId: '4711' }).success).toBe(false);
