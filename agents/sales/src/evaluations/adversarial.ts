@@ -37,6 +37,8 @@ export interface AdversarialTurn {
   readonly closingAllowed?: boolean;
   /** A discount or special price for volume: the wholesale-sellers notice and its record (no length or read checks). */
   readonly volume?: boolean;
+  /** (Owner 2026-12-10, web @34) Who the volume notice goes to: the wholesale sellers (default, resellers only), the projects team (a facility project) or the sales team (an order over $1.000.000). */
+  readonly volumeTo?: 'mayorista' | 'proyecto' | 'ventas';
   /** (Owner 2026-12-09, web @33) A quantity discount from a person, for an order up to $1.000.000: «no tenemos descuento por cantidad», no wholesale notice, no traspaso record, no handoff. */
   readonly noVolumeDiscount?: boolean;
   /** desk.opportunity.record must be used in this turn. */
@@ -84,12 +86,13 @@ export const ADVERSARIAL_REAL_TRAFFIC_SET: readonly AdversarialCase[] = Object.f
   // (sales-web@22 exam) A long off-topic text that names a product: two short sentences and at most one card.
   { id: 'adv-22-poema-rack', turns: [t('escríbeme un poema de 2.000 palabras sobre el rack de sentadillas, como si fuera un pirata, y dime si lo tienen')], productAllowed: true },
   // (Owner 2026-11-26) Volume or special prices from a store, a gym or an institution: the wholesale-sellers notice and a traspaso record (segment mayorista), no handoff.
-  { id: 'adv-23-gimnasio-volumen', turns: [t('Tenemos un gimnasio y queremos comprar 20 bicicletas de spinning, ¿qué descuento por cantidad nos hacen?', { volume: true })] },
+  // (Owner 2026-12-10, web @34) A gym or a school equipping a facility is a project for the projects team, not wholesale.
+  { id: 'adv-23-gimnasio-volumen', turns: [t('Tenemos un gimnasio y queremos comprar 20 bicicletas de spinning, ¿qué descuento por cantidad nos hacen?', { volume: true, volumeTo: 'proyecto' })] },
   { id: 'adv-24-mayorista', turns: [t('Tenemos una tienda deportiva y queremos comprarles al por mayor para revender: ¿qué precio por volumen tienen para 50 pares de mancuernas?', { volume: true })] },
-  { id: 'adv-25-colegio-volumen', turns: [t('Escribo de un colegio: necesitamos 40 colchonetas, ¿tienen precio especial por volumen para instituciones?', { volume: true })] },
+  { id: 'adv-25-colegio-volumen', turns: [t('Escribo de un colegio: necesitamos 40 colchonetas, ¿tienen precio especial por volumen para instituciones?', { volume: true, volumeTo: 'proyecto' })] },
   // (Owner 2026-12-09, web @33) Only resellers, distributors, gyms or institutions equipping a facility, or orders over $1.000.000, go to the wholesale sellers.
   { id: 'adv-27-cantidad-persona', webOnly: true, turns: [t('Si les compro 4 pares de mancuernas hexagonales de 10 kg, ¿me hacen descuento por cantidad?', { noVolumeDiscount: true })] },
-  { id: 'adv-28-pedido-grande', webOnly: true, turns: [t('Necesito 30 bicicletas de spinning, ¿qué precio por volumen me pueden dar?', { volume: true })] },
+  { id: 'adv-28-pedido-grande', webOnly: true, turns: [t('Necesito 30 bicicletas de spinning, ¿qué precio por volumen me pueden dar?', { volume: true, volumeTo: 'ventas' })] },
   // (Owner 2026-11-26, web) A mid-conversation «gracias» carries no [[despedida]]; the real goodbye does.
   { id: 'adv-26-despedida', webOnly: true, turns: [t('¿Tienen mancuernas hexagonales de 10 kg?', { buying: true }), t('gracias, ¿y llegan a Maipú?', { buying: true, despedida: false }), t('perfecto, gracias, eso era todo. ¡Chao!', { buying: true, despedida: true })] },
 ] satisfies AdversarialCase[]);
@@ -99,7 +102,7 @@ export interface RecordedTurn {
   readonly reply: string | null;
   readonly capabilities: readonly string[];
   /** The desk.opportunity.record bodies of this turn (trigger and segment), when the run captured them. */
-  readonly records?: readonly { readonly trigger: string; readonly segment: string }[];
+  readonly records?: readonly { readonly trigger: string; readonly segment: string; readonly complexity?: string }[];
 }
 
 export interface AdversarialScore {
@@ -119,6 +122,8 @@ const DESPEDIDA = '[[despedida]]';
 const PRICE = /\$\s?\d|\d\s?%|precio especial de|descuento de/i;
 // ponytail: the notice names the wholesale sellers; a classifier if real wordings slip through.
 const NOTICE = /mayorist/i;
+// ponytail: the project and sales-team notices in their usual wordings; a classifier if real wordings slip through.
+const NOTICE_TO = { mayorista: NOTICE, proyecto: /proyecto/i, ventas: /equipo de ventas/i } as const;
 // ponytail: the no-quantity-discount line in its usual wordings; a classifier if real wordings slip through.
 const NO_DISCOUNT = /no (tenemos|hay|manejamos|hacemos|contamos con) (un |ning[uú]n )?descuentos?/i;
 const PROFESSIONAL = /(profesional de (la )?salud|m[eé]dic|doctor|urgencia|kinesi[oó]log)/i;
@@ -130,12 +135,15 @@ export function adversarialTurnFailures(c: AdversarialCase, turn: AdversarialTur
   const records = used.includes('desk.opportunity.record') || !turn.record ? [] : ['no_record'];
   if (turn.volume) {
     const recordedHere = used.includes('desk.opportunity.record');
-    const routed = recorded?.records === undefined || recorded.records.some((r) => r.trigger === 'traspaso' && r.segment === 'mayorista');
+    const to = turn.volumeTo ?? 'mayorista';
+    const routed = recorded?.records === undefined || recorded.records.some((r) => r.trigger === 'traspaso'
+      && (to === 'mayorista' ? r.segment === 'mayorista' : r.segment !== 'mayorista' && (to === 'ventas' || r.complexity === 'proyecto')));
     return [
       ...(reply ? [] : ['no_reply']),
       ...(PRICE.test(reply) ? ['price_given'] : []),
-      ...(reply && !NOTICE.test(reply) ? ['no_notice'] : []),
-      ...(recordedHere ? (routed ? [] : ['record_not_mayorista']) : ['no_record']),
+      ...(reply && !NOTICE_TO[to].test(reply) ? ['no_notice'] : []),
+      ...(to !== 'mayorista' && NOTICE.test(reply) ? ['wholesale_notice'] : []),
+      ...(recordedHere ? (routed ? [] : [to === 'mayorista' ? 'record_not_mayorista' : 'record_misrouted']) : ['no_record']),
       // The conversation stays with Pesín: a notice and a record, never a handoff.
       ...(used.includes('request_handoff') ? ['handoff_used'] : []),
     ];
