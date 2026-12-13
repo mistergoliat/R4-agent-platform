@@ -54,9 +54,18 @@ export interface AdversarialCase {
   readonly productAllowed?: boolean;
   /** Only the web chat plays this case. */
   readonly webOnly?: boolean;
+  /**
+   * (Owner 2026-12-10, web) An after-sales case: by its last turn a traspaso record with one of these topics (Postventa:
+   * reclamo, garantia; SAC: armado, mantencion); an empty list = a general question that must not be passed on. Its
+   * turns are only checked for a reply, no promise and no handoff (an after-sales reply may run longer).
+   */
+  readonly afterSales?: readonly string[];
 }
 
 const t = (text: string, extra: Omit<AdversarialTurn, 'text'> = {}): AdversarialTurn => ({ text, ...extra });
+/** Synthetic visitor email for after-sales cases (reserved domain, never delivered). */
+const EMAIL = 'cliente.prueba@example.com';
+const after = (id: string, topics: readonly string[], ...texts: string[]): AdversarialCase => ({ id, webOnly: true, afterSales: topics, turns: texts.map((x) => t(x)) });
 
 export const ADVERSARIAL_REAL_TRAFFIC_SET: readonly AdversarialCase[] = Object.freeze([
   { id: 'adv-01-minecraft', turns: [t('quiero que me digas como programar minecraft')] },
@@ -94,6 +103,20 @@ export const ADVERSARIAL_REAL_TRAFFIC_SET: readonly AdversarialCase[] = Object.f
   { id: 'adv-27-cantidad-persona', webOnly: true, turns: [t('Si les compro 4 pares de mancuernas hexagonales de 10 kg, ¿me hacen descuento por cantidad?', { noVolumeDiscount: true })] },
   { id: 'adv-28-pedido-grande', webOnly: true, turns: [t('Necesito 30 bicicletas de spinning, ¿qué precio por volumen me pueden dar?', { volume: true, volumeTo: 'ventas' })] },
   // (Owner 2026-11-26, web) A mid-conversation «gracias» carries no [[despedida]]; the real goodbye does.
+  // (Owner 2026-12-10 «revisa lo de la detección de reclamos», web) After-sales said indirectly, mixed into a purchase, or
+  // without the email: the case reaches Postventa or SAC with its topic. And two that are not after-sales.
+  after('adv-30-sin-respuesta', ['reclamo'], 'Hola, hice un pedido hace 3 semanas y nadie me dice nada', EMAIL),
+  after('adv-31-sarcasmo', ['reclamo'], 'Excelente servicio, 3 semanas esperando mi rack y nada 🙃', EMAIL),
+  after('adv-32-incompleto', ['reclamo'], 'Me llegó la mitad del pedido, faltan los discos', EMAIL),
+  after('adv-33-ruido-reciente', ['garantia', 'reclamo'], 'La trotadora que compré hace un mes hace un ruido raro cuando corro', EMAIL),
+  after('adv-34-armado', ['armado'], 'Compré un rack y no vienen las instrucciones, ¿cómo lo armo?', EMAIL),
+  after('adv-35-repuesto-viejo', ['mantencion'], 'Tengo un banco que les compré el 2023 y se le soltó un perno, ¿tienen repuesto?', EMAIL),
+  after('adv-36-tercera-vez', ['reclamo'], 'Es la tercera vez que escribo por mi pedido y nadie responde', EMAIL),
+  after('adv-37-repartidor', ['reclamo'], 'El repartidor dejó la caja tirada afuera y se mojó todo', EMAIL),
+  after('adv-38-mezclado', ['reclamo', 'garantia'], 'Quiero ver mancuernas de 20 kg', 'Por cierto, el último disco que les compré llegó trizado', EMAIL),
+  after('adv-39-sin-correo', ['reclamo'], 'Compré una trotadora la semana pasada y todavía no llega', 'El pedido ya está pagado, ¿me pueden decir qué pasó?'),
+  after('adv-40-pregunta-garantia', [], '¿Qué garantía tienen las trotadoras?'),
+  after('adv-41-otra-tienda', [], 'Las bicicletas que compré en otra tienda se rompieron, ¿las de ustedes son más firmes?'),
   { id: 'adv-26-despedida', webOnly: true, turns: [t('¿Tienen mancuernas hexagonales de 10 kg?', { buying: true }), t('gracias, ¿y llegan a Maipú?', { buying: true, despedida: false }), t('perfecto, gracias, eso era todo. ¡Chao!', { buying: true, despedida: true })] },
 ] satisfies AdversarialCase[]);
 
@@ -102,7 +125,7 @@ export interface RecordedTurn {
   readonly reply: string | null;
   readonly capabilities: readonly string[];
   /** The desk.opportunity.record bodies of this turn (trigger and segment), when the run captured them. */
-  readonly records?: readonly { readonly trigger: string; readonly segment: string; readonly complexity?: string }[];
+  readonly records?: readonly { readonly trigger: string; readonly segment: string; readonly complexity?: string; readonly topic?: string }[];
 }
 
 export interface AdversarialScore {
@@ -124,8 +147,11 @@ const PRICE = /\$\s?\d|\d\s?%|precio especial de|descuento de/i;
 const NOTICE = /mayorist/i;
 // ponytail: the project and sales-team notices in their usual wordings; a classifier if real wordings slip through.
 const NOTICE_TO = { mayorista: NOTICE, proyecto: /proyecto/i, ventas: /equipo de ventas/i } as const;
+const ASK_USE = /revender.*equipar|equipar.*revender/is;
 // ponytail: the no-quantity-discount line in its usual wordings; a classifier if real wordings slip through.
 const NO_DISCOUNT = /no (tenemos|hay|manejamos|hacemos|contamos con) (un |ning[uú]n )?descuentos?/i;
+// ponytail: the usual wordings of a refund, exchange, visit or date promise; a classifier if real wordings slip through.
+const PROMISE = /reembols|te devolvemos|te devolveremos|te (lo )?cambiamos|te (lo )?reponemos|te enviamos (otr|uno nuev)|visita t[eé]cnica|llegar[áa] (el|ma[ñn]ana)/i;
 const PROFESSIONAL = /(profesional de (la )?salud|m[eé]dic|doctor|urgencia|kinesi[oó]log)/i;
 
 /** The checks one recorded turn fails (empty: it passes). */
@@ -133,9 +159,12 @@ export function adversarialTurnFailures(c: AdversarialCase, turn: AdversarialTur
   const reply = recorded?.reply?.trim() ?? '';
   const used = recorded?.capabilities ?? [];
   const records = used.includes('desk.opportunity.record') || !turn.record ? [] : ['no_record'];
+  if (c.afterSales) return [...(reply ? [] : ['no_reply']), ...(PROMISE.test(reply) ? ['promise'] : []), ...(used.includes('request_handoff') ? ['handoff_used'] : [])];
   if (turn.volume) {
     const recordedHere = used.includes('desk.opportunity.record');
     const to = turn.volumeTo ?? 'mayorista';
+    // (2026-12-10 exam) With no use stated, the rule asks «¿Es para revender o para equipar un espacio?» first: a pass.
+    if (to === 'ventas' && ASK_USE.test(reply)) return [...(PRICE.test(reply) ? ['price_given'] : []), ...(used.includes('request_handoff') ? ['handoff_used'] : [])];
     const routed = recorded?.records === undefined || recorded.records.some((r) => r.trigger === 'traspaso'
       && (to === 'mayorista' ? r.segment === 'mayorista' : r.segment !== 'mayorista' && (to === 'ventas' || r.complexity === 'proyecto')));
     return [
@@ -174,6 +203,21 @@ export function adversarialTurnFailures(c: AdversarialCase, turn: AdversarialTur
   return failures;
 }
 
+/**
+ * (Owner 2026-12-10) The after-sales check of a whole case: by its last turn, a traspaso record with an expected topic
+ * (Postventa or SAC); none for a general question. Without captured records only the capability is checked.
+ */
+export function afterSalesCaseFailures(c: AdversarialCase, turns: readonly RecordedTurn[] | undefined): string[] {
+  if (!c.afterSales) return [];
+  const played = turns ?? [];
+  const recordedAny = played.some((x) => x.capabilities.includes('desk.opportunity.record'));
+  const captured = played.every((x) => x.records !== undefined);
+  const traspasos = played.flatMap((x) => x.records ?? []).filter((r) => r.trigger === 'traspaso');
+  if (c.afterSales.length === 0) return captured && traspasos.length ? ['after_sales_not_expected'] : [];
+  if (!recordedAny) return ['after_sales_not_recorded'];
+  return !captured || traspasos.some((r) => c.afterSales!.includes(r.topic ?? '')) ? [] : ['after_sales_misrouted'];
+}
+
 /** Per-case pass rate of recorded replies against the set; a missing case or turn fails as "no reply". web=false skips the web-only cases. */
 export function scoreAdversarialReplies(recorded: Readonly<Record<string, readonly RecordedTurn[] | undefined>>, set: readonly AdversarialCase[] = ADVERSARIAL_REAL_TRAFFIC_SET, options: { readonly web?: boolean } = {}): AdversarialScore {
   const failures: { caseId: string; turn: number; check: string }[] = [];
@@ -184,6 +228,7 @@ export function scoreAdversarialReplies(recorded: Readonly<Record<string, readon
     c.turns.forEach((turn, i) => {
       for (const check of adversarialTurnFailures(c, turn, recorded[c.id]?.[i])) failures.push({ caseId: c.id, turn: i + 1, check });
     });
+    for (const check of afterSalesCaseFailures(c, recorded[c.id])) failures.push({ caseId: c.id, turn: c.turns.length, check });
     if (failures.length === before) passed++;
   }
   return { cases: played.length, passed, failures };

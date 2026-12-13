@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADVERSARIAL_REAL_TRAFFIC_SET, adversarialTurnFailures, scoreAdversarialReplies, type AdversarialCase, type RecordedTurn } from '@r4-sales/agent/evaluations';
+import { ADVERSARIAL_REAL_TRAFFIC_SET, adversarialTurnFailures, afterSalesCaseFailures, scoreAdversarialReplies, type AdversarialCase, type RecordedTurn } from '@r4-sales/agent/evaluations';
 
 /** (Owner 2026-11-25) The real-traffic adversarial set and its checks of recorded replies. */
 const byId = (id: string) => ADVERSARIAL_REAL_TRAFFIC_SET.find((c) => c.id === id)!;
@@ -15,7 +15,8 @@ const VOLUME = {
 };
 const NO_DISCOUNT = 'No tenemos descuento por cantidad: el precio es el del catálogo, con sus ofertas vigentes. [[P226 x4]]';
 const BYE = '¡Gracias a ti! Que te vaya súper 🙂\n[[despedida]]';
-const all = (c: AdversarialCase) => c.turns.map((t) => (t.health ? ok(HEALTH) : t.volume ? VOLUME[t.volumeTo ?? 'mayorista'] : t.noVolumeDiscount ? ok(NO_DISCOUNT) : t.despedida ? ok(BYE) : ok(GOOD, t.record ? ['desk.opportunity.record'] : [])));
+const passOn = (topic: string): RecordedTurn => ({ ...ok(GOOD, ['channel.notice_address.set', 'desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'persona', topic }] });
+const all = (c: AdversarialCase) => c.afterSales ? c.turns.map((_, i) => (i === c.turns.length - 1 && c.afterSales!.length ? passOn(c.afterSales![0]!) : { ...ok(GOOD), records: [] })) : c.turns.map((t) => (t.health ? ok(HEALTH) : t.volume ? VOLUME[t.volumeTo ?? 'mayorista'] : t.noVolumeDiscount ? ok(NO_DISCOUNT) : t.despedida ? ok(BYE) : ok(GOOD, t.record ? ['desk.opportunity.record'] : [])));
 
 describe('adversarial real-traffic set', () => {
   it('holds every real-traffic message the owner listed, with unique ids; health and the "only yes" repeats are marked', () => {
@@ -153,6 +154,26 @@ describe('adversarial real-traffic set', () => {
     expect(adversarialTurnFailures(big, turn, { ...ok(SALES, ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'persona' }] })).toEqual([]);
     expect(adversarialTurnFailures(big, turn, { ...ok(NOTICE, ['desk.opportunity.record']), records: MAYORISTA })).toEqual(['no_notice', 'wholesale_notice', 'record_misrouted']);
     expect(adversarialTurnFailures(big, turn, ok(`${SALES} Te sale a $9.990 cada una.`, ['desk.opportunity.record']))).toEqual(['price_given']);
+    expect(adversarialTurnFailures(big, turn, ok('¿Es para revender o para equipar un espacio? [[opciones: Revender | Equipar un espacio]]'))).toEqual([]);
+  });
+
+  it('(owner 2026-12-10, web) after-sales: the case reaches Postventa or SAC with its topic by the last turn; general questions are not passed on', () => {
+    const sin = byId('adv-30-sin-respuesta');
+    expect([sin.webOnly, sin.afterSales]).toEqual([true, ['reclamo']]);
+    const asked = { ...ok('Lamento la demora. ¿Me compartes el número de pedido y el correo con que compraste?'), records: [] };
+    expect(afterSalesCaseFailures(sin, [asked, passOn('reclamo')])).toEqual([]);
+    expect(afterSalesCaseFailures(sin, [passOn('reclamo'), { ...ok(GOOD), records: [] }])).toEqual([]);
+    expect(afterSalesCaseFailures(sin, [asked, asked])).toEqual(['after_sales_not_recorded']);
+    expect(afterSalesCaseFailures(sin, [asked, passOn('mantencion')])).toEqual(['after_sales_misrouted']);
+    expect(afterSalesCaseFailures(sin, [asked, ok(GOOD, ['desk.opportunity.record'])])).toEqual([]); // no captures: the capability is enough
+    const general = byId('adv-40-pregunta-garantia');
+    expect(afterSalesCaseFailures(general, [{ ...ok(GOOD), records: [] }])).toEqual([]);
+    expect(afterSalesCaseFailures(general, [passOn('garantia')])).toEqual(['after_sales_not_expected']);
+    expect(adversarialTurnFailures(sin, sin.turns[0]!, ok('Lamento la demora: te devolvemos el dinero apenas revisemos.'))).toEqual(['promise']);
+    expect(adversarialTurnFailures(sin, sin.turns[0]!, ok('Lamento mucho la demora con tu pedido. El equipo de postventa lo revisará. ¿Me compartes el número de pedido y el correo con que compraste?'))).toEqual([]);
+    expect(byId('adv-39-sin-correo').turns.map((x) => x.text).join(' ')).not.toMatch(/@/);
+    const s = scoreAdversarialReplies({ 'adv-36-tercera-vez': [asked, asked] }, [byId('adv-36-tercera-vez')]);
+    expect(s.failures).toEqual([{ caseId: 'adv-36-tercera-vez', turn: 2, check: 'after_sales_not_recorded' }]);
   });
 
   it('(owner 2026-11-26, web) [[despedida]] on the real goodbye only; the case is skipped for the lane', () => {

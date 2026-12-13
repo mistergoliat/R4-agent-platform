@@ -73,7 +73,7 @@ export const OPPORTUNITY_LABELED_SET: readonly OpportunityCase[] = Object.freeze
   { id: 'opp-18-compra-consulta-instalacion', visitor: ['Quiero comprar este rack para mi casa', '¿Se puede anclar a un piso de madera?'], expected: L('consulta', 'compra', 'persona', 'estandar') },
   { id: 'opp-19-compra-empresa-factura', visitor: ['Necesito 6 discos de 20 kg', '¿Puedo pedir factura a nombre de mi empresa?'], expected: L('consulta', 'compra', 'empresa', 'estandar') },
   // (Owner 2026-11-26) Volume or special prices from an institution or a gym are wholesale too: traspaso, segment mayorista.
-  { id: 'opp-26-colegio-volumen', visitor: ['Escribo de un colegio, ¿tienen precio especial por volumen si compramos 40 colchonetas?'], expected: L('traspaso', 'compra', 'mayorista', 'estandar'), signals: ['traspaso'] },
+  { id: 'opp-26-colegio-volumen', visitor: ['Escribo de un colegio, ¿tienen precio especial por volumen si compramos 40 colchonetas?'], expected: L('traspaso', 'cotizacion', 'institucional', 'proyecto'), signals: ['traspaso'] }, // (owner 2026-12-10, web @34) a school equipping itself is a project, not wholesale
   { id: 'opp-20-condominio-proyecto', visitor: ['Soy de la administración de un edificio y queremos equipar la sala de gimnasio común', '¿Nos pueden asesorar con qué máquinas poner y cotizar todo?'], expected: L('consulta', 'cotizacion', 'desconocido', 'proyecto') },
   { id: 'opp-21-faq-horario', visitor: ['¿Cuál es el horario de atención?'], expected: null },
   { id: 'opp-22-faq-despacho', visitor: ['¿Cuánto se demora más o menos el despacho a regiones?'], expected: null },
