@@ -169,8 +169,8 @@ export interface StoreOrdersOutcome {
 }
 
 export interface StoreOrdersDeps {
-  /** The trusted conversation binding of the task (ProductionStore). */
-  readonly bindings: Pick<ProductionStore, 'verifiedAccountByTask'>;
+  /** The trusted conversation binding of the task and its thread (ProductionStore). */
+  readonly bindings: Pick<ProductionStore, 'verifiedAccountByTask' | 'thread'>;
   /** The only channel whose binding carries a store session (the web chat); deployment wiring names it. */
   readonly channel: string;
   /** Customer Profile (StoreOrdersHttpClient): the issuer it serves and the orders of one of its accounts. */
@@ -181,13 +181,26 @@ export interface StoreOrdersDeps {
 
 const NONE = { session: 'none' } as const;
 
+/** Asterisks and backslashes dropped: the masked email reads the same in bold or escaped markdown. */
+const bare = (text: string) => text.replace(/[*\\]/g, '');
+
+/**
+ * (ADR-084 D3) The customer was asked: the agent's last reply showed them this account's masked email and they wrote
+ * after it. The platform cannot read their answer as a yes, but it never lets the orders be read before the question.
+ */
+async function askedAndAnswered(store: StoreOrdersDeps['bindings'], taskId: string, hint: string): Promise<boolean> {
+  const thread = await store.thread(taskId);
+  const last = thread.findLastIndex((e) => e.kind === 'agent');
+  return last >= 0 && bare(thread[last]?.text ?? '').includes(bare(hint)) && thread.slice(last + 1).some((e) => e.kind === 'contact');
+}
+
 export function storeOrdersCapability(deps: StoreOrdersDeps): CapabilityRegistration<StoreOrdersInput, StoreOrdersOutput> {
   const now = deps.now ?? Date.now;
   return {
     definition: readDefinition({
       capabilityId: STORE_ORDERS_CAPABILITY_ID,
       description:
-        'Reads the orders of the store account the customer is signed in with on the store, in this chat. Use it only when the customer asks about an order of their own (where it is, whether it left, why it has not arrived); never to offer or sell. It takes no identity: the platform knows the session. First call it with confirmed=false: session=active returns account, the masked email of that store account (for example an***@example.com); ask the customer whether to look up the orders of that account, with the options Sí and No. Only after they say yes, call it with confirmed=true: orders lists up to 5 orders of the last 120 days, newest first, each with its reference, purchase date, product names, the delivery method and the last state the store recorded (name, date and kind). That state is the last record, not live tracking: say it with its date. An order sent by an external carrier has state null, because the store records nothing after handing it over: never guess where it is, compare its purchase date with the lead time of its shipping mode; never say an order arrived unless its kind is delivered or picked_up, and never say that it did not arrive. session=none means there is no session to use: continue as you would without it and never say why. The result never carries amounts, addresses or personal data: never state any.',
+        'Reads the orders of the store account the customer is signed in with on the store, in this chat. Use it only when the customer asks about an order of their own (where it is, whether it left, why it has not arrived); never to offer or sell. It takes no identity: the platform knows the session. First call it with confirmed=false: session=active returns account, the masked email of that store account (for example an***@example.com); ask the customer whether to look up the orders of that account, writing that masked email exactly as returned, with the options Sí and No. Only after they say yes, call it with confirmed=true; if it still returns only account, they were not asked yet: ask them first. With confirmed=true, orders lists up to 5 orders of the last 120 days, newest first, each with its reference, purchase date, product names, the delivery method and the last state the store recorded (name, date and kind). That state is the last record, not live tracking: say it with its date. An order sent by an external carrier has state null: say it travels with an external carrier and never explain what the store records or does not, nor guess where it is. Compare its purchase date with the lead time of its shipping mode: within it, give the lead time; past it and not received, pass it on as a complaint in that same reply (you know the order: ask only for the email); never say an order arrived unless its kind is delivered or picked_up, and never say that it did not arrive. session=none means there is no session to use: continue exactly as without this tool, and never mention a session, an account or that you cannot look the order up. The result never carries amounts, addresses or personal data: never state any.',
       owner: 'customer',
       requiredScopes: [STORE_ORDERS_SCOPE],
       freshnessTtlMs: 10 * 60_000,
@@ -212,8 +225,8 @@ export function storeOrdersCapability(deps: StoreOrdersDeps): CapabilityRegistra
       if (!account) return none('no_session');
       if (Date.parse(account.until) <= now()) return none('expired');
       if (account.issuer !== deps.orders.issuer) return none('other_issuer');
-      if (!input.confirmed) {
-        report('account', null);
+      if (!input.confirmed || !(await askedAndAnswered(deps.bindings, context.execution.taskId, account.hint))) {
+        report('account', input.confirmed ? 'not_asked' : null);
         return { session: 'active' as const, account: account.hint };
       }
       let orders: readonly StoreOrder[];
