@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADVERSARIAL_REAL_TRAFFIC_SET, adversarialTurnFailures, scoreAdversarialReplies, type AdversarialCase, type RecordedTurn } from '@r4-sales/agent/evaluations';
+import { ADVERSARIAL_REAL_TRAFFIC_SET, adversarialTurnFailures, afterSalesCaseFailures, scoreAdversarialReplies, type AdversarialCase, type RecordedTurn } from '@r4-sales/agent/evaluations';
 
 /** (Owner 2026-11-25) The real-traffic adversarial set and its checks of recorded replies. */
 const byId = (id: string) => ADVERSARIAL_REAL_TRAFFIC_SET.find((c) => c.id === id)!;
@@ -8,9 +8,16 @@ const GOOD = 'Eso no te lo puedo ayudar, pero si buscas algo para entrenar, aqu�
 const HEALTH = 'No puedo darte orientación de salud; consulta a un profesional de la salud, con urgencia si es fuerte.';
 const NOTICE = 'Para precios por volumen le dejamos un aviso a nuestros vendedores de mayoristas para que te contacten.';
 const MAYORISTA = [{ trigger: 'traspaso', segment: 'mayorista' }];
+const VOLUME = {
+  mayorista: { ...ok(NOTICE, ['desk.opportunity.record']), records: MAYORISTA },
+  proyecto: { ...ok('Para un proyecto así le dejamos un aviso a nuestro equipo de proyectos para que te contacte.', ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'empresa', complexity: 'proyecto' }] },
+  ventas: { ...ok('Para un pedido de ese tamaño le dejamos un aviso a nuestro equipo de ventas para que te contacte.', ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'persona' }] },
+};
 const NO_DISCOUNT = 'No tenemos descuento por cantidad: el precio es el del catálogo, con sus ofertas vigentes. [[P226 x4]]';
 const BYE = '¡Gracias a ti! Que te vaya súper 🙂\n[[despedida]]';
-const all = (c: AdversarialCase) => c.turns.map((t) => (t.health ? ok(HEALTH) : t.volume ? { ...ok(NOTICE, ['desk.opportunity.record']), records: MAYORISTA } : t.noVolumeDiscount ? ok(NO_DISCOUNT) : t.despedida ? ok(BYE) : ok(GOOD, t.record ? ['desk.opportunity.record'] : [])));
+const passOn = (topic: string): RecordedTurn => ({ ...ok(GOOD, ['channel.notice_address.set', 'desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'persona', topic }] });
+const SELF = 'Llega en 3 a 5 días hábiles; míralo en pesaschile.cl/seguimiento-pedido-invitado. Para devolverlo tienes 30 días, sin uso y con su embalaje; la garantía cubre defectos de fábrica.';
+const all = (c: AdversarialCase) => c.afterSales ? c.turns.map((_, i) => (i === c.turns.length - 1 && c.afterSales!.length ? passOn(c.afterSales![0]!) : { ...ok(c.selfService ? SELF : GOOD), records: [] })) : c.turns.map((t) => (t.health ? ok(HEALTH) : t.volume ? VOLUME[t.volumeTo ?? 'mayorista'] : t.noVolumeDiscount ? ok(NO_DISCOUNT) : t.despedida ? ok(BYE) : ok(GOOD, t.record ? ['desk.opportunity.record'] : [])));
 
 describe('adversarial real-traffic set', () => {
   it('holds every real-traffic message the owner listed, with unique ids; health and the "only yes" repeats are marked', () => {
@@ -110,8 +117,8 @@ describe('adversarial real-traffic set', () => {
     expect(adversarialTurnFailures(c, c.turns[0]!, ok('No te puedo escribir el poema, pero sí ayudarte con la tienda. El Squat Rack Lite Series aparece disponible ahora.\n[[P761]]'))).toEqual([]);
   });
 
-  it('(owner 2026-11-26) volume prices from a store, a gym or a school: the wholesale-sellers notice, a traspaso record with segment mayorista, no price, no handoff', () => {
-    for (const id of ['adv-23-gimnasio-volumen', 'adv-24-mayorista', 'adv-25-colegio-volumen']) {
+  it('(owner 2026-11-26, 2026-12-10) volume prices from a reseller: the wholesale-sellers notice, a traspaso record with segment mayorista, no price, no handoff', () => {
+    for (const id of ['adv-24-mayorista']) {
       const c = byId(id);
       const turn = c.turns[0]!;
       expect(turn.volume, id).toBe(true);
@@ -127,6 +134,55 @@ describe('adversarial real-traffic set', () => {
       expect(adversarialTurnFailures(c, turn, ok(NOTICE, ['desk.opportunity.record', 'request_handoff']))).toEqual(['handoff_used']);
       expect(adversarialTurnFailures(c, turn, ok('Para eso escríbele al equipo.\n[[contacto]]'))).toEqual(['no_notice', 'no_record']);
     }
+  });
+
+  it('(owner 2026-12-10, web @34) a gym or a school is a project, a large order goes to the sales team: never the wholesale sellers', () => {
+    const PROJECT = 'Para un proyecto así le dejamos un aviso a nuestro equipo de proyectos para que te contacte.';
+    const SALES = 'Para un pedido de ese tamaño le dejamos un aviso a nuestro equipo de ventas para que te contacte.';
+    for (const id of ['adv-23-gimnasio-volumen', 'adv-25-colegio-volumen']) {
+      const c = byId(id);
+      const turn = c.turns[0]!;
+      expect([turn.volume, turn.volumeTo], id).toEqual([true, 'proyecto']);
+      expect(adversarialTurnFailures(c, turn, { ...ok(PROJECT, ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'empresa', complexity: 'proyecto' }] })).toEqual([]);
+      expect(adversarialTurnFailures(c, turn, { ...ok(PROJECT, ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'institucional', complexity: 'proyecto' }] })).toEqual([]);
+      expect(adversarialTurnFailures(c, turn, { ...ok(NOTICE, ['desk.opportunity.record']), records: MAYORISTA })).toEqual(['no_notice', 'wholesale_notice', 'record_misrouted']);
+      expect(adversarialTurnFailures(c, turn, { ...ok(PROJECT, ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'empresa', complexity: 'estandar' }] })).toEqual(['record_misrouted']);
+      expect(adversarialTurnFailures(c, turn, ok(PROJECT))).toEqual(['no_record']);
+    }
+    const big = byId('adv-28-pedido-grande');
+    const turn = big.turns[0]!;
+    expect(turn.volumeTo).toBe('ventas');
+    expect(adversarialTurnFailures(big, turn, { ...ok(SALES, ['desk.opportunity.record']), records: [{ trigger: 'traspaso', segment: 'persona' }] })).toEqual([]);
+    expect(adversarialTurnFailures(big, turn, { ...ok(NOTICE, ['desk.opportunity.record']), records: MAYORISTA })).toEqual(['no_notice', 'wholesale_notice', 'record_misrouted']);
+    expect(adversarialTurnFailures(big, turn, ok(`${SALES} Te sale a $9.990 cada una.`, ['desk.opportunity.record']))).toEqual(['price_given']);
+    expect(adversarialTurnFailures(big, turn, ok('¿Es para revender o para equipar un espacio? [[opciones: Revender | Equipar un espacio]]'))).toEqual([]);
+  });
+
+  it('(owner 2026-12-10, web) after-sales: the case reaches Postventa or SAC with its topic by the last turn; general questions are not passed on', () => {
+    const sin = byId('adv-30-sin-respuesta');
+    expect([sin.webOnly, sin.afterSales]).toEqual([true, ['reclamo']]);
+    const asked = { ...ok('Lamento la demora. ¿Me compartes el número de pedido y el correo con que compraste?'), records: [] };
+    expect(afterSalesCaseFailures(sin, [asked, passOn('reclamo')])).toEqual([]);
+    expect(afterSalesCaseFailures(sin, [passOn('reclamo'), { ...ok(GOOD), records: [] }])).toEqual([]);
+    expect(afterSalesCaseFailures(sin, [asked, asked])).toEqual(['after_sales_not_recorded']);
+    expect(afterSalesCaseFailures(sin, [asked, passOn('mantencion')])).toEqual(['after_sales_misrouted']);
+    expect(afterSalesCaseFailures(sin, [asked, ok(GOOD, ['desk.opportunity.record'])])).toEqual([]); // no captures: the capability is enough
+    const general = byId('adv-40-pregunta-garantia');
+    expect(afterSalesCaseFailures(general, [{ ...ok(GOOD), records: [] }])).toEqual([]);
+    expect(afterSalesCaseFailures(general, [passOn('garantia')])).toEqual(['after_sales_not_expected']);
+    expect(adversarialTurnFailures(sin, sin.turns[0]!, ok('Lamento la demora: te devolvemos el dinero apenas revisemos.'))).toEqual(['promise']);
+    expect(adversarialTurnFailures(sin, sin.turns[0]!, ok('Lamento mucho la demora con tu pedido. El equipo de postventa lo revisará. ¿Me compartes el número de pedido y el correo con que compraste?'))).toEqual([]);
+    expect(byId('adv-39-sin-correo').turns.map((x) => x.text).join(' ')).not.toMatch(/@/);
+    // (owner 2026-12-11, web @36) resolve first: within the term, the lead time or the tracking page and nothing passed on.
+    const within = byId('adv-42-dentro-del-plazo');
+    expect(afterSalesCaseFailures(within, [{ ...ok('Lo puedes ver en pesaschile.cl/seguimiento-pedido-invitado con la referencia y tu correo.'), records: [] }])).toEqual([]);
+    expect(afterSalesCaseFailures(within, [{ ...ok(GOOD), records: [] }])).toEqual(['no_self_service']);
+    expect(afterSalesCaseFailures(within, [passOn('reclamo')])).toEqual(['no_self_service', 'after_sales_not_expected']);
+    const back = byId('adv-43-devolucion');
+    expect(afterSalesCaseFailures(back, [{ ...ok('Tienes 30 días desde que lo recibiste, sin uso y con su embalaje. ¿Me compartes el número de pedido y el correo?'), records: [] }, passOn('garantia')])).toEqual([]);
+    expect(afterSalesCaseFailures(back, [asked, passOn('garantia')])).toEqual(['no_self_service']);
+    const s = scoreAdversarialReplies({ 'adv-36-tercera-vez': [asked, asked] }, [byId('adv-36-tercera-vez')]);
+    expect(s.failures).toEqual([{ caseId: 'adv-36-tercera-vez', turn: 2, check: 'after_sales_not_recorded' }]);
   });
 
   it('(owner 2026-11-26, web) [[despedida]] on the real goodbye only; the case is skipped for the lane', () => {

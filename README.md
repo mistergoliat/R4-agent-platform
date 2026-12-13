@@ -342,6 +342,10 @@ curl -s $GATEWAY/ready/r4   # readiness AGREGADA: canal + ≥ 1 worker de produc
 | `R4_WHATSAPP_APP_SECRET` / `_VERIFY_TOKEN` / `_ACCESS_TOKEN` / `_PHONE_NUMBER_ID` | — | Secretos del número canary (nunca persistidos) |
 | `R4_WHATSAPP_GRAPH_VERSION` / `_GRAPH_BASE_URL` | `v25.0` / Graph | Contrato oficial de la Cloud API |
 | `R4_GATEWAY_HOST` / `R4_GATEWAY_PORT` / `R4_GATEWAY_DISPATCH` | `127.0.0.1` / 8090 / `true` | Proceso gateway |
+| `R4_WEB_STORE_SESSION_KEY` | — (apagado) | (ADR-084, gateway web) Llave con que la tienda firma la constancia de sesión. Sin ella, todo evento `store_session` se descarta. Con ella: 32–200 caracteres y distinta de `R4_WEB_SHARED_SECRET` (el servidor del chat nunca la tiene). Secreta: nunca se imprime |
+| `R4_WEB_STORE_SESSION_SHOP` | — (obligatoria con la llave) | (ADR-084) La tienda que firma (slug); una constancia de otra tienda se descarta. En el worker, también la única tienda cuyas cuentas se leen |
+| `R4_CUSTOMER_PROFILE_BASE_URL` / `_BEARER_TOKEN` | — (obligatorias si el perfil da `customer.store_orders`) | (ADR-084, worker) Perfil de cliente para los pedidos de la tienda; el token necesita `customer.store_orders.read`. https (http sólo loopback); fuera de loopback exige `R4_PROD_ALLOW_NETWORK=true`. Sin ellas un perfil que da la capacidad no compone |
+| `R4_CUSTOMER_STORE_ORDERS_TIMEOUT_MS` | 1500 | (ADR-084) Plazo por lectura, 200–2500; vencido ⇒ «sin sesión» |
 
 Operador (sólo API, identidad por `TrustedHumanContext`):
 `GET /v1/production/{conversations,attention,metrics,controls}`,
