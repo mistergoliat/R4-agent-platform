@@ -16,7 +16,7 @@ import {
 import type { AgentRegistry } from '@r4/agent-registry';
 import type { TaskRuntime, TemporalRuntime } from '@r4/task-runtime';
 import type { ProductionOperator } from '@r4/live-ops';
-import { ARTIFACT_PROPOSAL_STATES, INCIDENT_SIGNATURE, type PostgresAgentDrafts, type PostgresArtifactFacts, type PostgresArtifacts, type PostgresConsoleReads, type PostgresContactLinks, type PostgresContactStore, type PostgresFeedback, type PostgresIncidents, type PostgresTranscripts, type PostgresInsights, type PostgresKnowledge } from '@r4/persistence-postgres';
+import { ARTIFACT_PROPOSAL_STATES, INCIDENT_SIGNATURE, type PostgresAgentDrafts, type PostgresArtifactFacts, type PostgresArtifacts, type PostgresConsoleReads, type PostgresContactLinks, type PostgresContactStore, type PostgresFeedback, type PostgresIncidents, type PostgresTranscripts, type PostgresInsights, type PostgresKnowledge, type ProfileOf } from '@r4/persistence-postgres';
 import { resolveCorrelationId, runWithCorrelation } from '@r4/observability';
 import type { ContactActivityRoute } from './contact-activity.js';
 import type { CustomerRefLookup } from './customer-ref.js';
@@ -62,6 +62,8 @@ export interface AppDependencies {
   readonly contactLinks?: PostgresContactLinks;
   /** (Ventas customer record) CP's customer reference of a conversation, never its key; absent = CP not configured. */
   readonly customerRef?: CustomerRefLookup;
+  /** (ADR-053) The same person across channels by CP, for the channel counts; absent = joined by links only. */
+  readonly profileOf?: ProfileOf;
   /** (ADR-069) Session (call) transcripts (read). */
   readonly transcripts?: PostgresTranscripts;
   /** (ADR-052) Releases, quality funnel, learning gaps and autonomy reads. */
@@ -421,7 +423,7 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
       app.get('/v1/contacts/channels', (request) =>
         inContext(request, async () => {
           reader(request);
-          return links.contactsByChannel(parse(z.strictObject({ days: z.coerce.number().int().min(1).max(31).default(30) }), request.query, 'query').days);
+          return links.contactsByChannel(parse(z.strictObject({ days: z.coerce.number().int().min(1).max(31).default(30) }), request.query, 'query').days, deps.profileOf);
         }),
       );
       app.get('/v1/tasks/:id/person', (request) =>

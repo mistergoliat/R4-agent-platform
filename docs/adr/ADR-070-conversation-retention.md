@@ -85,6 +85,8 @@
 | `contact_decisions` | `text`, `template` | texto de un seguimiento | `[borrado]`; `null` |
 | `contact_links` | `reason`, `revoke_reason` | motivo que escribió el equipo | `[borrado]` |
 | `channel_conversation_bindings` | `recipient_ref`, `redacted_at` | la dirección del contacto (teléfono, id de Meta, sesión web) | su SHA-256 en hex; momento de la anonimización |
+| `channel_conversation_bindings` | `notice_address`, `notice_address_at` | el correo que dejó el visitante web para el aviso de respuesta (ADR-081) | `null`; `null` |
+| `reply_notices` | `address` | el mismo correo, en cada aviso enviado | `[borrado]` |
 | `session_transcripts` | la fila completa | transcripción de una llamada | **se borra** (ya era borrable, ADR-069 D4) |
 | `sales.workspaces` | `state` | hechos que dijo el cliente, despacho | marcador + `items` |
 | `sales.workspace_transitions` | `operations`, `changes`, `result` | las mismas palabras, operación por operación | `[]`; `[]`; marcador |
@@ -133,6 +135,7 @@
   1. primero `dry_run`, y el owner mira las cuentas;
   2. después `on`, canal por canal si conviene.
 - **Auditoría:** una línea de log por lote (`retention.batch`) con el modo, la cantidad de conversaciones y las filas por tabla. Nunca lleva texto. Queda además `redacted_at` en cada binding. No hay tabla nueva.
+- **Correos que quedaron (2026-12-11):** las anonimizaciones anteriores a esta corrección dejaban el correo del aviso (`notice_address` y `reply_notices.address`). El primer lote de cada pasada lo borra también en los bindings ya anonimizados de los canales de la pasada, aunque no venza ninguna conversación. Lo cuenta aparte (`channel_conversation_bindings_backfill`, `reply_notices_backfill`), también en `dry_run`. Es idempotente y no necesita migración.
 - **Paquetes de agente:** el paquete Sales entrega sus tablas al job (`GatewayBindings.retention`). Corren en la misma transacción que las de Core.
 
 ### D5 — Pedidos del titular, desde el día 1
@@ -171,7 +174,7 @@ Estas reglas son parte de la decisión, pero no se implementan en el código de 
 - **Unitarios** (`tests/unit/conversation-retention.test.ts`):
   - la configuración: `off` por defecto, y la lista de canales;
   - los comandos del titular;
-  - que la lista de D2 nunca nombre un id, un tiempo (salvo las marcas de purga), un estado, un hash, tokens, una versión ni un valor.
+  - que la lista de D2 nunca nombre un id, un tiempo (salvo las marcas de purga y la hora del correo del aviso, que se borra con él), un estado, un hash, tokens, una versión ni un valor.
 - **Integración contra PostgreSQL** (`tests/integration/conversation-retention.test.ts`). Usa conversaciones sintéticas con un texto único en cada columna de contenido, y prueba que:
   - después de anonimizar, ese texto y la dirección del contacto no aparecen en ninguna fila de ninguna tabla (`public` y `sales`);
   - fuera de las columnas de D2, todas las tablas quedan idénticas byte a byte;
@@ -180,6 +183,7 @@ Estas reglas son parte de la decisión, pero no se implementan en el código de 
   - lo reciente, lo abierto y lo derivado no vence;
   - el pedido del titular se rechaza con el caso abierto, y después anonimiza y deja de exportar el texto;
   - nunca se envía a un binding anonimizado;
+  - una pasada posterior borra el correo del aviso que quedó en un binding ya anonimizado, aunque no venza nada; `dry_run` solo lo cuenta, y un binding anonimizado nunca entrega ese correo a la búsqueda del cliente (`keyOfTask`);
   - los triggers siguen rechazando cualquier otro cambio, con y sin la marca.
 
 ## Pendiente y NOT_RUN

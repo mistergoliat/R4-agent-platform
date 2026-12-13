@@ -21,6 +21,7 @@ const SUB = '109876543210987654321';
 const TOKEN = 'console-reader-token-0123456789abcdef0123456789';
 const CUSTOMER = '56933330001';
 const OTHER = '56933330002';
+const THIRD = '56933330009'; // only a copied binding (counts by Customer Profile)
 const WEB = { channel: 'web', conversationKey: 'a'.repeat(64) };
 const hash = (code: string) => sha256Hex(code);
 
@@ -42,7 +43,8 @@ beforeAll(async () => {
   };
   const customerProfileFetch = ((url: string) => {
     cpAsked.push(url);
-    const answer = url.endsWith(`phone=${CUSTOMER}`) ? { status: 'found', customerRef: 'uc_0001' }
+    const answer = url.endsWith(`phone=${CUSTOMER}`) || url.endsWith('email=cliente%40example.invalid') ? { status: 'found', customerRef: 'uc_0001' }
+      : url.endsWith(`phone=${THIRD}`) || url.endsWith('email=otro%40example.invalid') ? { status: 'found', customerRef: 'uc_0003' }
       : url.endsWith('invoice=204512') ? { status: 'found', customerRef: 'uc_0002', matchedBy: 'invoice', source: 'web' } : { status: 'not_found' };
     return Promise.resolve(new Response(JSON.stringify(answer), { status: 200 }));
   }) as typeof fetch;
@@ -131,10 +133,10 @@ describe('a person of the team links and undoes (r4-api, contact.link)', () => {
     await expect(bed.rows('delete from contact_links where link_id = $1', [linkId])).rejects.toThrow(/append-only/);
   });
 
-  it('counts contacts per channel in a window and those linked across two channels; counts only', async () => {
+  it('counts contacts per channel in a window, those linked across two channels, and people by link or Customer Profile; counts only', async () => {
     const customerTask = await bed.taskOf(CUSTOMER);
-    // A web contact's conversation, copied from the WhatsApp one (the testbed has no web channel).
-    const webContact = async (conversationKey: string, daysAgo: number) => {
+    // A contact's conversation, copied from the WhatsApp one (the testbed has no web channel); `extra` overrides columns.
+    const webContact = async (conversationKey: string, daysAgo: number, extra: Record<string, unknown> = {}) => {
       const [task, goal] = [randomUUID(), randomUUID()];
       await bed.rows(`with t as (
           insert into agent_tasks select * from jsonb_populate_record(null::agent_tasks, (select to_jsonb(t) from agent_tasks t where task_id = $1)
@@ -143,23 +145,35 @@ describe('a person of the team links and undoes (r4-api, contact.link)', () => {
           || jsonb_build_object('goal_id', $3::uuid, 'task_id', (select task_id from t)))`, [customerTask, task, goal]);
       await bed.rows(`insert into channel_conversation_bindings select * from jsonb_populate_record(null::channel_conversation_bindings,
         (select to_jsonb(b) from channel_conversation_bindings b where task_id = $1)
-        || jsonb_build_object('binding_id', gen_random_uuid(), 'channel', 'web', 'conversation_key', $2::text, 'task_id', $3::uuid, 'created_at', clock_timestamp() - make_interval(days => $4::int)))`,
-      [customerTask, conversationKey, task, daysAgo]);
+        || jsonb_build_object('binding_id', gen_random_uuid(), 'channel', 'web', 'conversation_key', $2::text, 'task_id', $3::uuid, 'created_at', clock_timestamp() - make_interval(days => $4::int))
+        || $5::jsonb)`,
+      [customerTask, conversationKey, task, daysAgo, JSON.stringify(extra)]);
       return task;
     };
+    const notice = (address: string) => ({ notice_address: address, notice_address_at: new Date().toISOString() });
     await webContact(WEB.conversationKey, 0); // linked to CUSTOMER by the bridge code above
     const secondBrowser = await webContact('f'.repeat(64), 1);
     await webContact('b'.repeat(64), 20); // only in the 30-day window
     await store.linkTasks(secondBrowser, customerTask, 'el mismo cliente desde otro computador', 'oidc:camila');
+    await webContact('c'.repeat(64), 2, notice('cliente@example.invalid')); // CUSTOMER again, by profile: not a second person
+    await webContact('d'.repeat(64), 3, notice('otro@example.invalid')); // THIRD by profile only
+    await webContact('e'.repeat(64), 3, { channel: 'whatsapp', recipient_ref: THIRD });
 
     const read = (query: string, headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` }) => api.app.inject({ method: 'GET', url: `/v1/contacts/channels${query}`, headers });
     const week = (await read('?days=7')).json();
-    expect(week).toMatchObject({ days: 7, channels: [{ channel: 'web', contacts: 2 }, { channel: 'whatsapp', contacts: 2 }], linked: [{ channels: ['web', 'whatsapp'], contacts: [2, 1] }] });
-    expect((await read('')).json()).toMatchObject({ days: 30, channels: [{ channel: 'web', contacts: 3 }, { channel: 'whatsapp', contacts: 2 }], linked: [{ channels: ['web', 'whatsapp'], contacts: [2, 1] }] });
-    expect(JSON.stringify(week)).not.toMatch(/[0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-|5693333/); // no key, no task, no number
+    expect(week).toMatchObject({
+      days: 7, channels: [{ channel: 'web', contacts: 4 }, { channel: 'whatsapp', contacts: 3 }], linked: [{ channels: ['web', 'whatsapp'], contacts: [2, 1] }],
+      people: [{ channels: ['web', 'whatsapp'], people: 2, byLink: 1, byProfile: 1 }], profileMatch: 'ok',
+    });
+    expect((await read('')).json()).toMatchObject({ days: 30, channels: [{ channel: 'web', contacts: 5 }, { channel: 'whatsapp', contacts: 3 }], linked: [{ channels: ['web', 'whatsapp'], contacts: [2, 1] }] });
+    expect(JSON.stringify(week)).not.toMatch(/[0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-|5693333|example\.invalid|uc_000/); // no key, no task, no number, no email, no ref
+    // Without Customer Profile: joined by links alone, and it says so.
+    expect(await store.contactsByChannel(7)).toMatchObject({ people: [{ channels: ['web', 'whatsapp'], people: 1, byLink: 1, byProfile: 0 }], profileMatch: 'off' });
+    expect(await store.contactsByChannel(7, () => Promise.reject(new Error('down')))).toMatchObject({ people: [{ people: 1 }], profileMatch: 'unavailable' });
     expect((await read('?days=7', {})).statusCode).toBe(422);
     expect((await read('?days=0')).statusCode).toBe(400);
     expect((await read('?days=32')).statusCode).toBe(400);
+    cpAsked.length = 0; // the next test counts its own CP calls
   });
 });
 
