@@ -76,6 +76,12 @@ export const productionConfigSchema = z.strictObject({
    * exactly what it was before.
    */
   contactMode: z.enum(['observe', 'active']).optional(),
+  /**
+   * (ADR-028, amendment 2) A contact's next message releases a platform handoff after a run failure that no human
+   * accepted, unless more than this many such handoffs were opened on the task in the last hour.
+   * R4_PROD_RUN_FAILURE_RESUMES_PER_HOUR: default 3; 0 = off (absent here: the handoff waits for a human).
+   */
+  runFailureResumesPerHour: z.int().min(1).max(60).optional(),
 });
 export type ProductionConfig = z.infer<typeof productionConfigSchema>;
 
@@ -115,6 +121,7 @@ export function loadProductionConfig(env: Readonly<Record<string, string | undef
   const percent = Number(env.R4_PROD_ROLLOUT_PERCENT);
   const idleHours = int(env.R4_PROD_CASE_IDLE_CLOSE_HOURS, 'R4_PROD_CASE_IDLE_CLOSE_HOURS', 0);
   const contactMode = (env.R4_PROD_CONTACT_MODE ?? '').trim().toLowerCase();
+  const resumes = int(env.R4_PROD_RUN_FAILURE_RESUMES_PER_HOUR, 'R4_PROD_RUN_FAILURE_RESUMES_PER_HOUR', 3);
   const parsed = productionConfigSchema.safeParse({
     mode: PRODUCTION_EXECUTION_MODE,
     policyProfile: env.R4_PROD_POLICY_PROFILE,
@@ -131,6 +138,7 @@ export function loadProductionConfig(env: Readonly<Record<string, string | undef
     priorConversationDays: int(env.R4_PROD_PRIOR_CONVERSATION_DAYS, 'R4_PROD_PRIOR_CONVERSATION_DAYS', 30),
     ...(idleHours === 0 ? {} : { caseIdleCloseHours: idleHours }),
     ...(contactMode === '' || contactMode === 'off' ? {} : { contactMode }),
+    ...(resumes === 0 ? {} : { runFailureResumesPerHour: resumes }),
   });
   if (!parsed.success) throw new ProductionConfigError('invalid_production_config', `refusing to compose production:\n${z.prettifyError(parsed.error)}`);
   if (parsed.data.outbound.leaseMs <= parsed.data.outbound.providerTimeoutMs) {

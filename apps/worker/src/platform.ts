@@ -121,7 +121,7 @@ export async function createWorkerPlatform(config: WorkerConfig, bindings: Worke
     const actions = new ActionRuntime({ store, authorizer: new ActionPolicyEngine(bindings.actionPolicy ?? DEFAULT_ACTION_POLICY), temporal, ids, clock, logger });
     const rateLimiter = config.modelMaxRequestsPerMinute === undefined ? {} : { rateLimiter: new RequestRateLimiter(config.modelMaxRequestsPerMinute) };
     logger.info({ event: 'model.rate_guard', maxRequestsPerMinute: config.modelMaxRequestsPerMinute ?? 'unlimited' }, 'model request-rate budget');
-    const kernel = new AgentKernel({ gateway: new DefaultModelGateway({ provider: bindings.modelProvider, logger, ...rateLimiter }), logger });
+    const kernel = new AgentKernel({ gateway: new DefaultModelGateway({ provider: bindings.modelProvider, logger, ...rateLimiter, ...(config.modelRetryDelayMs ? { retryDelayMs: config.modelRetryDelayMs } : {}) }), logger });
     const context = new ContextCompiler({
       sources: [...platformContextSources(), new MemoryContextSource(new PostgresMemoryStore(pool)), ...(bindings.contextSources ?? [])],
       policy: config.context,

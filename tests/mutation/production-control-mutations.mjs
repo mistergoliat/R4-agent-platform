@@ -66,8 +66,8 @@ const MUTATIONS = [
     name: 'M6 release bypasses the HumanRequest resolution (the task is made runnable directly)',
     edits: [{
       file: TEMPORAL_RUNTIME,
-      from: "      await p.updateHuman(updated);\n      await this.event(uow, task, handoff.requestId, 'handoff.cancelled'",
-      to: "      await transitionTaskWithin(uow, this.#options.ids, task, 'running', 'temporal_wake', { kind: 'system', ref: PLATFORM_ACTOR }, task.correlationId, now, events);\n      await this.event(uow, task, handoff.requestId, 'handoff.cancelled'",
+      from: "    await p.updateHuman(updated);\n    await this.event(uow, task, handoff.requestId, 'handoff.cancelled'",
+      to: "    await transitionTaskWithin(uow, this.#options.ids, task, 'running', 'temporal_wake', { kind: 'system', ref: PLATFORM_ACTOR }, task.correlationId, now, events);\n    await this.event(uow, task, handoff.requestId, 'handoff.cancelled'",
     }],
     tests: [control('is refused while autonomy is still disabled')],
   },

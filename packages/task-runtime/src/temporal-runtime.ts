@@ -1,5 +1,6 @@
 import {
   PlatformError,
+  RUN_FAILURE_HANDOFF_REASONS,
   agentDecisionSchema,
   fingerprint,
   goalSchema,
@@ -15,6 +16,7 @@ import {
   type AgentRun,
   type AgentTask,
   type GoalRejectionCode,
+  type Handoff,
   type HandoffTakeover,
   type HumanRequest,
   type HumanResponse,
@@ -129,6 +131,13 @@ export interface SubmitInputOptions {
    * durable conversation memory and the next input wakes the task as usual. Ignored with `hold`.
    */
   readonly quiet?: boolean;
+  /**
+   * (ADR-028, amendment 2) A run failure is not a definitive handoff: this input releases the task's platform handoff
+   * after a run failure that no human accepted, so the agent gets a new turn. The number is the bound: nothing is
+   * released once more than this many such handoffs were opened on the task in the last hour (a failure that keeps
+   * repeating stays with humans). Absent or 0: the handoff waits for a human, as before. Ignored with `hold` or `quiet`.
+   */
+  readonly resumeAfterRunFailure?: number;
 }
 
 export interface InputSubmissionResult {
@@ -616,7 +625,7 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
     const hold = options.hold === undefined ? undefined : parsePlatformHold(options.hold);
     return this.write(async (uow, events) => {
       const task = await this.lockTask(uow, taskId);
-      return this.#submitInputWithin(uow, events, task, body, principal, correlationId, hold, options.quiet === true);
+      return this.#submitInputWithin(uow, events, task, body, principal, correlationId, hold, options.quiet === true, options.resumeAfterRunFailure ?? 0);
     });
   }
 
@@ -647,7 +656,7 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
     });
   }
 
-  async #submitInputWithin(uow: ExecutionUnitOfWork, events: PendingEvent[], locked: AgentTask, body: InputSubmission, principal: Principal, correlationId: string, hold: PlatformHold | undefined, quiet = false): Promise<InputSubmissionResult> {
+  async #submitInputWithin(uow: ExecutionUnitOfWork, events: PendingEvent[], locked: AgentTask, body: InputSubmission, principal: Principal, correlationId: string, hold: PlatformHold | undefined, quiet = false, resume = 0): Promise<InputSubmissionResult> {
     let task = locked;
     const taskId = task.taskId;
     const p = temporalOf(uow);
@@ -674,6 +683,7 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
     }));
     await p.insertInput({ inputId, taskId, sourceRef: body.sourceRef, externalKey: body.externalKey, requestHash: hash, memoryEntryId, actorKind: principal.kind, actorRef: principal.ref, receivedAt: now, correlationId, ...(body.context ? { context: body.context } : {}) });
     await this.event(uow, task, inputId, 'task.input.received', now, events, { sourceRef: body.sourceRef });
+    if (resume > 0 && !quiet && hold === undefined) await this.#resumeAfterRunFailureWithin(uow, task, resume, now, events);
     const wait = quiet && !held ? null : await p.activeWait(taskId);
     if (wait?.kind === 'WAIT_FOR_INPUT' || wait?.kind === 'WAIT_UNTIL') {
       const woken = await this.wakeWithin(uow, task, wait, 'input', now, events);
@@ -748,16 +758,40 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
         throw new PlatformError('precondition', 'platform_hold_mismatch', `the task's open handoff is not a platform hold for ${body.reason}; it needs a human`);
       }
       if (handoff.status !== 'requested') throw new PlatformError('precondition', 'handoff_owned_by_human', 'a human owns the task; only that human can release it');
-      const updated: HumanRequest = { ...handoff, status: 'cancelled', updatedAt: now };
-      await p.updateHuman(updated);
-      await this.event(uow, task, handoff.requestId, 'handoff.cancelled', now, events, {
-        kind: 'handoff', status: 'cancelled', outcome: 'platform_release', initiatedBy: 'platform', reason: body.reason, content: body.note, latencyMs: Date.parse(now) - Date.parse(handoff.createdAt),
-      }, body.actorRef, null, body.correlationId);
-      await this.cancelSchedulesWithin(uow, task, now, events, handoff.requestId);
-      const wait = await p.activeWait(taskId);
-      if (wait?.referenceId === handoff.requestId) await this.wakeWithin(uow, task, wait, 'human', now, events);
-      return updated;
+      return this.#releaseRequestedHandoffWithin(uow, task, handoff, { outcome: 'platform_release', content: body.note }, 'human', now, events, body.actorRef, body.correlationId);
     });
+  }
+
+  /** `requested → cancelled` for a platform handoff nobody accepted: its timers cancelled, its WAIT_FOR_HUMAN woken through `wakeWithin`. */
+  async #releaseRequestedHandoffWithin(uow: ExecutionUnitOfWork, task: AgentTask, handoff: Handoff, data: Record<string, unknown>, resolution: WaitResolution, now: string, events: PendingEvent[], actorRef?: string, correlationId?: string): Promise<HumanRequest> {
+    const p = temporalOf(uow);
+    const updated: HumanRequest = { ...handoff, status: 'cancelled', updatedAt: now };
+    await p.updateHuman(updated);
+    await this.event(uow, task, handoff.requestId, 'handoff.cancelled', now, events, {
+      kind: 'handoff', status: 'cancelled', initiatedBy: 'platform', reason: handoff.payload.reason, ...data, latencyMs: Date.parse(now) - Date.parse(handoff.createdAt),
+    }, actorRef, null, correlationId);
+    await this.cancelSchedulesWithin(uow, task, now, events, handoff.requestId);
+    const wait = await p.activeWait(task.taskId);
+    if (wait?.referenceId === handoff.requestId) await this.wakeWithin(uow, task, wait, resolution, now, events);
+    return updated;
+  }
+
+  /**
+   * (ADR-028, amendment 2) The contact wrote again after a run failure handed the task to humans and nobody accepted
+   * it: the handoff is released (the same transition as `releasePlatformHold`) and the input wakes the task for a new
+   * run on a fresh context. A human owner (`active`), an agent- or operator-opened handoff, a platform hold (kill
+   * switch, rollout) and an uncertain effect (`wakeWithin`) all still win. Bounded: with more than `maxPerHour`
+   * run-failure handoffs on the task in the last hour, the failure is not transient and the task stays with humans.
+   */
+  async #resumeAfterRunFailureWithin(uow: ExecutionUnitOfWork, task: AgentTask, maxPerHour: number, now: string, events: PendingEvent[]): Promise<void> {
+    const p = temporalOf(uow);
+    const afterRunFailure = (h: HumanRequest): h is Handoff => h.kind === 'handoff' && h.payload.initiatedBy === 'platform' && (RUN_FAILURE_HANDOFF_REASONS as readonly string[]).includes(h.payload.reason ?? '');
+    const handoff = await p.activeHandoff(task.taskId);
+    if (!handoff || handoff.status !== 'requested' || !afterRunFailure(handoff)) return;
+    const since = Date.parse(now) - 3_600_000;
+    const recent = (await p.listHumans(task.taskId)).filter((h) => afterRunFailure(h) && Date.parse(h.createdAt) >= since).length;
+    if (recent > maxPerHour) return;
+    await this.#releaseRequestedHandoffWithin(uow, task, handoff, { outcome: 'input_resume', recentRunFailureHandoffs: recent }, 'input', now, events);
   }
 
   // -------------------------------------------------------------------------

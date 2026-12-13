@@ -13,6 +13,8 @@ const OUTBOUND = 'packages/live-ops/src/outbound.ts';
 const GATE = 'packages/live-ops/src/delivery.ts';
 const STORE = 'packages/persistence-postgres/src/production-store.ts';
 const SALES = 'agents/sales/src/production/composition.ts';
+const TEMPORAL_RUNTIME = 'packages/task-runtime/src/temporal-runtime.ts';
+const INGRESS = 'packages/live-ops/src/ingress.ts';
 // (R4 Checkout, R-4) Platform notices share the platform gate and the store claim.
 const NOTICE_IT = { project: 'integration', file: 'tests/integration/platform-notice.test.ts' };
 
@@ -51,6 +53,26 @@ const MUTATIONS = [
     name: 'RFF-N2 (R-4) the store claims a notice as a fallback (no handoff: never sent)',
     edits: [{ file: STORE, from: "const notice = outbound.origin === 'platform' && outbound.noticeKey !== null;", to: 'const notice = false;' }],
     tests: [[NOTICE_IT, 'is delivered once through the existing path'], [NOTICE_IT, 'is held by the kill switch like agent output']],
+  },
+  {
+    name: 'RFF-R1 (ADR-028 amendment 2) the ingress never asks to resume after a run failure',
+    edits: [{ file: INGRESS, from: "hold && !state?.humanOwned ? { hold } : resume);", to: "hold && !state?.humanOwned ? { hold } : {});" }],
+    tests: [[IT, 'the contact writes again']],
+  },
+  {
+    name: 'RFF-R2 (ADR-028 amendment 2) the resume ignores the hourly bound',
+    edits: [{ file: TEMPORAL_RUNTIME, from: '    if (recent > maxPerHour) return;\n', to: '' }],
+    tests: [[IT, 'a failure that keeps repeating stays with humans']],
+  },
+  {
+    name: 'RFF-R3 (ADR-028 amendment 2) the resume takes a handoff a human accepted',
+    edits: [{ file: TEMPORAL_RUNTIME, from: "    if (!handoff || handoff.status !== 'requested' || !afterRunFailure(handoff)) return;", to: '    if (!handoff || !afterRunFailure(handoff)) return;' }],
+    tests: [[IT, 'a human who accepted the handoff keeps the conversation']],
+  },
+  {
+    name: 'RFF-R4 (ADR-028 amendment 2) the resume ignores a platform hold (kill switch)',
+    edits: [{ file: INGRESS, from: 'const resume = !hold && !optOut && config.runFailureResumesPerHour ?', to: 'const resume = !optOut && config.runFailureResumesPerHour ?' }],
+    tests: [[IT, 'the kill switch wins']],
   },
   {
     name: 'RFF-M6 the Sales gateway composes no fallback text',
