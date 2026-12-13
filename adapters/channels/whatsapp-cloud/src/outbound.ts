@@ -1,4 +1,4 @@
-import type { OutboundChannelAdapter, OutboundDocument, OutboundSubmission, SubmissionResult } from '@r4/live-ops';
+import { splitTextParts, type OutboundChannelAdapter, type OutboundDocument, type OutboundSubmission, type SubmissionResult } from '@r4/live-ops';
 import { WHATSAPP_CHANNEL_ID, WHATSAPP_CLOUD_CONTRACT_REF, WHATSAPP_CUSTOMER_WINDOW_MS, type WhatsAppCloudConfig } from './config.js';
 
 type Json = Record<string, unknown>;
@@ -8,6 +8,8 @@ const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null 
 const BEFORE_SEND = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 /** A document message is not attempted with less time than this left of the submission deadline (it is not sent, so it is retried). */
 const MIN_MESSAGE_MS = 1000;
+/** The Cloud API refuses a text body over 4096 characters (code units here: never more than the provider counts). */
+const TEXT_FITS = (s: string): boolean => s.length <= 4096;
 /** Meta error code for free-form text outside the 24 h customer-service window. */
 const WINDOW_CLOSED_CODES = new Set(['131047']);
 
@@ -34,6 +36,11 @@ export type FetchLike = (url: string, init: { method: string; headers: Record<st
  * ("upload media"), then sends ONE document message with the text as caption. The upload creates nothing the contact
  * sees, so every upload failure is `not_sent` (or `rejected` when the provider refuses the file); only the message
  * call is classified as above. The file, its media id and the caption are never logged or returned.
+ *
+ * (Long text) A plain text over the provider's 4096-character limit goes as consecutive text messages, inside the one
+ * deadline: the first part decides the outcome, and a later part that fails leaves it `accepted` with errorClass
+ * `partial_delivery` (never retried: that would repeat the parts the contact already has). A caption or the body of a
+ * buttons message is never split.
  */
 export class WhatsAppOutboundAdapter implements OutboundChannelAdapter {
   readonly channel = WHATSAPP_CHANNEL_ID;
@@ -73,8 +80,24 @@ export class WhatsAppOutboundAdapter implements OutboundChannelAdapter {
       if (timeoutMs < MIN_MESSAGE_MS) return result({ outcome: 'not_sent', providerMessageId: null, httpStatus: null, errorClass: 'deadline_before_message', errorCode: null, retryAfterMs: null });
       message = { type: 'document', document: { id: media, filename: submission.document.filename, caption: submission.text } };
     }
+    const [head, ...rest] = message.type === 'text' ? splitTextParts(submission.text, TEXT_FITS) : [];
+    if (head === undefined || rest.length === 0) return result(await this.#send(submission.recipientRef, message, timeoutMs));
+    const text = (body: string): Json => ({ type: 'text', text: { preview_url: false, body } });
+    const first = await this.#send(submission.recipientRef, text(head), timeoutMs);
+    if (first.outcome !== 'accepted') return result(first);
+    for (const part of rest) {
+      const left = options.timeoutMs - (Date.now() - started);
+      const sent = left < MIN_MESSAGE_MS ? null : await this.#send(submission.recipientRef, text(part), left);
+      if (sent?.outcome !== 'accepted') return result({ ...first, errorClass: 'partial_delivery', errorCode: sent?.errorCode ?? null });
+    }
+    return result(first);
+  }
+
+  /** ONE message call, classified as the class comment says. */
+  async #send(recipientRef: string, message: Json, timeoutMs: number): Promise<Omit<SubmissionResult, 'latencyMs'>> {
+    const result = (partial: Omit<SubmissionResult, 'latencyMs'>) => partial;
     const url = `${this.#config.graphBaseUrl}/${this.#config.graphVersion}/${encodeURIComponent(this.#config.phoneNumberId)}/messages`;
-    const body = JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: submission.recipientRef, ...message });
+    const body = JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: recipientRef, ...message });
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let response: Awaited<ReturnType<FetchLike>>;
