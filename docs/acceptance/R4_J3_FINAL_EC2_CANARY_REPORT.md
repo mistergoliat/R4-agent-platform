@@ -88,7 +88,7 @@ Etiquetas de evidencia, que no se mezclan:
 | Intento | Resultado |
 |---|---|
 | Alias `ssh Master` (J2, J3D) | `Could not resolve hostname master`: el alias no existe en esta estación. El traspaso J3E fue entre PCs (handoff J3E) |
-| `ec2-user@<host documentado en J3B §O.1>` con la identidad por defecto de esta estación | `Permission denied (publickey)`. La llave del host sí es conocida (pasó la verificación estricta), pero esta estación no tiene una identidad autorizada |
+| `OPERATOR@<host documentado en J3B §O.1>` con la identidad por defecto de esta estación | `Permission denied (publickey)`. La llave del host sí es conocida (pasó la verificación estricta), pero esta estación no tiene una identidad autorizada |
 
 No se hizo nada más:
 - no se buscaron archivos `.pem`;
@@ -312,7 +312,7 @@ Tras el primer intento fallido, el owner autorizó **un último intento** con un
 
 | Verificación | Antes (22:23) | Después (23:10) |
 |---|---|---|
-| Identidad del servidor | Llave del host verificada (`StrictHostKeyChecking=yes`); `ip-172-31-1-183`, `ec2-user` | Igual |
+| Identidad del servidor | Llave del host verificada (`StrictHostKeyChecking=yes`); `PRODUCTION_HOST`, `OPERATOR` | Igual |
 | PM2 `r4-channel-gateway` / `r4-sales-worker` / `r4-scheduler` | online; reinicios 11 / 16 / 0; en línea desde el 2026-10-09 21:01 (despliegue J3D) | online; 11 / 16 / 0 |
 | Checkout productivo | `ef5a35404a7d28bf6ee1a1370de739bd8610df79`, `main`, limpio | Igual |
 | `production.env` | `R4_EXECUTION_MODE=production`, `sales-production@3`, rollout 0 % | Sin cambios |

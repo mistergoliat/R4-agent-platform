@@ -189,7 +189,7 @@ R4_HARNESS_MODIFIED=NO            R4_EC2_DEPLOYMENT=NOT_RUN          R4_J3D_STAT
 
 ## 10. EC2 execution (2026-10-09, SSH authorized)
 
-Evidence label **EC2** = executed on the production host (`ip-172-31-1-183`, `ssh Master`). Times are UTC. No secret value was printed or copied off the host. The backups are the only production data taken off the host (to the operator workstation).
+Evidence label **EC2** = executed on the production host (`PRODUCTION_HOST`, `ssh Master`). Times are UTC. No secret value was printed or copied off the host. The backups are the only production data taken off the host (to the operator workstation).
 
 ### 10.1 Preflight (§A): read-only
 

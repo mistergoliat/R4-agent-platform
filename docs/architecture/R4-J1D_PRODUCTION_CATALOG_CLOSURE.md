@@ -437,12 +437,12 @@ sellability, identity or freshness); snapshot classification pending the host re
 
 ## Step 3 — EC2 Runtime and Snapshot Inspection
 
-Executed 2026-09-30, 16:31–16:40 UTC, read-only. SSH `ec2-user@98.80.166.131` with the
-operator key `crm.pem` used as-is (no permission change); `StrictHostKeyChecking=yes`
+Executed 2026-09-30, 16:31–16:40 UTC, read-only. SSH `OPERATOR@PRODUCTION_HOST` with the
+operator key `OPERATOR_KEY` used as-is (no permission change); `StrictHostKeyChecking=yes`
 against the existing `known_hosts` entry (nothing written locally or remotely).
 Source of truth for host/user: CRM `docs/audits/r3-p7-13-continuity-vulnerability-degradation.md`
-§7.1 ("Host verificado: `98.80.166.131`, checkout `/home/ec2-user/CRM-Customer-360`, usuario
-`ec2-user`", 2026-09-22) and `r3-p7-6-runtime-config-parity-audit.md` §0 (EC2 verified
+§7.1 ("Host verificado: `PRODUCTION_HOST`, checkout `/home/OPERATOR/CRM-Customer-360`, usuario
+`OPERATOR`", 2026-09-22) and `r3-p7-6-runtime-config-parity-audit.md` §0 (EC2 verified
 2026-09-21; `catalog-service` online on port 4010). Commands used: `hostname`, `ps`,
 `readlink /proc`, `ss`, `pm2 jlist` filtered on the host, `git --no-optional-locks`
 (never writes the index), `stat`, `find`, `du`, `cat` of `active.json`, `jq`/`sha256sum`
@@ -455,10 +455,10 @@ on snapshots, allowlist filters on `.env` and `/proc/<pid>/environ`, `curl` GET 
 
 | Item | Value |
 |---|---|
-| Host | `ip-172-31-1-183.ec2.internal`, Amazon Linux 2023 (kernel 6.18), up 13 d |
-| Process manager / name | PM2 (user `ec2-user`) / `catalog-service`, fork mode, 0 restarts |
+| Host | `PRODUCTION_HOST`, Amazon Linux 2023 (kernel 6.18), up 13 d |
+| Process manager / name | PM2 (user `OPERATOR`) / `catalog-service`, fork mode, 0 restarts |
 | PID / started | 5476 / 2026-09-16 17:40 UTC |
-| cwd (from `/proc/5476/cwd`) | `/home/ec2-user/services/MS-pesaschile-catalog-service` |
+| cwd (from `/proc/5476/cwd`) | `/home/OPERATOR/services/MS-pesaschile-catalog-service` |
 | exec | `node dist/src/server.js`, Node 22.23.1 |
 | Listener | `127.0.0.1:4010` only (not exposed; explains the external timeout) |
 | Deployed revision | **`7a214f4`** (2026-09-10, "derive semantic catalog presence from live truth"), branch `main`, 0 dirty tracked files; `dist/src/server.js` built 2026-09-10 19:42 UTC, before the process start → the process runs this build. No `zonedTime.js`, no `domain/catalog/v2` in `dist` (pre-v2). |
@@ -597,7 +597,7 @@ loaded today; no rebuild needed, no capability degrades. (Relationship evidence 
 
 ## Step 5 — first attempt (17:00Z, superseded by the rerun below)
 
-Executed 2026-09-30T17:00Z, read-only (SSH `ec2-user@98.80.166.131`). **Stopped at preflight:
+Executed 2026-09-30T17:00Z, read-only (SSH `OPERATOR@PRODUCTION_HOST`). **Stopped at preflight:
 `DEPLOY_CONFIG_INCORRECT`.** Evidence: `docs/audits/r4-j1d-step5/first-attempt/`.
 
 ### Deployment identity

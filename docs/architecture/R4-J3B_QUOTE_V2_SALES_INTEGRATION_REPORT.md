@@ -304,7 +304,7 @@ Authorization: owner instruction R4-J3C (principal provisioning on the Quote V2 
 
 **Principal provisioning (EC2, 21:51Z)**
 
-- On the host, `docker exec quote-v2-integration node dist/scripts/generate-principal-token.js` (the owner's generator inside the deployed image, as in the G1 README) produced the token. The token went straight into `~/.config/quote-v2-integration/token-r4-sales-integration` (0600, `ec2-user`). It was never printed. The file's SHA-256 was checked against the generator's hash, and the length checked (43 characters or more).
+- On the host, `docker exec quote-v2-integration node dist/scripts/generate-principal-token.js` (the owner's generator inside the deployed image, as in the G1 README) produced the token. The token went straight into `~/.config/quote-v2-integration/token-r4-sales-integration` (0600, `OPERATOR`). It was never printed. The file's SHA-256 was checked against the generator's hash, and the length checked (43 characters or more).
 - Registry: appended `{principalId: "r4-sales-integration", principalType: "service", scopes: ["quotes:create","quotes:read","quotes:document:read"], tokenSha256: [<hash>]}`.
   - Before the write, a check confirmed the two existing principals (`quote-g1-synthetic`, `quote-g1-monitor`) and `version` would stay byte-identical.
   - The write was in place, so the single-file bind mount keeps the same inode (verified `inode_same=yes`), with mode `0400 999:999` unchanged.
@@ -313,7 +313,7 @@ Authorization: owner instruction R4-J3C (principal provisioning on the Quote V2 
 
 **Transport and isolation**
 
-- The runner ran on this workstation. `ssh -N -L 127.0.0.1:4020:127.0.0.1:4020 ec2-user@98.80.166.131` (`StrictHostKeyChecking=yes`) carried the HTTP traffic; no remote process was started for the run.
+- The runner ran on this workstation. `ssh -N -L 127.0.0.1:4020:127.0.0.1:4020 OPERATOR@PRODUCTION_HOST` (`StrictHostKeyChecking=yes`) carried the HTTP traffic; no remote process was started for the run.
 - The token was read over the same encrypted SSH channel straight into the runner's environment. It was **never written to local disk**, and was unset when the process exited.
 - PostgreSQL was a throwaway local container (`postgres:16-alpine`, random password, `127.0.0.1:55499`). It was removed together with its volume afterwards.
 - The commit was `ee199a969ec339c81191d013cc0413ba6b36dff0`, freshly built, with no tracked change other than `.claude/settings.json`.

@@ -26,7 +26,7 @@ This complements `QUOTE_W10_GMAIL_E2E_REPORT.md`, which holds the contract facts
 
 ## 1. Owner fills the file (owner only)
 
-On the host, as `ec2-user`, with `set +o history`:
+On the host, as `OPERATOR`, with `set +o history`:
 
 - Edit `~/.config/quote-v2-integration/gmail.pending.env` in place. Values are unquoted `KEY=value`; Compose strips quotes but `docker run --env-file` does not, so stay unquoted.
 - Keep exactly the keys you use. **Delete** `QUOTE_EMAIL_REPLY_TO` if there is no Reply-To.
@@ -37,7 +37,7 @@ On the host, as `ec2-user`, with `set +o history`:
 
 ```bash
 F=~/.config/quote-v2-integration/gmail.pending.env
-stat -c '%a %U %G' "$F"                                   # expect: 600 ec2-user ec2-user
+stat -c '%a %U %G' "$F"                                   # expect: 600 OPERATOR OPERATOR
 ls -a "$(dirname "$F")" | grep -E '(~|\.swp|\.bak|\.orig)$' # expect: nothing
 git -C "$(dirname "$F")" rev-parse --is-inside-work-tree 2>/dev/null || echo "outside git"   # expect: outside git
 # Key names present (no values):

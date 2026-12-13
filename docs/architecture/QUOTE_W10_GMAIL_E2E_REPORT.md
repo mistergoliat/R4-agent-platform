@@ -81,7 +81,7 @@ No delivery request was sent and the provider was never enabled. `QUOTE_EMAIL_PR
 
 ## 3. Procedure for the next authorized session (NOT RUN)
 
-1. **File hygiene.** `gmail.pending.env` must be mode `0600`, owned by `ec2-user`, and outside Git. Confirm there are no `*~`, `.swp` or `.*.swp` copies in the directory.
+1. **File hygiene.** `gmail.pending.env` must be mode `0600`, owned by `OPERATOR`, and outside Git. Confirm there are no `*~`, `.swp` or `.*.swp` copies in the directory.
 2. **Validate the configuration file** with the deployed loader in a one-shot container (`dist/infrastructure/config/env.js`), with provider `gmail`, printing variable names and errors only. Then run the read-only probe from §2.
 3. **Owner approves:**
    - the exact internal recipient;
@@ -116,7 +116,7 @@ Evidence label **EC2**. No value was printed: only key names, statuses, booleans
 
 | Check | Result |
 |---|---|
-| `~/.config/quote-v2-integration/gmail.pending.env` | Mode 600, owned by `ec2-user`. It has the 7 expected keys and **all 7 are still empty**. The owner has not filled it, so the loader validation (activation procedure §4) and any activation are **not run**. Attaching it today would fail startup (`runtime.config_invalid`). |
+| `~/.config/quote-v2-integration/gmail.pending.env` | Mode 600, owned by `OPERATOR`. It has the 7 expected keys and **all 7 are still empty**. The owner has not filled it, so the loader validation (activation procedure §4) and any activation are **not run**. Attaching it today would fail startup (`runtime.config_invalid`). |
 | Compose | `~/services/quote-v2-integration/compose.yaml` exists. The override was not created and the `quote` container was not recreated. |
 | Quote V1 Gmail OAuth (`~/services/MS-pesaschile-quote-service/.env`, V1 `b504f75`) | The read-only probe (activation procedure §5) ran with V1's 7 keys in process memory. `tokenRefresh: 200`: the client and refresh token are **valid**. Granted scope: `gmail.send` only. `profile` and `sendAs` returned **403**, which is expected with that scope, so the account and the alias **cannot be confirmed by API**. Masked user, From and Reply-To are `j***@gmail.com`. A name-only comparison gives From = Gmail user = Reply-To. That is a **consumer Gmail account**, not the Workspace domain. `QUOTE_EMAIL_FROM_NAME` contains a space: fine for Compose `env_file`, but it breaks a bash `source`. |
 | Delivery queue, test principal, recipient | Not run or provisioned. They depend on a filled `gmail.pending.env` and the owner's approval of the recipient, From and Reply-To. |
