@@ -122,6 +122,7 @@ fi
 
 step "5. start in order (lane still $LANE)"
 for p in $WORKERS $GATEWAY; do pm2 start "$p" >/dev/null; sleep 3; done
+STOPPED=""  # all restarted: a later failure must not report them as stopped
 # ADR-049: the console's read-only r4-api, if installed. Never blocks the deploy: the console is not on the customer path.
 if pm2 describe r4-api >/dev/null 2>&1; then
   pm2 restart r4-api >/dev/null; sleep 3
@@ -133,8 +134,8 @@ sleep 15
 step "6. verify"
 pm2 jlist | WANT="$WORKERS $GATEWAY" node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const want=process.env.WANT.split(/\s+/).filter(Boolean);const r=JSON.parse(s).filter(p=>want.includes(p.name));for(const p of r)console.log(p.name,p.pm2_env.status);if(r.length!==want.length||r.some(p=>p.pm2_env.status!=="online"))process.exit(1)})'
 curl -sf -m 5 127.0.0.1:8090/health >/dev/null && echo "gateway /health 200"
-for f in r4-sales-worker r4-sales-worker-lane; do tail -60 ~/.pm2/logs/$f-out.log | grep -oE '"compatibility":"[^"]*"' | tail -1 | sed "s/^/$f /"; done
-grep -E '^R4_PROD_LANE_PROFILE=' "$C/production.env"; grep -E '^R4_PROD_POLICY_PROFILE=' "$C/production-lane.env"
+for f in r4-sales-worker r4-sales-worker-lane; do tail -60 ~/.pm2/logs/$f-out.log | grep -oE '"compatibility":"[^"]*"' | tail -1 | sed "s/^/$f /" || true; done  # informational: a log without the line must not stop the deploy
+grep -E '^R4_PROD_LANE_PROFILE=' "$C/production.env" || echo "WARNING: no R4_PROD_LANE_PROFILE"; grep -E '^R4_PROD_POLICY_PROFILE=' "$C/production-lane.env" || echo "WARNING: no R4_PROD_POLICY_PROFILE"
 
 step "7. autonomy on; holds in the window (expected 0)"
 envrun npm run -s production:sales:control -- autonomy on --reason "R4 $TARGET deployed; lane $LANE unchanged" > /dev/null 2>&1
