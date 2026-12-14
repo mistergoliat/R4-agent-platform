@@ -167,6 +167,41 @@ describe('DefaultModelGateway with FakeModelProvider', () => {
     expect(second.ok && second.response.content).toBe('1:2');
   });
 
+  it('(ADR-028 amendment 2) retries once, after the delay, a provider failure that produced no answer', async () => {
+    const logs = captureLogs();
+    const provider = new FakeModelProvider([{ type: 'provider_error', message: 'upstream 503', retryable: true }, { type: 'text', content: 'hi' }]);
+    const g = new DefaultModelGateway({ provider, logger: logs.logger, retryDelayMs: 30 });
+    const started = Date.now();
+    const result = await g.generate(request());
+    expect(result.ok && result.response.content).toBe('hi');
+    expect(Date.now() - started).toBeGreaterThanOrEqual(25);
+    expect(provider.callCount).toBe(2);
+    // Both attempts are visible: one failed call, one completed call.
+    expect(logs.events('model.call.failed')).toHaveLength(1);
+    expect(logs.events('model.call.completed')).toHaveLength(1);
+  });
+
+  it('(ADR-028 amendment 2) retries at most once, and never a timeout, a 429 or a non-retryable failure', async () => {
+    const run = async (...script: FakeModelScript & unknown[]) => {
+      const provider = new FakeModelProvider([...script, { type: 'text', content: 'never' }, { type: 'text', content: 'never' }] as FakeModelScript);
+      const result = await new DefaultModelGateway({ provider, logger: createSilentLogger(), retryDelayMs: 1 }).generate(request({ limits: { timeoutMs: 50 } }));
+      return { result, calls: provider.callCount };
+    };
+    expect(await run({ type: 'provider_error', retryable: true }, { type: 'provider_error', retryable: true })).toMatchObject({ result: { ok: false, error: { kind: 'provider_error' } }, calls: 2 });
+    expect(await run({ type: 'timeout' })).toMatchObject({ result: { ok: false, error: { kind: 'timeout' } }, calls: 1 });
+    expect(await run({ type: 'provider_error', kind: 'rate_limited', retryable: true })).toMatchObject({ result: { ok: false, error: { kind: 'rate_limited' } }, calls: 1 });
+    expect(await run({ type: 'provider_error', retryable: false })).toMatchObject({ result: { ok: false, error: { retryable: false } }, calls: 1 });
+  });
+
+  it('(ADR-028 amendment 2) a cancellation during the wait returns the first failure without a second call', async () => {
+    const provider = new FakeModelProvider([{ type: 'provider_error', retryable: true }, { type: 'text', content: 'never' }]);
+    const controller = new AbortController();
+    const pending = new DefaultModelGateway({ provider, logger: createSilentLogger(), retryDelayMs: 5_000 }).generate(request(), { signal: controller.signal });
+    setTimeout(() => controller.abort(), 20);
+    expect(await pending).toMatchObject({ ok: false, error: { kind: 'provider_error' } });
+    expect(provider.callCount).toBe(1);
+  });
+
   it('rejects an invalid timeout without calling the provider', async () => {
     const { gateway: g, provider } = gateway([{ type: 'text', content: 'x' }]);
     expect(await g.generate(request({ limits: { timeoutMs: 0 } }))).toMatchObject({ ok: false });

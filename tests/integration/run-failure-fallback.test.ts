@@ -25,8 +25,8 @@ const SCHEMA_INVALID: FakeModelStep = { type: 'structured', data: { type: 'respo
 const TRUNCATED: FakeModelStep = { type: 'text', content: '{"type":"respond","content":"Hola, te cuento que los discos', finishReason: 'length' };
 const TRANSIENT: FakeModelStep = { type: 'provider_error', retryable: true };
 
-async function start(): Promise<LiveOpsTestbed> {
-  bed = await LiveOpsTestbed.start({ allowlist: [CUSTOMER], autonomy: true });
+async function start(env: Record<string, string> = {}): Promise<LiveOpsTestbed> {
+  bed = await LiveOpsTestbed.start({ allowlist: [CUSTOMER], autonomy: true, env });
   return bed;
 }
 
@@ -55,7 +55,8 @@ describe('a malformed model answer never leaves the contact without a reply', { 
     ['truncated answers', TRUNCATED, TRUNCATED],
     ['a transient provider error, then a malformed answer', TRANSIENT, TWO_DOCUMENTS],
   ])('two consecutive failures (%s): handoff + exactly one fixed fallback, delivered', async (_name, first, second) => {
-    const b = await start();
+    // R4_PROD_RUN_FAILURE_RESUMES_PER_HOUR=0: the rule before ADR-028 amendment 2 (the handoff waits for a human).
+    const b = await start({ R4_PROD_RUN_FAILURE_RESUMES_PER_HOUR: '0' });
     b.next(first, second);
     await b.customer(CUSTOMER, 'wamid.1', 'Hola, busco discos');
     await settle(b);
@@ -69,6 +70,73 @@ describe('a malformed model answer never leaves the contact without a reply', { 
     await b.deliver();
     expect(sentTexts(b)).toEqual([SALES_RUN_FAILURE_FALLBACK_TEXT]);
     expect(b.pendingSteps).toBe(0);
+  });
+
+  describe('(ADR-028 amendment 2) a run failure is not a definitive handoff', () => {
+    const blocked = async (b: LiveOpsTestbed) => (await b.api.tasks.getTask(await b.taskOf(CUSTOMER))).task.status === 'blocked';
+    const handoffs = (b: LiveOpsTestbed) => b.rows<{ status: string }>(`select status from human_requests order by created_at`);
+
+    it('the contact writes again: the handoff nobody accepted is released and the agent answers', async () => {
+      const b = await start();
+      b.next(TWO_DOCUMENTS, TWO_DOCUMENTS);
+      await b.customer(CUSTOMER, 'wamid.1', 'Hola, busco discos');
+      await settle(b);
+      expect(await blocked(b)).toBe(true);
+      b.next(say('Hola, tenemos discos de 5 a 25 kg.'));
+      await b.customer(CUSTOMER, 'wamid.2', '¿hola?');
+      await settle(b);
+      expect(sentTexts(b)).toEqual([SALES_RUN_FAILURE_FALLBACK_TEXT, 'Hola, tenemos discos de 5 a 25 kg.']);
+      expect(await handoffs(b)).toEqual([{ status: 'cancelled' }]);
+      expect(await blocked(b)).toBe(false);
+      expect(await b.rows(`select data->>'outcome' as outcome from temporal_events where event_type = 'handoff.cancelled'`)).toEqual([{ outcome: 'input_resume' }]);
+    });
+
+    it('a failure that keeps repeating stays with humans once the hourly bound is passed', async () => {
+      const b = await start({ R4_PROD_RUN_FAILURE_RESUMES_PER_HOUR: '1' });
+      const fail = { type: 'provider_error', retryable: false, message: 'credentials rejected' } as const;
+      b.next(fail, fail);
+      await b.customer(CUSTOMER, 'wamid.1', 'Hola');
+      await settle(b);
+      await b.customer(CUSTOMER, 'wamid.2', '¿hola?'); // 1 handoff in the last hour: released, fails again
+      await settle(b);
+      expect(await handoffs(b)).toEqual([{ status: 'cancelled' }, { status: 'requested' }]);
+      b.next(say('never sent'));
+      await b.customer(CUSTOMER, 'wamid.3', '¿hay alguien?'); // 2 handoffs in the last hour > 1: stays with humans
+      await settle(b);
+      expect(await handoffs(b)).toEqual([{ status: 'cancelled' }, { status: 'requested' }]);
+      expect(await blocked(b)).toBe(true);
+      expect(b.pendingSteps).toBe(1);
+      expect(sentTexts(b)).toEqual([SALES_RUN_FAILURE_FALLBACK_TEXT, SALES_RUN_FAILURE_FALLBACK_TEXT]);
+    });
+
+    it('a human who accepted the handoff keeps the conversation', async () => {
+      const b = await start();
+      b.next(TWO_DOCUMENTS, TWO_DOCUMENTS);
+      await b.customer(CUSTOMER, 'wamid.1', 'Hola');
+      await settle(b);
+      const [handoff] = await b.rows<{ request_id: string }>(`select request_id from human_requests`);
+      await b.api.temporal.respondHuman(handoff!.request_id, { responseKey: 'accept', outcome: 'accept', content: 'Lo tomo yo.' }, OPERATOR);
+      b.next(say('never sent'));
+      await b.customer(CUSTOMER, 'wamid.2', '¿hola?');
+      await settle(b);
+      expect(await handoffs(b)).toEqual([{ status: 'active' }]);
+      // The message itself is durable on the person's conversation (the database also refuses active → cancelled).
+      expect(await b.rows(`select disposition from inbound_events where provider_event_id = 'wamid.2'`)).toEqual([{ disposition: 'human_owned' }]);
+      expect(b.pendingSteps).toBe(1);
+    });
+
+    it('the kill switch wins: with autonomy off the next message releases nothing', async () => {
+      const b = await start();
+      b.next(TWO_DOCUMENTS, TWO_DOCUMENTS);
+      await b.customer(CUSTOMER, 'wamid.1', 'Hola');
+      await settle(b);
+      await b.setAutonomy(false);
+      b.next(say('never sent'));
+      await b.customer(CUSTOMER, 'wamid.2', '¿hola?');
+      await settle(b);
+      expect(await handoffs(b)).toEqual([{ status: 'requested' }]);
+      expect(b.pendingSteps).toBe(1);
+    });
   });
 
   it('a gateway of another channel sharing the database never words this channel\'s fallback', async () => {

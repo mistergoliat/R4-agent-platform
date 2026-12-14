@@ -142,6 +142,39 @@ describe('outbound: honest classification of one submission', () => {
     expect(await new WhatsAppOutboundAdapter(closed).submit(submission, { timeoutMs: 2000 })).toMatchObject({ outcome: 'not_sent', errorClass: 'network_before_send' });
   });
 
+  it('(long text) a text over 4096 characters goes as consecutive parts, each within the limit, nothing lost', async () => {
+    const paragraph = (n: number) => `Párrafo ${n}: ${'disco olímpico de 20 kg '.repeat(60).trim()}`;
+    const long = Array.from({ length: 5 }, (_, i) => paragraph(i + 1)).join('\n\n'); // ~6.9k characters
+    const before = provider.sends.length;
+    const r = await new WhatsAppOutboundAdapter(config).submit({ ...submission, text: long }, { timeoutMs: 2000 });
+    const sent = provider.sends.slice(before);
+    expect(sent.length).toBe(3);
+    expect(sent.every((s) => s.text.length <= 4096)).toBe(true);
+    expect(sent.map((s) => s.text).join('\n\n')).toBe(long);
+    // The first part decides the outcome and carries the recorded id.
+    expect(r).toMatchObject({ outcome: 'accepted', errorClass: null, providerMessageId: sent[0]!.providerMessageId });
+  });
+
+  it('(long text) the first part decides; a later part that fails is partial_delivery, never a retry of what arrived', async () => {
+    const long = `${'a'.repeat(4000)}\n\n${'b'.repeat(4000)}`;
+    const adapter = new WhatsAppOutboundAdapter(config);
+    let before = provider.sends.length;
+    provider.script({ kind: 'status', status: 429, retryAfter: '1' });
+    expect(await adapter.submit({ ...submission, text: long }, { timeoutMs: 2000 })).toMatchObject({ outcome: 'not_sent', errorClass: 'rate_limited' });
+    expect(provider.sends.length - before).toBe(1); // only the first part was tried and refused: the whole text is safe to retry
+    before = provider.sends.length;
+    provider.script({ kind: 'accept' }, { kind: 'status', status: 503 });
+    expect(await adapter.submit({ ...submission, text: long }, { timeoutMs: 2000 })).toMatchObject({ outcome: 'accepted', errorClass: 'partial_delivery' });
+    expect(provider.sends.slice(before).map((s) => [s.text, s.providerMessageId !== null])).toEqual([['a'.repeat(4000), true], ['b'.repeat(4000), false]]);
+  });
+
+  it('(long text) a text at the limit, a caption and a buttons body are one message', async () => {
+    const before = provider.sends.length;
+    await new WhatsAppOutboundAdapter(config).submit({ ...submission, text: 'x'.repeat(4096) }, { timeoutMs: 2000 });
+    await new WhatsAppOutboundAdapter(config).submit({ ...submission, text: 'y '.repeat(3000), replyButtons: [{ id: 'ok', title: 'Ok' }] }, { timeoutMs: 2000 });
+    expect(provider.sends.length - before).toBe(2);
+  });
+
   it('never sends from another business number', async () => {
     const before = provider.sends.length;
     expect(await new WhatsAppOutboundAdapter(config).submit({ ...submission, accountRef: '5550001' }, { timeoutMs: 1000 })).toMatchObject({ outcome: 'rejected', errorClass: 'foreign_business_number' });

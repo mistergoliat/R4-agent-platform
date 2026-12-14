@@ -1,6 +1,6 @@
 import type { InputContext } from '@r4/contracts';
 import type { AutonomyControlsState } from './autonomy.js';
-import type { ContactFeedbackEvent, ConversationRating, OutboundDocument, ProviderStatusEvent, ReplyButton, SessionTranscriptEvent } from './channel.js';
+import type { ContactFeedbackEvent, ConversationRating, OutboundDocument, ProviderStatusEvent, ReplyButton, SessionTranscriptEvent, VerifiedAccount, VerifiedAccountEvent } from './channel.js';
 import type { DispatchDecision, DispatchFacts, OutboundOrigin, OutboundStatus, SubmissionDisposition, SubmissionResult } from './delivery.js';
 import type { InboundInspector } from './inspection.js';
 
@@ -489,6 +489,14 @@ export interface ProductionStore {
   conversations(limit: number): Promise<ConversationSummary[]>;
   /** (ADR-057 D3) Records the contact's presence on the open binding(s) of a conversation, only if newer. Returns rows changed. */
   recordPresence(conversationKey: string, state: 'present' | 'away', at: string): Promise<number>;
+  /**
+   * (ADR-084 D2) Writes the account the channel verified on the OPEN binding of the conversation (`account` null clears
+   * it), unless the proof is stale: issued more than 60 s before the last one was written. Returns rows changed (0: no
+   * open binding, or stale; nothing changes).
+   */
+  recordVerifiedAccount(channel: string, conversationKey: string, event: Pick<VerifiedAccountEvent, 'issuedAt' | 'account'>): Promise<number>;
+  /** (ADR-084 D3) The account verified on a task's binding (null: none), with the binding's channel and status. Null: the task has no binding. */
+  verifiedAccountByTask(taskId: string): Promise<{ readonly channel: string; readonly status: 'open' | 'closed'; readonly account: VerifiedAccount | null } | null>;
   /**
    * (ADR-067 D2) Records a contact's rating against the conversation's task (the rated reply's task for `message`,
    * else the conversation's open binding, else its newest one; null when none). Idempotent by (channel, eventId):

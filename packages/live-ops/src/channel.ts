@@ -164,6 +164,29 @@ export interface ContactBridgeEvent {
   readonly codeSha256: string;
 }
 
+/**
+ * (ADR-084 D2) An account a channel verified for one conversation: who issued the proof, the account's reference there,
+ * a display hint the contact recognizes (never the full identifier) and until when the proof holds. R4 never interprets
+ * `ref`; it is read only from that conversation's own binding, and it never links contacts (ADR-053).
+ */
+export interface VerifiedAccount {
+  readonly issuer: string;
+  readonly ref: string;
+  readonly hint: string;
+  readonly until: string;
+}
+
+/**
+ * (ADR-084 D2) The channel verified the conversation's account (`account`), or that it has none now (null clears it).
+ * `issuedAt` is when the proof was issued. Never an input: nothing wakes, the agent never sees it.
+ */
+export interface VerifiedAccountEvent {
+  readonly accountRef: string;
+  readonly conversationRef: string;
+  readonly issuedAt: string;
+  readonly account: VerifiedAccount | null;
+}
+
 export interface ParsedNotification {
   readonly inbound: readonly CanonicalInbound[];
   readonly statuses: readonly ProviderStatusEvent[];
@@ -172,6 +195,9 @@ export interface ParsedNotification {
   readonly feedback?: readonly ContactFeedbackEvent[];
   readonly transcripts?: readonly SessionTranscriptEvent[];
   readonly bridges?: readonly ContactBridgeEvent[];
+  readonly verifiedAccounts?: readonly VerifiedAccountEvent[];
+  /** (ADR-084) Why each account proof was dropped without effect (not verified, or not configured): for metrics only. */
+  readonly droppedAccountProofs?: readonly string[];
 }
 
 export type HeaderBag = Readonly<Record<string, string | undefined>>;
@@ -249,6 +275,35 @@ export function replyButtonsProblem(buttons: readonly ReplyButton[]): string | n
   if (buttons.some((b) => !/^[a-z][a-z0-9_.:-]{0,63}$/.test(b.id))) return 'a reply button id must be a plain key';
   if (buttons.some((b) => b.title.trim().length === 0 || [...b.title].length > 20)) return 'a reply button title has 1 to 20 characters';
   return null;
+}
+
+/**
+ * Splits a text into the parts a provider accepts (`fits`), at paragraph, then line, then word boundaries (a word longer
+ * than a part is cut by characters). A text that fits is returned whole.
+ */
+export function splitTextParts(text: string, fits: (part: string) => boolean): string[] {
+  if (fits(text)) return [text];
+  const parts: string[] = [];
+  let current = '';
+  const push = (piece: string, sep: string) => {
+    const joined = current ? `${current}${sep}${piece}` : piece;
+    if (fits(joined)) current = joined;
+    else {
+      if (current) parts.push(current);
+      current = piece;
+    }
+  };
+  for (const paragraph of text.split(/\n{2,}/)) {
+    if (fits(paragraph)) push(paragraph, '\n\n');
+    else
+      for (const line of paragraph.split('\n'))
+        for (const word of line.split(' ')) {
+          if (fits(word)) push(word, ' ');
+          else for (const ch of word) push(ch, '');
+        }
+  }
+  if (current) parts.push(current);
+  return parts;
 }
 
 export interface OutboundChannelAdapter {

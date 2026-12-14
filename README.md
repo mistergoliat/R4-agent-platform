@@ -120,6 +120,8 @@ ejecutan con `FakeModelProvider` y la capability sintética
 | `R4_MODEL_MAX_REQUESTS_PER_MINUTE` | — (sin límite) | Cuota de este proceso en la cuenta del proveedor de modelo: como máximo N llamadas inician en cualquier ventana móvil de 61 s; una ráfaga espera (hasta el timeout de la llamada o una ventana, lo mayor) en vez de recibir 429; un 429 del proveedor llena la ventana local. Nunca en `production.env` (lo carga también el lane). La suma entre procesos que comparten la key debe quedar bajo el límite de la cuenta (docs/architecture/R4_MODEL_RATE_GUARD_AND_CAPACITY.md) |
 | `R4_EXEC_MAX_RUN_RECOVERIES` | `3` | Takeovers antes de abandonar un run (`lease_lost`) |
 | `R4_EXEC_MAX_RUN_FAILURE_RECOVERIES` | `1` | (ADR-028) Runs nuevas tras fallos recuperables consecutivos (`invalid_decision`, `model_failure` reintentable) antes de pasar la task a un humano; `0` = handoff al primer fallo |
+| `R4_MODEL_RETRY_DELAY_MS` | `2000` | (ADR-028, enmienda 2) Espera antes del único reintento de una llamada al modelo que el proveedor falló sin responder (5xx o transporte); nunca para timeout, 429 o fallas no reintentables; `0` = sin reintento |
+| `R4_PROD_RUN_FAILURE_RESUMES_PER_HOUR` | `3` | (ADR-028, enmienda 2) El siguiente mensaje del contacto libera un handoff de plataforma por falla de run que nadie aceptó, salvo que la task ya tenga más de N de esos handoffs en la última hora; `0` = el handoff espera a una persona (regla anterior). Variable del gateway de canal |
 | `R4_EXEC_MAX_WRITE_ACTIONS` | `0` | (D) Acciones de escritura por task (el `maxWrites` de la task puede reducirlo). `0` = el worker no escribe; con `0` las capabilities de escritura ni se ofrecen al modelo |
 | `R4_CONTEXT_BUDGET_MODE` | `unbounded` | Presupuesto de contexto (ADR-015): `unbounded` = R4 no impone límite propio (nada se excluye ni compacta por presupuesto); `fixed` = acotado |
 | `R4_CONTEXT_MAX_TOKENS` | — | Obligatorio sólo con `fixed`: techo en tokens estimados. `contextPolicy.maxContextTokens` del agente puede ajustarlo en ambos modos |
@@ -342,6 +344,10 @@ curl -s $GATEWAY/ready/r4   # readiness AGREGADA: canal + ≥ 1 worker de produc
 | `R4_WHATSAPP_APP_SECRET` / `_VERIFY_TOKEN` / `_ACCESS_TOKEN` / `_PHONE_NUMBER_ID` | — | Secretos del número canary (nunca persistidos) |
 | `R4_WHATSAPP_GRAPH_VERSION` / `_GRAPH_BASE_URL` | `v25.0` / Graph | Contrato oficial de la Cloud API |
 | `R4_GATEWAY_HOST` / `R4_GATEWAY_PORT` / `R4_GATEWAY_DISPATCH` | `127.0.0.1` / 8090 / `true` | Proceso gateway |
+| `R4_WEB_STORE_SESSION_KEY` | — (apagado) | (ADR-084, gateway web) Llave con que la tienda firma la constancia de sesión. Sin ella, todo evento `store_session` se descarta. Con ella: 32–200 caracteres y distinta de `R4_WEB_SHARED_SECRET` (el servidor del chat nunca la tiene). Secreta: nunca se imprime |
+| `R4_WEB_STORE_SESSION_SHOP` | — (obligatoria con la llave) | (ADR-084) La tienda que firma (slug); una constancia de otra tienda se descarta. En el worker, también la única tienda cuyas cuentas se leen |
+| `R4_CUSTOMER_PROFILE_BASE_URL` / `_BEARER_TOKEN` | — (obligatorias si el perfil da `customer.store_orders`) | (ADR-084, worker) Perfil de cliente para los pedidos de la tienda; el token necesita `customer.store_orders.read`. https (http sólo loopback); fuera de loopback exige `R4_PROD_ALLOW_NETWORK=true`. Sin ellas un perfil que da la capacidad no compone |
+| `R4_CUSTOMER_STORE_ORDERS_TIMEOUT_MS` | 1500 | (ADR-084) Plazo por lectura, 200–2500; vencido ⇒ «sin sesión» |
 
 Operador (sólo API, identidad por `TrustedHumanContext`):
 `GET /v1/production/{conversations,attention,metrics,controls}`,

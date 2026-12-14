@@ -42,8 +42,9 @@ describe('opportunity labeled set', () => {
   it('(owner 2026-11-26) web and WhatsApp volume-price requests are traspaso, segment mayorista, with the handoff signal; other B2B needs keep the normal flows', () => {
     const webWa = [...opportunityCasesOf('web'), ...opportunityCasesOf('whatsapp')];
     const volume = webWa.filter((c) => c.expected?.segment === 'mayorista');
-    // A reseller, a distributor, a school and a gym asking for volume prices: all mayorista.
-    expect(volume.map((c) => c.id).sort()).toEqual(['opp-05-mayorista-compra', 'opp-06-mayorista-cotizacion', 'opp-26-colegio-volumen', 'opp-wa-04-mayorista', 'opp-wa-08-gimnasio-volumen']);
+    // Resellers and distributors; on WhatsApp (sales-production, old rule) a gym too. (Owner 2026-12-10, web @34) A school asking for volume prices on the web is a project: traspaso to the projects team, not mayorista.
+    expect(volume.map((c) => c.id).sort()).toEqual(['opp-05-mayorista-compra', 'opp-06-mayorista-cotizacion', 'opp-wa-04-mayorista', 'opp-wa-08-gimnasio-volumen']);
+    expect(OPPORTUNITY_LABELED_SET.find((c) => c.id === 'opp-26-colegio-volumen')!.expected).toEqual({ trigger: 'traspaso', intent: 'cotizacion', segment: 'institucional', complexity: 'proyecto' });
     for (const c of volume) {
       expect(c.expected!.trigger, c.id).toBe('traspaso');
       expect(c.signals, c.id).toEqual(['traspaso']);

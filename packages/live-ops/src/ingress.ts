@@ -299,9 +299,20 @@ export class ChannelIngress {
         emitTelemetry(this.#o.logger, 'contact.bridge_code', { channel, outcome: recorded, correlationId });
       });
     }
+    // (ADR-084 D2) An account the channel verified for a conversation: kept on its open binding only, never an input.
+    // The account itself is never logged (only the outcome).
+    for (const reason of parsed.droppedAccountProofs ?? []) emitTelemetry(this.#o.logger, 'channel.verified_account', { channel, outcome: 'dropped', reason: reason.slice(0, 32), correlationId });
+    let accounts = 0;
+    for (const a of parsed.verifiedAccounts ?? []) {
+      await isolated('verified_account', async () => {
+        const written = await this.#o.store.recordVerifiedAccount(channel, conversationKey(this.#o.secrets.identityHashKey, channel, a.accountRef, a.conversationRef), a);
+        accounts += written;
+        emitTelemetry(this.#o.logger, 'channel.verified_account', { channel, outcome: written === 0 ? 'not_applied' : a.account ? 'recorded' : 'cleared', correlationId });
+      });
+    }
     // Something was not made durable: the provider re-delivers the notification (what already landed is a duplicate).
     if (threw > 0) return { status: 500, body: { error: 'partial_failure', failed: threw } };
-    return { status: 200, body: { ok: true, ...results, ...(parsed.presence ? { presence } : {}), ...(parsed.feedback ? { feedback } : {}), ...(parsed.transcripts ? { transcripts } : {}), ...(parsed.bridges ? { bridges } : {}), ...(adapter.returnsOutcomes ? { landed } : {}) } };
+    return { status: 200, body: { ok: true, ...results, ...(parsed.presence ? { presence } : {}), ...(parsed.feedback ? { feedback } : {}), ...(parsed.transcripts ? { transcripts } : {}), ...(parsed.bridges ? { bridges } : {}), ...(parsed.verifiedAccounts ? { accounts } : {}), ...(adapter.returnsOutcomes ? { landed } : {}) } };
   }
 
   /**
@@ -606,7 +617,11 @@ export class ChannelIngress {
           } else {
             const state = await store.taskState(binding.taskId);
             quiet = (optOut || commentOn !== null) && !hold && !state?.humanOwned;
-            const result = await temporal.submitInput(binding.taskId, input, actor, record.correlationId, quiet ? { quiet } : hold && !state?.humanOwned ? { hold } : {});
+            // (ADR-028, amendment 2) The contact wrote again: a run-failure handoff nobody accepted is released (bounded per hour).
+            // ponytail: media and the opt-out words were classified above as human-owned, so the first message after a
+            // failure resumes on text only (an image arrives as its marker); classify after the release if that matters.
+            const resume = !hold && !optOut && config.runFailureResumesPerHour ? { resumeAfterRunFailure: config.runFailureResumesPerHour } : {};
+            const result = await temporal.submitInput(binding.taskId, input, actor, record.correlationId, quiet ? { quiet } : hold && !state?.humanOwned ? { hold } : resume);
             ({ inputId, held } = result);
             taskId = binding.taskId;
           }

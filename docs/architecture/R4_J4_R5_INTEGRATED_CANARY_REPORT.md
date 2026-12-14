@@ -28,7 +28,7 @@ CUSTOMER_REAL_DATA_ACCESS_BLOCKED
 
 | Aspecto | Observado | Consecuencia |
 |---|---|---|
-| Host | `ip-172-31-1-183`, Amazon Linux 2023, 2 vCPU, 3,8 GB de RAM **sin swap** (~1,7 GB disponibles), 9,9 GB de disco libre | Memoria ajustada. Todo se compiló fuera del host y se instalaron solo dependencias de producción |
+| Host | `PRODUCTION_HOST`, Amazon Linux 2023, 2 vCPU, 3,8 GB de RAM **sin swap** (~1,7 GB disponibles), 9,9 GB de disco libre | Memoria ajustada. Todo se compiló fuera del host y se instalaron solo dependencias de producción |
 | Gestión de procesos | pm2 (CRM, catalog, customer-profile, gateway, worker y scheduler de R4), Docker, nginx | El canary corre fuera de pm2 (`setsid` y archivos de pid): un `pm2 restart all` o `pm2 save` de producción no lo toca |
 | R4 productivo | `~/R4-agent-platform` en `ef5a354`, **`sales-production@2`**, rollout 0 % con allowlist | Discrepancia documental: los documentos dicen `@3` |
 | WhatsApp | nginx `/v1/channels/whatsapp/webhook` → `127.0.0.1:8090` (gateway productivo) | No se tocó (Fase 5) |
