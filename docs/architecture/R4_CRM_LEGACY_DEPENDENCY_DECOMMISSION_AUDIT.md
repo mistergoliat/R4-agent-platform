@@ -2,7 +2,7 @@
 
 - **Date:** 2026-10-08, live evidence collected 19:07–19:30 UTC.
 - **Mode:** read-only. Nothing was stopped, restarted, removed, reconfigured, committed or pushed.
-- **EC2 access:** the same operator path used by earlier audits (`R4-J1D_PRODUCTION_CATALOG_CLOSURE.md:440`): `ssh ec2-user@98.80.166.131`, key `crm.pem`, `StrictHostKeyChecking=yes`.
+- **EC2 access:** the same operator path used by earlier audits (`R4-J1D_PRODUCTION_CATALOG_CLOSURE.md:440`): `ssh OPERATOR@PRODUCTION_HOST`, key `OPERATOR_KEY`, `StrictHostKeyChecking=yes`.
 - **How secrets were handled:**
   - No credential or raw env value was printed.
   - Env files were reduced to variable **names** plus a coarse target class (for example `[r4-postgres:55432]`).
@@ -26,11 +26,11 @@ All claims about the code below refer to the local HEADs above. All claims about
 
 ---
 
-## B. CRM service inventory (live, EC2 `ip-172-31-1-183`, Amazon Linux 2023)
+## B. CRM service inventory (live, EC2 `PRODUCTION_HOST`, Amazon Linux 2023)
 
 The host has 2 vCPU, 3835 MB RAM (1642 MB available) and no swap. Root FS is 10 GB with **1.9 GB free (81 % used)**.
 
-### PM2 processes (user `ec2-user`, daemon PM2 v7.0.3; `dump.pm2` saved 2026-10-04 lists all 11)
+### PM2 processes (user `OPERATOR`, daemon PM2 v7.0.3; `dump.pm2` saved 2026-10-04 lists all 11)
 
 | pm2 name | Status | Started / restarts | Command | RSS of process tree |
 |---|---|---|---|---|
@@ -46,9 +46,9 @@ RSS sums overlap on shared pages. Treat ≈ 1.1 GB as an upper bound for CRM pro
 
 | Item | Detail |
 |---|---|
-| Docker container `crm-customer-360-mariadb` | mariadb:11.4. Compose project `infra`, from `/home/ec2-user/CRM-Customer-360/infra/docker-compose.dev.yml` with `infra/.env`. Listens `127.0.0.1:3306`. Volume `infra_main_management_mariadb_data` (419 MB). `restart=unless-stopped`. RSS ≈ 210 MB |
+| Docker container `crm-customer-360-mariadb` | mariadb:11.4. Compose project `infra`, from `/home/OPERATOR/CRM-Customer-360/infra/docker-compose.dev.yml` with `infra/.env`. Listens `127.0.0.1:3306`. Volume `infra_main_management_mariadb_data` (419 MB). `restart=unless-stopped`. RSS ≈ 210 MB |
 | nginx (`/etc/nginx/nginx.conf`, single file, Certbot TLS for `98-80-166-131.sslip.io`) | `location = /v1/channels/whatsapp/webhook` → `127.0.0.1:8090` (R4 gateway). `location /` → `127.0.0.1:3000` (**crm-web**) |
-| Checkout `/home/ec2-user/CRM-Customer-360` | 1.3 GB |
+| Checkout `/home/OPERATOR/CRM-Customer-360` | 1.3 GB |
 | Cron / systemd / timers | **None** for CRM. No user or root crontab and no CRM systemd units. Only OS timers exist |
 
 ### Other tenants on the same host (not CRM)
@@ -59,7 +59,7 @@ RSS sums overlap on shared pages. Treat ≈ 1.1 GB as an upper bound for CRM pro
 | `r4-sales-worker` | — |
 | `r4-scheduler` | — |
 | `r4-production-postgres` | `127.0.0.1:55432`, compose dir `~/.config/r4` |
-| `catalog-service` | `127.0.0.1:4010`. Reads PrestaShop MariaDB on a private VPC host `172.31.24.181:3306` |
+| `catalog-service` | `127.0.0.1:4010`. Reads PrestaShop MariaDB on a private VPC host `PRIVATE_ADDRESS:3306` |
 | `customer-profile` | `*:3010` |
 | `quote-service` | pm2 stopped, 2595 restarts |
 | `pesaschile-quote-service-postgres` | Exited (255) 3 weeks ago |
@@ -227,7 +227,7 @@ Root FS: `/dev/nvme0n1p1` 10 G, 8.1 G used, **1.9 G available**. Inodes 5 %. Eve
 | Consumer | Size | Owner | Exclusive? |
 |---|---|---|---|
 | `/usr` | 2.6 G | OS | — |
-| `/home/ec2-user/CRM-Customer-360` | **1.3 G**: `node_modules` 592 M, `.next` 541 M, `.git` 50 M, `docs` 34 M, `tmp` 15 M, `artifacts` 2.3 M | CRM | yes, except `infra/` (MariaDB compose) |
+| `/home/OPERATOR/CRM-Customer-360` | **1.3 G**: `node_modules` 592 M, `.next` 541 M, `.git` 50 M, `docs` 34 M, `tmp` 15 M, `artifacts` 2.3 M | CRM | yes, except `infra/` (MariaDB compose) |
 | `/var/lib/docker/containers/a9947f6d…` (`pesaschile-quote-service-postgres` json log, **989 179 937 B**, last write 2026-09-14, container Exited) | **944 M** | **Quote Service** (not CRM) | yes |
 | `/var/lib/docker/overlay2` + images (postgres:16-alpine 294 M, mariadb:11.4 334 M) | 626 M | shared | no |
 | Volume `infra_main_management_mariadb_data` | 419 M | **shared** (CRM + customer-profile) | no |

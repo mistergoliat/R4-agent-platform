@@ -8,7 +8,7 @@ date: 2026-10-27
 # Verificación de la evidencia J4-R5 (EC2, solo lectura)
 
 **Acceso.** Autorizado por el owner el 2026-10-27, estrictamente de solo lectura:
-- host `ip-172-31-1-183` vía SSH con la llave del owner;
+- host `PRODUCTION_HOST` vía SSH con la llave del owner;
 - comandos: `cat`, `ls`, `sha256sum -c`, `ps`, `ss`, `docker ps`, `pm2 jlist` (solo nombres de variables de
   perfil, modo y rollout, nunca claves);
 - `psql` con `default_transaction_read_only = on` sobre el Postgres del canary.

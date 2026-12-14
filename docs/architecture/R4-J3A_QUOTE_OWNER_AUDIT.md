@@ -12,7 +12,7 @@ Evidence sources:
 | Source | Ref |
 |---|---|
 | Quote Service repo | `E:\dev\codex\MS\MS-pesaschile-quote-service` @ `fade75d` (main = origin/main). Paths below are relative to that repo unless prefixed `R4:` or `CRM:` |
-| Production deployment | EC2 `Master`, `/home/ec2-user/services/MS-pesaschile-quote-service` @ `b504f75` (diff to `fade75d` = branding / PDF layout / smoke script only; no API, domain or schema change) |
+| Production deployment | EC2 `Master`, `/home/OPERATOR/services/MS-pesaschile-quote-service` @ `b504f75` (diff to `fade75d` = branding / PDF layout / smoke script only; no API, domain or schema change) |
 | Previous caller (precedent) | `CRM:` = `E:\dev\codex\CRM-Customer-360` |
 | R4 | `R4:` = this repository @ `ae76a9e` |
 
@@ -84,8 +84,8 @@ Answers to the goal questions:
 | Repo / service | `MS-pesaschile-quote-service`, `SERVICE_NAME=pesaschile-quote-service` | `package.json`, `src/infrastructure/config/env.ts:49` |
 | Runtime | Node ≥20 (prod runs Node 22.23.1), TypeScript, Fastify 5, zod 4, `pg`, `decimal.js`, `pdfmake` | `package.json:52-58`; prod error log |
 | Entrypoint | `node dist/server.js` (`npm start`) | `src/server.ts`, `package.json:13` |
-| Host/port | env `HOST` (default `0.0.0.0`) / `PORT` (default 3000). Prod: port **3011**, bound on all interfaces (127.0.0.1, 172.31.1.183, docker bridges) | `env.ts:33-34`; prod out log "Server listening at http://172.31.1.183:3011" |
-| Process manager | pm2 `quote-service` (fork, `npm start`, cwd `/home/ec2-user/services/MS-pesaschile-quote-service`). A Dockerfile exists but prod does not use it | prod `pm2 describe`; `Dockerfile` |
+| Host/port | env `HOST` (default `0.0.0.0`) / `PORT` (default 3000). Prod: port **3011**, bound on all interfaces (127.0.0.1, PRIVATE_ADDRESS, docker bridges) | `env.ts:33-34`; prod out log "Server listening at http://PRIVATE_ADDRESS:3011" |
+| Process manager | pm2 `quote-service` (fork, `npm start`, cwd `/home/OPERATOR/services/MS-pesaschile-quote-service`). A Dockerfile exists but prod does not use it | prod `pm2 describe`; `Dockerfile` |
 | Database | PostgreSQL, schema `quote_service`, `DATABASE_URL`, pool 10, query timeout 15 s; migrations run explicitly (no auto-migrate) | `env.ts:43-48`; `migrations/000001_baseline.cjs:2`; README "Production Notes" |
 | Auth | Single static Bearer token `SERVICE_AUTH_TOKEN`, constant-time compare, on `/v1/quotes*` and `/v1/documents*`; `/health*` open | `src/http/service-auth.ts`; `quote-route.ts:248-255`; `document-route.ts` preHandler |
 | Network boundary | Internal only by intent (no TLS in-process, plain HTTP). Exposure beyond the host depends on the EC2 security group (not audited) | `server.ts` `app.listen`; prod listen addresses |
@@ -589,7 +589,7 @@ id`. Approver identity cannot be carried except by choosing it as
 - One shared static bearer token for all callers; no per-caller identity or
   authorization model (`service-auth.ts`). Weak tokens rejected in production
   (`env.ts:98-126`). R4 would need its own copy of the token (new secret).
-- No TLS; listens on all interfaces in prod (172.31.1.183:3011). Must stay on
+- No TLS; listens on all interfaces in prod (PRIVATE_ADDRESS:3011). Must stay on
   localhost / private network (security group not audited).
 - No CORS (server-to-server).
 - PII: customer snapshot stored in jsonb; error responses sanitized

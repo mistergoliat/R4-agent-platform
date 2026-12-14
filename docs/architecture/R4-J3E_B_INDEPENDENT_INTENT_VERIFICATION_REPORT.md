@@ -265,7 +265,7 @@ Harness, Quote V2, Catalog, Shipping: **0 changes**.
 
 | Check | Finding |
 |---|---|
-| Who can reach the canary database | `r4-sales-canary-postgres` publishes `5432` only on `127.0.0.1:55434`. There is one login role (`r4canary`) and no other client was connected. Credentials exist only in `~/.config/r4-canary/*` (0600, `ec2-user`); `production.env` does not reference the canary. |
+| Who can reach the canary database | `r4-sales-canary-postgres` publishes `5432` only on `127.0.0.1:55434`. There is one login role (`r4canary`) and no other client was connected. Credentials exist only in `~/.config/r4-canary/*` (0600, `OPERATOR`); `production.env` does not reference the canary. |
 | Processes that could create inputs | No R4 API process runs on the host (no `apps/api`). The production gateway, worker and scheduler use the production database. The canary runtime (worker, scheduler, delivery) creates no inputs. During the run, the **only** producer was the operator's `sales:canary send` (real `ChannelIngress`, synthetic channel). |
 | Existing inputs | All `channel:r4-synthetic`, actor kind `user` |
 | Model | The `@6` composition registers no capability that creates inputs, and no agent decision type does |
