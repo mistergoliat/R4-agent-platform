@@ -43,7 +43,7 @@ const DISQUALIFIERS = /[?¿]|\b(no|nunca|todavia|aun|pero|aunque|si\s+es\s+que|c
  * request is never taken as acceptance, whatever the agent proposes. Every other control (the exact offer presented
  * and delivered, immediacy, the window, prices, stock, F1 limits, idempotency, concurrency) is unchanged.
  */
-export const INTENT_GUARD_VERSION = 'r4-sales-intent-guard-es-v1';
+export const INTENT_GUARD_VERSION = 'r4-sales-intent-guard-es-v2';
 const INTENT_MAX_LENGTH = 400;
 /** A reply made only of approving emojis: the agent may take it as acceptance. */
 const POSITIVE_EMOJI_ONLY = /^(?:\s|👍[🏻-🏿]?|✅|👌[🏻-🏿]?|🙌[🏻-🏿]?|💯|🤝|✔️?|☑️?|🙏[🏻-🏿]?|😊|🙂|😀|😃|😄|😁|🔥|💪[🏻-🏿]?)+$/u;
@@ -77,7 +77,9 @@ const INTENT_DISQUALIFIERS = new RegExp(
     // pickup and carriers are never "issue this offer as presented" (pickup is offered only when an owner returns it)
     String.raw`\b(retir\w*|starken|chilexpress|blue\s*express|bluexpress|correos|pullman|varmontt)\b`,
     String.raw`\b(esta\s+bien\s+asi|asi\s+esta\s+bien)\b`,
-    String.raw`^(ok\s+)?gracias(\s+igual)?$`,
+    // (v2, review 2026-12-12) a reply that only thanks is never an acceptance: «muchas gracias», «gracias por la info».
+    // ponytail: closed list; other ways of only thanking still reach the agent's reading.
+    String.raw`^(ok\s+)?(muchas\s+|muchisimas\s+|mil\s+)?gracias(\s+igual|\s+por\s+(la\s+info\w*|todo|la\s+ayuda|tu\s+ayuda|su\s+ayuda))?$`,
     String.raw`\d`,
   ].join('|'),
 );
