@@ -319,6 +319,12 @@ export interface OutboundChannelAdapter {
   /** True when `submit` sends `submission.replyButtons`; otherwise such an outbound is refused before any provider call. */
   readonly supportsReplyButtons?: boolean;
   /**
+   * (ADR-029 §8, amendment 1) True only when the provider treats a repeated submission with the same
+   * `idempotencyKey` as the same message (one message, same id). Then an `unknown` is re-sent with that key
+   * within the same `maxAttempts` budget; otherwise `unknown` is never re-sent.
+   */
+  readonly dedupesByIdempotencyKey?: boolean;
+  /**
    * One submission. Must classify honestly: `unknown` whenever the request
    * may have reached the provider without a definitive answer. Must never
    * retry by itself (the delivery owner decides).

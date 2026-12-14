@@ -120,6 +120,15 @@ describe('after a submission', () => {
     expect(dispositionAfterSubmission(result({ outcome: 'not_sent', retryAfterMs: 2000 }), 1, { maxAttempts: 3 })).toEqual({ status: 'pending', retryInMs: 2000 });
     expect(dispositionAfterSubmission(result({ outcome: 'not_sent' }), 3, { maxAttempts: 3 })).toEqual({ status: 'failed' });
   });
+
+  it('(ADR-029 §8, amendment 1) a provider that dedupes the idempotency key gets its unknowns re-sent, within the same budget', () => {
+    const dedupes = { maxAttempts: 3, retryUnknown: true };
+    expect(dispositionAfterSubmission(result({ outcome: 'unknown' }), 1, dedupes)).toEqual({ status: 'pending', retryInMs: 2000 });
+    expect(dispositionAfterSubmission(result({ outcome: 'unknown', retryAfterMs: 0 }), 2, dedupes)).toEqual({ status: 'pending', retryInMs: 0 });
+    expect(dispositionAfterSubmission(result({ providerMessageId: null }), 1, dedupes)).toEqual({ status: 'unknown' });
+    expect(dispositionAfterSubmission(result({ outcome: 'unknown' }), 3, dedupes)).toEqual({ status: 'unknown' });
+    expect(dispositionAfterSubmission(result({ outcome: 'unknown' }), 1, { maxAttempts: 3, retryUnknown: false })).toEqual({ status: 'unknown' });
+  });
 });
 
 describe('provider evidence is monotonic', () => {

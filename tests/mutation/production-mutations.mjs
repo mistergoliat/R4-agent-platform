@@ -71,7 +71,7 @@ const MUTATIONS = [
   },
   {
     name: 'retry an unknown delivery blindly',
-    edits: [{ file: DELIVERY, from: "    case 'unknown':\n      return { status: 'unknown' };", to: "    case 'unknown':\n      return attempt < policy.maxAttempts ? { status: 'pending', retryInMs: 0 } : { status: 'unknown' };" }],
+    edits: [{ file: DELIVERY, from: 'return policy.retryUnknown && attempt < policy.maxAttempts', to: 'return attempt < policy.maxAttempts' }],
     tests: [UNIT, HARDENING],
   },
   {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createSilentLogger } from '@r4/observability';
-import { OutboundDeliveryRuntime } from '@r4/live-ops';
+import { OutboundDeliveryRuntime, type OutboundChannelAdapter, type OutboundSubmission, type SubmissionResult } from '@r4/live-ops';
 import { WhatsAppOutboundAdapter, loadWhatsAppCloudConfig } from '@r4-adapters/whatsapp-cloud';
 import { notification, signNotification } from '@r4-adapters/whatsapp-cloud/testing';
 import { ACCESS_TOKEN, APP_SECRET, CANARY_PHONE_ID, IDENTITY_KEY, LiveOpsTestbed, OPERATOR, VERIFY_TOKEN, keyOf, say } from '../support/live-ops.js';
@@ -221,6 +221,43 @@ describe('outbound identity, dispatch and unknown outcomes', () => {
     await bed!.deliver();
     const statuses = (await bed!.store.outboundForTask(taskId)).map((o) => [o.status, o.errorClass]);
     expect(statuses).toEqual([['accepted', null], ['unknown', 'provider_5xx'], ['unknown', 'network_after_send']]);
+  });
+
+  it('(ADR-029 §8, amendment 1) a provider that dedupes the idempotency key gets an unknown re-sent with the same key, within the budget', async () => {
+    await withPendingResponse('reintento con la misma clave');
+    const sent: OutboundSubmission[] = [];
+    const answers: SubmissionResult['outcome'][] = ['unknown', 'accepted'];
+    const dedupes: OutboundChannelAdapter = {
+      channel: 'whatsapp', bindingKind: 'local-fake', contractRef: 'test:dedupes-by-idempotency-key', customerWindowMs: null, dedupesByIdempotencyKey: true,
+      submit: (submission) => {
+        sent.push(submission);
+        const outcome = answers.shift() ?? 'unknown';
+        return Promise.resolve(outcome === 'accepted'
+          ? { outcome, providerMessageId: `edge-${sent.length}`, httpStatus: 201, errorClass: null, errorCode: null, retryAfterMs: null, latencyMs: 1 }
+          : { outcome, providerMessageId: null, httpStatus: 502, errorClass: 'provider_5xx', errorCode: null, retryAfterMs: 0, latencyMs: 1 });
+      },
+    };
+    const runtime = new OutboundDeliveryRuntime({ store: bed!.store, adapters: [dedupes], config: bed!.production.config, owner: 'gateway-dedupe', logger: createSilentLogger() });
+    const pass = async () => { await runtime.tick(); await new Promise((r) => setTimeout(r, 20)); };
+    await pass();
+    await pass();
+    const taskId = await bed!.taskOf(CUSTOMER);
+    const [first] = await bed!.store.outboundForTask(taskId);
+    expect(first).toMatchObject({ status: 'accepted', attempts: 2, providerMessageId: 'edge-2' });
+    expect(sent.map((x) => [x.outboundId, x.idempotencyKey, x.attempt])).toEqual([[first!.outboundId, sent[0]!.idempotencyKey, 1], [first!.outboundId, sent[0]!.idempotencyKey, 2]]);
+    expect((await bed!.store.attempts(first!.outboundId)).map((a) => [a.outcome, a.errorClass])).toEqual([['unknown', 'provider_5xx'], ['accepted', null]]);
+
+    // Out of budget it stays unknown, for the operator, and is never sent again.
+    const budget = bed!.production.config.outbound.maxAttempts;
+    bed!.next(say('segundo'));
+    await bed!.customer(CUSTOMER, 'wamid.in.2', 'y?');
+    await bed!.runAgent();
+    sent.length = 0;
+    for (let i = 0; i <= budget; i += 1) await pass();
+    const second = (await bed!.store.outboundForTask(taskId))[1]!;
+    expect(second).toMatchObject({ status: 'unknown', attempts: budget });
+    expect(sent).toHaveLength(budget);
+    expect((await bed!.api.production.attention()).production.unknownOutbound.map((x) => x.outboundId)).toEqual([second.outboundId]);
   });
 
   it('a gateway of another channel sharing the database never claims (or rejects) this channel\'s outbound', async () => {

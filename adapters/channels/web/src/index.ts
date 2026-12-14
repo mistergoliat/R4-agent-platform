@@ -347,6 +347,8 @@ export class WebOutboundAdapter implements OutboundChannelAdapter {
   readonly bindingKind = 'real' as const;
   readonly contractRef = WEB_EDGE_CONTRACT_REF;
   readonly customerWindowMs = null;
+  /** The edge answers a repeated idempotencyKey with the same messageId and shows the message once. */
+  readonly dedupesByIdempotencyKey = true;
   readonly #config: WebChannelConfig;
   readonly #fetch: WebFetch;
 

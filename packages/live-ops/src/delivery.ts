@@ -154,6 +154,8 @@ export interface SubmissionResult {
 
 export interface RetryPolicy {
   readonly maxAttempts: number;
+  /** (ADR-029 §8, amendment 1) Only for a provider that dedupes a repeated idempotency key: an unknown is re-sent with the same key. */
+  readonly retryUnknown?: boolean;
 }
 
 export type SubmissionDisposition =
@@ -168,7 +170,7 @@ export function dispositionAfterSubmission(result: SubmissionResult, attempt: nu
     case 'accepted':
       return result.providerMessageId ? { status: 'accepted' } : { status: 'unknown' };
     case 'unknown':
-      return { status: 'unknown' };
+      return policy.retryUnknown && attempt < policy.maxAttempts ? { status: 'pending', retryInMs: result.retryAfterMs ?? Math.min(1000 * 2 ** attempt, 60_000) } : { status: 'unknown' };
     case 'rejected':
       return { status: 'failed' };
     case 'not_sent':
