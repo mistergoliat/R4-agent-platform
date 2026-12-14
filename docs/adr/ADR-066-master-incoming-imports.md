@@ -1,8 +1,9 @@
 # ADR-066 — Master: Pesín consulta si un producto sin stock viene en camino
 
 - **Identificador:** `R4-MASTER-INCOMING-01`
-- **Estado:** **Propuesto.** No autoriza código ni despliegues. Cada fase necesita autorización explícita del owner.
-- **Fecha:** 2026-11-25. **Revisado:** 2026-12-14 (Decisión 6, preventa).
+- **Estado:** **Aceptado** (owner, 2026-12-14: «si dale, podemos activarlo en QA sin problema»). Autoriza M1 y la
+  activación solo en QA. La activación en producción (M2) y M3 necesitan autorización aparte.
+- **Fecha:** 2026-11-25. **Revisado:** 2026-12-14 (Decisión 6, preventa; aceptado).
 - **Mandato:** owner, 2026-11-25.
   - Compartió la documentación de la API de Master, el ERP interno: `GET /api/preventas/importaciones`.
   - Definió el alcance: «las estrategias de precios, costos y todo lo demás no está publicado todavía. Podría ser que
@@ -95,8 +96,7 @@ La lectura entrega la fecha ya convertida en la frase que corresponde; Pesín no
 
 | Pieza | Dónde | Por qué |
 |---|---|---|
-| Cliente HTTP de Master y su esquema | Adaptador de dominio `adapters/domains/master` | Importaciones y preventa son conceptos de dominio: nunca en Core |
-| Cliente HTTP del catálogo de preventa y su esquema | Adaptador de dominio `adapters/domains/presale` | Otro sistema, otra fuente y sin token: no se mezcla con el de Master |
+| Clientes HTTP de Master y del catálogo de preventa, con sus esquemas | Junto a la lectura, en el paquete de Ventas (`agents/sales/src/capabilities/catalog-incoming.ts`), como `customer.store_orders` (ADR-084) | Importaciones y preventa son conceptos de dominio: nunca en Core. Una sola lectura los usa; un paquete aparte por cliente no se justifica. Cada fuente tiene su configuración y su copia; la de preventa no lleva token |
 | La lectura `catalog.incoming` y sus frases | Paquete de Ventas | Las reglas de las Decisiones 2 y 6 son de Ventas |
 | La copia de la oferta y la del catálogo de preventa | En memoria de cada worker, renovadas cada 30 minutos | La documentación de Master recomienda 15 a 60 minutos. Son 2 o 3 workers, es decir, unas 6 llamadas por hora a cada fuente. Sin tabla ni proceso nuevo |
 | El token | Baúl de la consola (`~/.config/r4/secrets/connectors/master.env`, clave `R4_MASTER_API_TOKEN`), con la tarjeta Master de Conectores | Como ClickUp: nunca en el repositorio, en los logs ni en el chat |
@@ -156,8 +156,8 @@ canales (Contexto). Se quita cuando exista un saldo compartido, con una revisió
 | Fase | Contenido |
 |---|---|
 | M0 | Este ADR |
-| M1 | Adaptadores de Master y de preventa, lectura y evaluación con datos ficticios. Sin perfil de producción nuevo |
-| M2 | Un perfil nuevo del carril con la lectura y su instrucción. Prueba L3 con el token dedicado a R4 y activación |
+| M1 | Los clientes de Master y de preventa, la lectura y su evaluación con datos ficticios. La versión `sales-web@40` (= @38 + la lectura), activada solo en QA (owner, 2026-12-14) |
+| M2 | `sales-web@40` en producción, y una versión del carril de WhatsApp con la lectura. Prueba L3 con el token dedicado a R4 y activación |
 | M3 | (Más adelante) Aviso cuando llegue: el propósito `promesa` del ADR-055, si el owner lo autoriza |
 
 ## Evaluación
@@ -184,7 +184,9 @@ Se entrega con el código:
 1. Pedirle a Master un código fijo de estado, además del texto libre.
 2. El saldo compartido entre la tienda de preventa y Master. Cuando exista, se quita «sujeto a confirmación»
    (Decisión 6).
-3. El formato del link a la ficha de un producto en la tienda de preventa. Se confirma en M1.
+
+**Cerrada en M1:** el link a la ficha de preventa es `<tienda de preventa>/producto/<código compuesto del lote>`, la
+ruta que usa la propia tienda de preventa.
 
 ## Fuera de alcance
 
