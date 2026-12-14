@@ -157,6 +157,8 @@ describe('outbound: one honest submission to the edge', () => {
     const seen: { url?: string; headers?: Record<string, string>; body?: string } = {};
     const accepted = await new WebOutboundAdapter(config, { fetch: replying(201, { messageId: 'm-1' }, seen) }).submit(submission, { timeoutMs: 1000 });
     expect(accepted).toMatchObject({ outcome: 'accepted', providerMessageId: 'm-1' });
+    // The edge dedupes by idempotencyKey, so the delivery owner may re-send an unknown (ADR-029 §8, amendment 1).
+    expect(new WebOutboundAdapter(config).dedupesByIdempotencyKey).toBe(true);
     expect(seen.url).toBe('http://127.0.0.1:8094/r4/v1/outbound');
     expect(JSON.parse(seen.body!)).toEqual({ outboundId: 'o1', idempotencyKey: 'k1', accountRef: 'shop-qa', conversationRef: 'session-0001', text: 'Hola' });
     expect(seen.headers!['x-r4-web-signature']).toBe(signWebBody(SECRET, seen.headers!['x-r4-web-timestamp']!, seen.body!));

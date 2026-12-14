@@ -5,6 +5,7 @@
 - **Baseline:** R4 POST-H RECOVERY BASELINE `dd06a68ff078a18a81e3dd12f5fd0ca5ef177ec9`
 - **Autoridad superior:** Constitución; PRD §19 (canales), §40 (R4-I); ADR-002, 005, 008, 016–018, 021, 023, 025, 027, 028
 - **Prerrequisito:** [Auditoría del WhatsApp de CRM-Customer-360](../architecture/R4-I_CRM_WHATSAPP_AUDIT.md) (decisiones D-1…D-4)
+- **Enmienda 1:** (2026-12-14) — un proveedor que deduplica por clave de idempotencia recibe de nuevo un `unknown`; ver «Enmienda 1»
 
 ## Contexto
 
@@ -218,3 +219,31 @@ adjuntos se vacían; inbound no elegible se descarta; payload crudo guardado).
 `tests/integration/live-ops-{reference,hardening}.test.ts`,
 `tests/recovery/live-ops-process-crash.test.ts` (SIGKILL real),
 `npm run test:mutation:production`, `npm run production:sales:validate`.
+
+## Enmienda 1 — reintento de `unknown` cuando el proveedor deduplica (2026-12-14)
+
+- **Mandato:** owner, tras la revisión general del proyecto: reintentar el envío web.
+- **Estado:** implementada; pendiente de despliegue.
+
+**Problema.** La decisión 8 nunca reintenta un `unknown` porque Meta no documenta una clave de idempotencia: reenviar
+podría duplicar un mensaje real. El edge del chat web (ADR-046) sí la tiene: un `POST /r4/v1/outbound` repetido con la
+misma `idempotencyKey` en la misma conversación devuelve el mismo `messageId` y muestra el mensaje una vez, y la clave
+sobrevive al reinicio del edge. Para ese canal, un 5xx o un timeout pasajero dejaba al cliente sin respuesta hasta que
+un operador marcara «Llegó / No llegó», sin que reenviar arriesgara un duplicado.
+
+**Decisión.** Un adaptador declara `dedupesByIdempotencyKey` sólo si su proveedor trata un envío repetido con la misma
+clave como el mismo mensaje. Para ese adaptador, un `unknown` (5xx, timeout, reset tras conectar, 2xx sin id, excepción
+del adaptador) se reintenta con la misma `outboundId` e `idempotencyKey`, con la misma espera y dentro del mismo
+`maxAttempts` que un "definitivamente no enviado". Agotado el presupuesto queda `unknown`, visible en atención, como
+antes. Hoy sólo el adaptador web lo declara.
+
+**Sin cambio.** WhatsApp, Instagram y Facebook (Meta, sin clave documentada) siguen con la decisión 8 tal cual. Una
+lease vencida (proceso muerto durante la llamada) sigue pasando a `unknown` sin reenvío en ningún canal: el barrido
+no reintenta. La alternativa descartada «reintentar timeouts/5xx» sigue descartada para proveedores sin deduplicación.
+
+**Verificación (enmienda 1).**
+- `tests/unit/live-ops/delivery.test.ts`: `unknown` reintentado sólo con `retryUnknown` y dentro del presupuesto.
+- `tests/unit/live-ops/web-adapter.test.ts`: el adaptador web declara la deduplicación.
+- `tests/integration/live-ops-hardening.test.ts`: `unknown` y luego aceptado con la misma clave; agotado el
+  presupuesto queda `unknown` en atención y no se envía más; los casos de WhatsApp no cambian.
+- `npm run test:mutation:production`: «retry an unknown delivery blindly» ahora ignora la declaración del adaptador.

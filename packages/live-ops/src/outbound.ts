@@ -69,7 +69,8 @@ const TERMINAL_EVENT: Partial<Record<OutboundRecord['status'], 'outbound.accepte
  *   reconcile    provider status evidence, idempotent and monotonic
  *
  * Retries are bounded (maxAttempts) and only for definitely-not-sent
- * submissions; this budget is independent of ADR-028's run recovery budget.
+ * submissions, or also for unknown ones when the adapter's provider dedupes by
+ * idempotency key (ADR-029 §8, amendment 1); this budget is independent of ADR-028's run recovery budget.
  * An ADR-028 recovery run produces NEW steps: it can never re-dispatch an
  * earlier response (unique per step). A second response is created cancelled
  * (`duplicate_content`) only when durable context snapshots prove it has the
@@ -160,11 +161,11 @@ export class OutboundDeliveryRuntime {
           { timeoutMs: config.outbound.providerTimeoutMs },
         );
       } catch {
-        // An adapter that throws cannot tell whether the request left: unknown, never retried.
+        // An adapter that throws cannot tell whether the request left: unknown (re-sent only where the provider dedupes the key).
         result = { outcome: 'unknown', providerMessageId: null, httpStatus: null, errorClass: 'adapter_exception', errorCode: null, retryAfterMs: null, latencyMs: Date.now() - started };
       }
     }
-    const disposition = dispositionAfterSubmission(result, claim.token.attempt, { maxAttempts: config.outbound.maxAttempts });
+    const disposition = dispositionAfterSubmission(result, claim.token.attempt, { maxAttempts: config.outbound.maxAttempts, retryUnknown: adapter?.dedupesByIdempotencyKey === true });
     const recorded = await store.recordSubmission(claim.token, result, disposition);
     const status = recorded.outbound.status;
     if (status === 'pending') emitTelemetry(logger, 'outbound.retry_scheduled', { ...base, attempt: claim.token.attempt, errorClass: result.errorClass, httpStatus: result.httpStatus });
