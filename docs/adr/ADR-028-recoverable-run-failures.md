@@ -6,6 +6,7 @@
 - **Autoridad superior:** Constitución §25; PRD §7, §27; ADR-006, 007, 008, 009, 012, 018, 021
 - **Relacionado:** ADR-008 (se mantiene intacto), ADR-027 (evidencia), Architecture Gap Review post-H
 - **Enmienda:** R4-J4-R7-1 (2026-10-28) — contingencia de runtime; ver la sección final «Enmienda R4-J4-R7-1»
+- **Enmienda 2:** (2026-12-12) — el siguiente mensaje del contacto retoma tras una falla; reintento con espera en el gateway; ver «Enmienda 2»
 
 ## Contexto
 
@@ -315,3 +316,65 @@ entrega (ADR-041, generalizado por esta misma enmienda).
 - `tests/integration/runtime-contingency.test.ts`: S03, S04, S08, S11–S16, S50, S53, S57.
 - Pruebas actualizadas en `run-failure-recovery`, `worker-kernel`, `reconciliation` y `sales-deterministic-offer-canary`.
 - `npm run test:mutation:runtime-contingency`.
+
+## Enmienda 2 — una falla de run no es un traspaso definitivo (2026-12-12)
+
+- **Mandato:** owner, tras la revisión general del proyecto (2026-12-12): «que una falla técnica no sea un traspaso
+  definitivo».
+- **Estado:** implementada; pendiente de despliegue.
+
+**Problema.** Desde la enmienda R4-J4-R7-1 toda falla de run termina en un handoff de plataforma y la task queda
+`blocked` hasta que una persona la libere. Los mensajes siguientes del contacto se guardan pero no despiertan al
+agente, y el cierre por inactividad excluye las tasks con un handoff abierto. Una falla transitoria del proveedor
+fuera del horario de atención deja la conversación muda por tiempo indefinido. El aviso fijo del chat web ya decía
+«escríbeme de nuevo y lo intento otra vez», y nada lo cumplía. Además, la run de recuperación de este ADR parte de
+inmediato: ante un 5xx del proveedor, los dos intentos caen dentro de la misma caída.
+
+**Decisión.**
+
+1. **El siguiente mensaje del contacto retoma la conversación.** Cuando llega un input del contacto a una task cuyo
+   handoff abierto es de plataforma, tiene una razón de `RUN_FAILURE_HANDOFF_REASONS` y sigue `requested` (ninguna
+   persona lo aceptó), el handoff pasa a `cancelled` (`outcome: input_resume`) en la misma transacción del input, por
+   la misma transición que `releasePlatformHold`, y la task despierta por `wakeWithin`. La run siguiente compila un
+   contexto nuevo, con el mensaje sin responder y el nuevo.
+   - **Cota:** no se libera nada si en la última hora se abrieron en la task más handoffs por falla que
+     `R4_PROD_RUN_FAILURE_RESUMES_PER_HOUR` (default 3; `0` apaga la regla). Una falla que se repite queda con
+     personas. El contador se deriva de `human_requests`, no se almacena.
+   - **Sigue ganando:** una persona que aceptó el handoff (`active`); un handoff pedido por el agente o por un
+     operador; un hold de plataforma (kill switch, canal apagado, fuera de cohorte: con `hold` no se libera nada); un
+     efecto incierto (`wakeWithin` deja la task en reconciliación); las palabras de opt-out.
+   - **Dueño:** `TemporalRuntime.submitInput` (`resumeAfterRunFailure`), que el ingress de canal pasa desde la
+     configuración de producción. La API de inputs, los turnos de contacto de la plataforma y los inputs `quiet` no
+     liberan nada.
+2. **Un reintento con espera dentro de la llamada al modelo.** El gateway repite una vez, tras
+   `R4_MODEL_RETRY_DELAY_MS` (default 2000; `0` lo apaga), una llamada que el proveedor falló sin dar respuesta:
+   `provider_error` reintentable (5xx o falla de transporte). Nunca un timeout (su tiempo ya se gastó), un 429 (lo
+   cubre el presupuesto de requests) ni una falla no reintentable.
+
+**Qué cambia de este ADR.** La decisión original descartó el reintento en el gateway por dos razones: no puede
+validar la semántica de una decisión y los intentos serían invisibles. Ninguna aplica a este caso: no hay salida que
+validar (el proveedor no respondió) y cada intento emite su propio `model.call.failed` / `model.call.completed`. Para
+el kernel sigue siendo una llamada: un step, un cargo al presupuesto de llamadas y los tokens de la respuesta
+obtenida (el intento fallido no consume tokens). Las salidas inválidas siguen sin reintento ni reparación (ADR-008
+intacto) y la recuperación por run nueva no cambia. La frase «un operador lo acepta y libera» deja de ser la única
+salida de un handoff por falla.
+
+**Invariantes añadidos.**
+- Finito: a lo sumo `R4_PROD_RUN_FAILURE_RESUMES_PER_HOUR` liberaciones por task y por hora; cada una gasta a lo sumo
+  los presupuestos normales de una run más su recuperación. Los presupuestos de alcance task no se reinician.
+- Una liberación no inicia una run, no llama al modelo y no toca la entrega: la task sólo vuelve a ser reclamable.
+- Idempotencia intacta: el input es idempotente por (task, source, external key); un input repetido no libera nada.
+- El aviso fijo al contacto (ADR-041) se sigue enviando una vez por handoff; con la cota, a lo sumo N + 1 por hora.
+
+**Consecuencias.**
+- Un handoff por falla que nadie aceptó desaparece de `attention()` cuando el contacto vuelve a escribir y el agente
+  retoma. El aviso de WhatsApp dice que un asesor responderá; si el contacto escribe antes, responde el agente.
+- Un proveedor caído por más tiempo que la cota deja la conversación con personas, como antes.
+- Límite conocido: el primer mensaje tras la falla se clasifica antes de la liberación, así que una imagen o un audio
+  llegan al agente como su marcador y no como contenido percibido; un texto no tiene esa limitación.
+
+**Verificación (enmienda 2).**
+- `tests/unit/model-gateway/gateway.test.ts`: reintento único tras la espera; nunca para timeout, 429 o no
+  reintentable; cancelación durante la espera.
+- `tests/integration/run-failure-fallback.test.ts`: el contacto escribe y el agente responde; la cota por hora; una
+  persona que aceptó conserva la conversación; el kill switch gana.

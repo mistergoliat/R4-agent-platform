@@ -43,6 +43,8 @@ const configSchema = z.object({
   R4_BUILD_REF: z.string().optional(),
   // This process's share of the model provider account's requests per minute (rolling window). Unset or blank = unlimited.
   R4_MODEL_MAX_REQUESTS_PER_MINUTE: z.preprocess((v) => (v === '' ? undefined : v), int(1).max(100_000).optional()),
+  // ADR-028 amendment 2: wait before the one retry of a model call the provider failed without an answer (5xx, transport). 0 = no retry.
+  R4_MODEL_RETRY_DELAY_MS: int(0).max(60_000).default(2_000),
 });
 
 export interface WorkerConfig {
@@ -69,6 +71,8 @@ export interface WorkerConfig {
   readonly buildRef?: string | null;
   /** Requests per minute this process may start against the model provider (`R4_MODEL_MAX_REQUESTS_PER_MINUTE`). Absent ⇒ unlimited. */
   readonly modelMaxRequestsPerMinute?: number;
+  /** Wait before the one retry of a failed provider call (`R4_MODEL_RETRY_DELAY_MS`). Absent or 0 ⇒ no retry. */
+  readonly modelRetryDelayMs?: number;
 }
 
 /**
@@ -115,6 +119,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
     // Unset or blank ⇒ null (no build identity); anything else must be a bounded, log-safe reference.
     buildRef: c.R4_BUILD_REF?.trim() || null,
     ...(c.R4_MODEL_MAX_REQUESTS_PER_MINUTE === undefined ? {} : { modelMaxRequestsPerMinute: c.R4_MODEL_MAX_REQUESTS_PER_MINUTE }),
+    modelRetryDelayMs: c.R4_MODEL_RETRY_DELAY_MS,
   };
   validateWorkerConfig(config);
   return config;

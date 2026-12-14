@@ -147,7 +147,7 @@ describe('runtime contingency on a channel conversation (LiveOpsTestbed, Sales g
   const notices = (b: LiveOpsTestbed) => b.provider.sends.filter((s) => s.text === SALES_RUN_FAILURE_FALLBACK_TEXT);
 
   it('S08 + S53: a per-run budget exhausted inside a turn → blocked + ONE notice; the follow-up stays on the same task; no duplicate after a gateway redeploy', async () => {
-    const b = await start();
+    const b = await start({ R4_PROD_RUN_FAILURE_RESUMES_PER_HOUR: '0' }); // the rule before ADR-028 amendment 2: the follow-up does not release the handoff
     await b.customer(CUSTOMER, 'wamid.r71-08a', 'Busco un rack que aguante 300 kg');
     const taskId = await b.taskOf(CUSTOMER);
     b.next(...Array.from({ length: 20 }, () => focusUnknownGoal()));

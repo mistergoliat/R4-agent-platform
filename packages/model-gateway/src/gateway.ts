@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import { emitTelemetry, type StructuredLogger } from '@r4/observability';
 import {
@@ -48,6 +49,13 @@ export interface DefaultModelGatewayOptions {
    * the budget or the timeout. A 429 from the provider marks the window full (`saturate`).
    */
   rateLimiter?: RequestRateLimiter;
+  /**
+   * (ADR-028, amendment 2) Wait this long, then repeat ONCE a call the provider failed without an answer (a 5xx or a
+   * transport failure: `provider_error`, retryable). Both attempts emit their own telemetry; the caller sees one call.
+   * Never for a timeout (its time is already spent), a 429 (the rate budget's job) or anything not retryable.
+   * Absent or 0 ⇒ no retry.
+   */
+  retryDelayMs?: number;
 }
 
 /**
@@ -56,7 +64,8 @@ export interface DefaultModelGatewayOptions {
  * - every failure classified into a `ModelError` value (no leaked exceptions);
  * - provider responses validated before they reach the runtime;
  * - metadata-only telemetry (no prompt or output text is logged);
- * - optionally, a request-rate budget: a burst waits for capacity instead of meeting the provider's 429.
+ * - optionally, a request-rate budget: a burst waits for capacity instead of meeting the provider's 429;
+ * - optionally, one delayed retry of a provider failure that produced no answer.
  *
  * Model routing across providers is intentionally not implemented (deferred).
  */
@@ -64,14 +73,27 @@ export class DefaultModelGateway implements ModelGateway {
   readonly #provider: ModelProvider;
   readonly #logger: StructuredLogger;
   readonly #rateLimiter: RequestRateLimiter | undefined;
+  readonly #retryDelayMs: number;
 
   constructor(options: DefaultModelGatewayOptions) {
     this.#provider = options.provider;
     this.#logger = options.logger;
     this.#rateLimiter = options.rateLimiter;
+    this.#retryDelayMs = options.retryDelayMs ?? 0;
   }
 
   async generate(request: ModelRequest, options: ModelCallOptions = {}): Promise<ModelResult> {
+    const first = await this.#attempt(request, options);
+    if (first.ok || this.#retryDelayMs <= 0 || !first.error.retryable || first.error.kind !== 'provider_error') return first;
+    try {
+      await sleep(this.#retryDelayMs, undefined, options.signal ? { signal: options.signal } : {});
+    } catch {
+      return first; // cancelled while waiting
+    }
+    return this.#attempt(request, options);
+  }
+
+  async #attempt(request: ModelRequest, options: ModelCallOptions): Promise<ModelResult> {
     const providerId = this.#provider.providerId;
     let started = performance.now();
     const elapsed = () => Math.round(performance.now() - started);

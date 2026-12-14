@@ -572,7 +572,11 @@ export class ChannelIngress {
           } else {
             const state = await store.taskState(binding.taskId);
             quiet = (optOut || commentOn !== null) && !hold && !state?.humanOwned;
-            const result = await temporal.submitInput(binding.taskId, input, actor, record.correlationId, quiet ? { quiet } : hold && !state?.humanOwned ? { hold } : {});
+            // (ADR-028, amendment 2) The contact wrote again: a run-failure handoff nobody accepted is released (bounded per hour).
+            // ponytail: media and the opt-out words were classified above as human-owned, so the first message after a
+            // failure resumes on text only (an image arrives as its marker); classify after the release if that matters.
+            const resume = !hold && !optOut && config.runFailureResumesPerHour ? { resumeAfterRunFailure: config.runFailureResumesPerHour } : {};
+            const result = await temporal.submitInput(binding.taskId, input, actor, record.correlationId, quiet ? { quiet } : hold && !state?.humanOwned ? { hold } : resume);
             ({ inputId, held } = result);
             taskId = binding.taskId;
           }
