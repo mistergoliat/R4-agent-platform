@@ -81,7 +81,7 @@ beforeAll(async () => {
     );
   await handoff(tasks.held!, 'active');
   await handoff(tasks.queued!, 'requested');
-  await handoff(tasks.answered!, 'active');
+  await handoff(tasks.answered, 'active');
 
   // The agent reply took more than 60 s.
   await bed.rows(`update outbound_messages set accepted_at = accepted_at + interval '61 seconds' where task_id = $1 and origin = 'agent'`, [tasks.answered]);

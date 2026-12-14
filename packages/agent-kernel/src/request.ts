@@ -136,7 +136,7 @@ export const RESPOND_ONLY_NOTICE =
 
 function respondOnlyJsonSchemaFor(features: DecisionProtocolFeatures): Readonly<Record<string, unknown>> {
   const schema = hasDecisionFeatures(features) ? decisionMemberSchema(features, 'respond', {}) : respondDecisionSchema;
-  return z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>;
+  return z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' });
 }
 
 /** (ADR-079 D3) The referenceable output fields the agent's capabilities declare, as one sentence. */

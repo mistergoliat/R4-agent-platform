@@ -35,7 +35,7 @@ afterAll(async () => {
   await db?.drop();
 });
 
-const call = (method: 'GET' | 'POST', url: string, headers: Record<string, string> = {}, payload?: unknown) =>
+const call = (method: 'GET' | 'POST', url: string, headers: Record<string, string> = {}, payload?: object) =>
   platform!.app.inject({ method, url, headers, ...(payload === undefined ? {} : { payload }) });
 const code = (res: { json: () => unknown }) => (res.json() as { error?: { code: string } }).error?.code;
 

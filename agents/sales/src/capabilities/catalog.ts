@@ -408,7 +408,7 @@ export function catalogProductsContextCapability(catalog: CatalogPort, options: 
       // Unclassified errors are not the owner's answer: they fail the call, as in the single read.
       const unclassified = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected' && !(s.reason instanceof DomainError));
       if (unclassified) throw unclassified.reason;
-      if (settled.every((s) => s.status === 'rejected')) return domainRead(() => Promise.reject((settled[0] as PromiseRejectedResult).reason));
+      if (settled.every((s) => s.status === 'rejected')) return domainRead(() => Promise.reject((settled[0] as PromiseRejectedResult).reason as DomainError));
       return {
         products: settled.map((s, i) => {
           if (s.status === 'fulfilled') return s.value;

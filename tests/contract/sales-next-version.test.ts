@@ -222,17 +222,17 @@ describe('sales-production@32: the text-only build and the complaint handoff on 
 describe('sales-web@27: no formal quote without the visitor\'s email (owner 2026-12-05)', () => {
   // Only the email gate runs here: with an address, the next step (the kill switch, engaged) answers instead.
   const capability = (requireCustomerEmail: boolean, texts: readonly string[]) => quoteCreateV5Capability({
-    store: { quoteV2Request: async () => null } as never,
+    store: { quoteV2Request: () => Promise.resolve(null) } as never,
     quotes: {} as never,
     catalog: {} as never,
     shipping: {} as never,
     limits: SALES_F1_CANARY_LIMITS,
-    conversation: { thread: async () => texts.map((text) => ({ kind: 'contact', text })) } as never,
-    admission: { admit: async () => ({ admitted: false, reason: 'test' }) },
+    conversation: { thread: () => Promise.resolve(texts.map((text) => ({ kind: 'contact', text }))) } as never,
+    admission: { admit: () => Promise.resolve({ admitted: false, reason: 'test' }) },
     requireCustomerEmail,
   });
   const run = (requireCustomerEmail: boolean, texts: readonly string[]) =>
-    capability(requireCustomerEmail, texts).execute({ previewId: 'p' } as never, { executionKey: 'k', attempt: 1, execution: { taskId: 't' } } as never);
+    capability(requireCustomerEmail, texts).execute({ previewId: 'p' }, { executionKey: 'k', attempt: 1, execution: { taskId: 't' } } as never);
 
   it('refuses before anything is decided when the visitor wrote no email; passes the gate once they did', async () => {
     expect(await run(true, ['quiero la cotización', 'con despacho a Ñuñoa', 'sí'])).toMatchObject({ status: 'failed', code: QUOTE_EMAIL_REQUIRED });

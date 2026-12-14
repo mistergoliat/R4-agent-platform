@@ -9,7 +9,7 @@ describe('one change, one proposal', () => {
     proposalId: 'p', kind: PRODUCT_GRAPH_KIND, baseVersion: 2, source: 'graph-curator:r1', fingerprint: 'f', summary: 's', evidence: { rule: 'R' },
     change: null, state: 'proposed', createdAt: '2026-11-25T00:00:00Z', decidedBy: null, decidedAt: null, decisionNote: null, appliedVersion: null, ...over,
   });
-  const incoming = (fingerprint: string, change: Record<string, unknown> | null): NewArtifactProposal => ({ fingerprint, summary: 's', evidence: { rule: 'R' }, change: change as never });
+  const incoming = (fingerprint: string, change: Record<string, unknown> | null): NewArtifactProposal => ({ fingerprint, summary: 's', evidence: { rule: 'R' }, change: change });
 
   it('drops a change another proposal already asks or decided, by content (jsonb key order does not matter)', () => {
     const existing = [

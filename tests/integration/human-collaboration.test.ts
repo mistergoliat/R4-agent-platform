@@ -179,11 +179,11 @@ describe('(ADR-056 D1) consultation without pause', () => {
     let answering: Promise<unknown> | null = null;
     const run = await worker({ script: sequence([
       // The team answers while this run is between its context and its wait (the answer is not in its snapshot).
-      (r) => ((answering = platform.temporal.respondHuman(requestId, { responseKey: 'mid-run', outcome: 'answer', content: 'Sí, quedan 4.' }, HUMAN)), respond('El despacho sale mañana.')),
+      () => ((answering = platform.temporal.respondHuman(requestId, { responseKey: 'mid-run', outcome: 'answer', content: 'Sí, quedan 4.' }, HUMAN)), respond('El despacho sale mañana.')),
       waitInput(),
     ]) });
     await run.platform.worker.runOnce();
-    await answering;
+    await (answering as Promise<unknown> | null); // assigned inside the script callback, which the compiler cannot see
     expect((await platform.tasks.getTask(taskId)).task.status).toBe('running');
     expect((await kinds(taskId)).at(-1)).toMatch(/^WAIT_FOR_INPUT:completed:human$/);
   });

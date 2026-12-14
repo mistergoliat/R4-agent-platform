@@ -14,7 +14,7 @@ const context = { execution: { taskId: 'task-1', correlationId: 'c' }, attempt: 
 function harness(options: { notices?: boolean; open?: boolean } = {}) {
   const set: [string, string][] = [];
   const notices = options.notices === false ? null : { setNoticeAddress: (taskId: string, address: string) => { set.push([taskId, address]); return Promise.resolve(options.open !== false); } };
-  const cap = noticeAddressCapability({ conversation: { thread: () => Promise.resolve(THREAD) } as never, notices });
+  const cap = noticeAddressCapability({ conversation: { thread: () => Promise.resolve(THREAD) }, notices });
   return { set, run: (email: string) => cap.execute({ email }, context) };
 }
 
@@ -43,7 +43,7 @@ describe('channel.notice_address.set@1', () => {
   });
 
   it('is a channel primitive: no agent, domain or store vocabulary in its contract', () => {
-    const { definition } = noticeAddressCapability({ conversation: { thread: () => Promise.resolve([]) } as never, notices: null });
+    const { definition } = noticeAddressCapability({ conversation: { thread: () => Promise.resolve([]) }, notices: null });
     expect(definition.capabilityId).toBe(NOTICE_ADDRESS_CAPABILITY_ID);
     expect(definition.description).not.toMatch(/sales|quote|customer|order|pedido|store|tienda|desk/i);
     expect(maskAddress('a@b.cl')).toBe('a***@b.cl');

@@ -1,4 +1,4 @@
-import { BUDGET_KEYS, PlatformError, agentDefinitionSchema, type AgentDefinition } from '@r4/contracts';
+import { type BUDGET_KEYS, PlatformError, agentDefinitionSchema, type AgentDefinition } from '@r4/contracts';
 
 /**
  * ADR-054: an agent draft derived from a registered base definition. A draft never runs in production and is never

@@ -20,10 +20,9 @@ function notifier(outcome: 'sent' | ReplyNoticeSendError = 'sent'): ReplyNotifie
   const sent: Sent[] = [];
   return {
     sent,
-    async send(n) {
+    send(n) {
       sent.push({ ...n });
-      if (outcome !== 'sent') throw outcome;
-      return { providerRef: `msg-${sent.length}` };
+      return outcome === 'sent' ? Promise.resolve({ providerRef: `msg-${sent.length}` }) : Promise.reject(outcome);
     },
   };
 }
