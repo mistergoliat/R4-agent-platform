@@ -113,7 +113,8 @@ La lectura entrega la fecha ya convertida en la frase que corresponde; Pesín no
 - **El 2026-12-14 el owner entregó un token dedicado a R4** («el token es dedicado a R4»). R4 ya no actúa con los
   permisos del owner, y revocar ese token no afecta a nadie más.
 - R4 solo llama a esta ruta de lectura.
-- **Queda por confirmar con el equipo de Master:** que ese token solo pueda leer este endpoint.
+- **Confirmado el 2026-12-14** por el responsable de Master, a través del owner: ese token solo puede leer la lista de
+  importaciones.
 - El catálogo de preventa no necesita token: R4 lee lo mismo que ve cualquier visitante de esa tienda.
 
 ## Decisión 6 — Preventa (owner, 2026-12-14)
@@ -180,11 +181,10 @@ Se entrega con el código:
 
 ## Decisiones abiertas
 
-1. Confirmar con Master que el token dedicado a R4 solo lee este endpoint (Decisión 5).
-2. Pedirle a Master un código fijo de estado, además del texto libre.
-3. El saldo compartido entre la tienda de preventa y Master. Cuando exista, se quita «sujeto a confirmación»
+1. Pedirle a Master un código fijo de estado, además del texto libre.
+2. El saldo compartido entre la tienda de preventa y Master. Cuando exista, se quita «sujeto a confirmación»
    (Decisión 6).
-4. El formato del link a la ficha de un producto en la tienda de preventa. Se confirma en M1.
+3. El formato del link a la ficha de un producto en la tienda de preventa. Se confirma en M1.
 
 ## Fuera de alcance
 
