@@ -71,7 +71,7 @@ describe('sales-web@40: sales-web@38 plus the imports on their way and the presa
     const incoming = definitions('sales-web@40').find((d) => d.capabilityId === 'catalog.incoming')!;
     expect(incoming).toMatchObject({ riskClass: 'READ', requiredScopes: ['catalog.incoming.read'], freshnessTtlMs: 30 * 60_000 });
     // Decisions 1 and 6, as the model reads them: no quantities, balances, prices or reservations; the link and «sujeto a confirmación».
-    for (const rule of ['never as a reservation (never «reservar» or «apartar»)', 'Never state quantities, units, balances or prices', 'never reserve, hold or sell in the chat', 'always with «sujeto a confirmación»', 'the link url exactly as returned', 'Without presale, never mention presale', 'incoming=false', 'status=unavailable: say nothing about arrivals']) expect(incoming.description).toContain(rule);
+    for (const rule of ['never ask the team for it', 'never as a reservation (never «reservar» or «apartar»)', 'Never state quantities, units, balances or prices', 'never reserve, hold or sell in the chat', 'always with «sujeto a confirmación»', 'the link url exactly as returned', 'Without presale, never mention presale', 'incoming=false', 'status=unavailable: say nothing about arrivals']) expect(incoming.description).toContain(rule);
   });
 
   it('refuses to compose without Master configured', () => {
