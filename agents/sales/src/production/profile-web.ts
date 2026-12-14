@@ -405,11 +405,11 @@ export const SALES_WEB_PROFILE_V36: ProductionProfile = Object.freeze({ ...SALES
 export const SALES_WEB_PROFILE_V38: ProductionProfile = Object.freeze({ ...SALES_WEB_PROFILE_V36, version: 38,
   description: 'sales-web@36 with a sharper order-delay rule: a purchase about three weeks old or more goes to after-sales in that same reply, without asking how it was sent; the date or the shipping mode is asked once at most, and an email or an unanswered question passes it on; within the lead time it says so from the customer\'s date. Everything else is the same as @36.' } satisfies ProductionProfile);
 
-/** (ADR-066 M1, owner 2026-12-14 «si dale, podemos activarlo en QA») sales-web@40 = @38 reading the imports on their way and the presale offer. @39 is reserved for @38 + store orders. */
+/** (ADR-066 M1, owner 2026-12-14 «si dale, podemos activarlo en QA») sales-web@40 = @38 reading the imports on their way and the presale offer, plus the capped units in stock (owner 2026-12-14). @39 is reserved for @38 + store orders. */
 export const SALES_WEB_PROFILE_V40: ProductionProfile = Object.freeze({
   ...SALES_WEB_PROFILE_V38,
   version: 40,
-  description: 'sales-web@38 that says when a product that cannot be bought now reaches the warehouse, from the imports on their way (ADR-066), and offers its presale when the owner\'s rules allow it, always subject to confirmation; never quantities, balances, prices or reservations. Everything else is the same as @38.',
+  description: 'sales-web@38 that says when a product that cannot be bought now reaches the warehouse, from the imports on their way (ADR-066), and offers its presale when the owner\'s rules allow it, always subject to confirmation; never quantities, balances, prices or reservations of what is coming. It also tells the units in stock when asked, capped at 20 (as WhatsApp since @23). Everything else is the same as @38.',
   domains: {
     ...SALES_WEB_PROFILE_V38.domains,
     [INCOMING_DOMAIN]: { status: 'REAL', contractRef: INCOMING_CONTRACT_REF, note: 'Master import list (dedicated read-only token) and the public presale catalog, kept in memory 30 min (2 h at most); read-only, no quantities or prices' },
