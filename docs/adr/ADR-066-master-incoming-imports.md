@@ -107,13 +107,13 @@ La lectura entrega la fecha ya convertida en la frase que corresponde; Pesín no
   llegada de Master, sin oferta de preventa.
 - **La frescura** sigue el ADR-030: cada respuesta lleva la hora de la copia.
 
-## Decisión 5 — El acceso (owner, 2026-11-25: «mi token por ahora»)
+## Decisión 5 — El acceso (owner, 2026-11-25; actualizada 2026-12-14)
 
-- Se parte con el token personal del owner. Mientras sea así, R4 actúa con los permisos del owner, y el token deja de
-  servir si se revoca o vence.
+- El 2026-11-25 el owner dijo «mi token por ahora»: R4 partía con su token personal.
+- **El 2026-12-14 el owner entregó un token dedicado a R4** («el token es dedicado a R4»). R4 ya no actúa con los
+  permisos del owner, y revocar ese token no afecta a nadie más.
 - R4 solo llama a esta ruta de lectura.
-- **Queda abierto:** reemplazarlo por un usuario de servicio «R4», que solo lea este endpoint, creado por el equipo de
-  Master.
+- **Queda por confirmar con el equipo de Master:** que ese token solo pueda leer este endpoint.
 - El catálogo de preventa no necesita token: R4 lee lo mismo que ve cualquier visitante de esa tienda.
 
 ## Decisión 6 — Preventa (owner, 2026-12-14)
@@ -156,7 +156,7 @@ canales (Contexto). Se quita cuando exista un saldo compartido, con una revisió
 |---|---|
 | M0 | Este ADR |
 | M1 | Adaptadores de Master y de preventa, lectura y evaluación con datos ficticios. Sin perfil de producción nuevo |
-| M2 | Un perfil nuevo del carril con la lectura y su instrucción. Prueba L3 con el token del owner y activación |
+| M2 | Un perfil nuevo del carril con la lectura y su instrucción. Prueba L3 con el token dedicado a R4 y activación |
 | M3 | (Más adelante) Aviso cuando llegue: el propósito `promesa` del ADR-055, si el owner lo autoriza |
 
 ## Evaluación
@@ -180,7 +180,7 @@ Se entrega con el código:
 
 ## Decisiones abiertas
 
-1. El usuario de servicio de Master para R4 (Decisión 5).
+1. Confirmar con Master que el token dedicado a R4 solo lee este endpoint (Decisión 5).
 2. Pedirle a Master un código fijo de estado, además del texto libre.
 3. El saldo compartido entre la tienda de preventa y Master. Cuando exista, se quita «sujeto a confirmación»
    (Decisión 6).
