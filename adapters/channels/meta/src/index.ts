@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { CanonicalInbound, HeaderBag, InboundChannelAdapter, OutboundChannelAdapter, OutboundSubmission, ParsedNotification, RejectedInbound, SubmissionResult } from '@r4/live-ops';
+import { splitTextParts, type CanonicalInbound, type HeaderBag, type InboundChannelAdapter, type OutboundChannelAdapter, type OutboundSubmission, type ParsedNotification, type RejectedInbound, type SubmissionResult } from '@r4/live-ops';
 
 /**
  * Meta direct messages (ADR-060): two channels, `facebook` (Messenger, on the store's Facebook Page) and `instagram`
@@ -207,29 +207,7 @@ export type MetaFetch = (url: string, init: { method: string; headers: Record<st
  * part is cut by characters). Most replies fit one part; the definition keeps them short.
  */
 export function splitForSurface(text: string, surface: MetaSurface): string[] {
-  const fits = TEXT_FITS[surface];
-  if (fits(text)) return [text];
-  const parts: string[] = [];
-  let current = '';
-  const push = (piece: string, sep: string) => {
-    const joined = current ? `${current}${sep}${piece}` : piece;
-    if (fits(joined)) current = joined;
-    else {
-      if (current) parts.push(current);
-      current = piece;
-    }
-  };
-  for (const paragraph of text.split(/\n{2,}/)) {
-    if (fits(paragraph)) push(paragraph, '\n\n');
-    else
-      for (const line of paragraph.split('\n'))
-        for (const word of line.split(' ')) {
-          if (fits(word)) push(word, ' ');
-          else for (const ch of word) push(ch, '');
-        }
-  }
-  if (current) parts.push(current);
-  return parts;
+  return splitTextParts(text, TEXT_FITS[surface]);
 }
 
 /**

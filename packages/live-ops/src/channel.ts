@@ -277,6 +277,35 @@ export function replyButtonsProblem(buttons: readonly ReplyButton[]): string | n
   return null;
 }
 
+/**
+ * Splits a text into the parts a provider accepts (`fits`), at paragraph, then line, then word boundaries (a word longer
+ * than a part is cut by characters). A text that fits is returned whole.
+ */
+export function splitTextParts(text: string, fits: (part: string) => boolean): string[] {
+  if (fits(text)) return [text];
+  const parts: string[] = [];
+  let current = '';
+  const push = (piece: string, sep: string) => {
+    const joined = current ? `${current}${sep}${piece}` : piece;
+    if (fits(joined)) current = joined;
+    else {
+      if (current) parts.push(current);
+      current = piece;
+    }
+  };
+  for (const paragraph of text.split(/\n{2,}/)) {
+    if (fits(paragraph)) push(paragraph, '\n\n');
+    else
+      for (const line of paragraph.split('\n'))
+        for (const word of line.split(' ')) {
+          if (fits(word)) push(word, ' ');
+          else for (const ch of word) push(ch, '');
+        }
+  }
+  if (current) parts.push(current);
+  return parts;
+}
+
 export interface OutboundChannelAdapter {
   readonly channel: string;
   /** What this implementation is: a real provider, a documented sandbox, or a local fake (tests). */
