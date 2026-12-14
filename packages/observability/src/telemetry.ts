@@ -141,6 +141,8 @@ export const TELEMETRY_EVENTS = [
   'inbound.rejected',
   'inbound.ingested',
   'inbound.authentication_failed',
+  // one item of a notification, or one row of the resume sweep, failed; the others went on (step, error code)
+  'inbound.item_failed',
   'conversation.binding.opened',
   'conversation.binding.closed',
   'conversation.idle_close.skipped',
