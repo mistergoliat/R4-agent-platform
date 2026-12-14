@@ -3,7 +3,7 @@
 #   TARGET=<full sha> PREV=<deployed short sha> LANE=sales-production@19 EXPECT_HEAD=0016_inbound_media bash deploy.sh
 # Order with no kill-switch hold window: workers stop first (the gateway keeps ingesting and delivering), the outbound
 # drains, the gateway stops (Meta retries webhooks), only then the kill switch. Any failure before the processes are
-# stopped leaves production running; after that, rollback.sh level 2 restores PREV.
+# stopped leaves production running; after that, recover() below puts PREV back while the database is still untouched.
 # Nothing is stopped before TARGET is proven deployable: a full 40-hex SHA that resolves to itself, the expected Core
 # head shipped in that tree, and a clean install + build of that exact tree in a staging directory outside production
 # (step 0b). A short or unknown SHA, a missing migration or a broken build stops here with production untouched.
@@ -28,6 +28,35 @@ envrun_owner() { (cd "$R" && set -a && . "$C/production.env" && if [ -f "$C/secr
 db() { docker exec r4-production-postgres psql -U r4_production -d r4_production -At -c "$1"; }
 autonomy() { envrun npm run -s production:sales:control -- autonomy status | grep -oE '"autonomy": "[a-z]+"' | head -1 || true; }
 STARTED=$(date -u +%FT%TZ)
+
+# A failure after the processes stop used to leave production down, and rollback.sh cannot start from there (this script
+# wants a healthy gateway and autonomy on). recover() undoes what is provably safe: until the migrations start the
+# database is untouched, so PREV code plus a restart is the state this deploy began from. Once a migration may have run
+# nothing is undone automatically: PREV code against a newer schema is a person's call.
+PHASE=pre; STOPPED=""
+stop() { for p in "$@"; do pm2 stop "$p" >/dev/null; STOPPED="$STOPPED $p"; done; }
+recover() {
+  local code=$?; trap - EXIT; set +e
+  if [ "$code" = 0 ] || [ "$PHASE" = pre ]; then exit "$code"; fi
+  step "DEPLOY FAILED in phase '$PHASE' (exit $code)"
+  if [ "$PHASE" = migrated ]; then
+    echo "a migration may have run, so nothing is undone automatically. Code $(cd "$R" && git rev-parse --short HEAD), $(autonomy), stopped:$STOPPED"
+    echo "PREV is $PREV_FULL; the backup taken before this deploy is $B. Production stays as it is until a person decides."
+    exit "$code"
+  fi
+  if [ "$PHASE" = code ]; then
+    echo "database untouched: restoring code $PREV_FULL"
+    (cd "$R" && git checkout -q "$PREV_FULL" && npm ci --no-audit --no-fund > /tmp/r4-deploy-recover-npmci.log 2>&1 && npm run build > /tmp/r4-deploy-recover-build.log 2>&1) \
+      || { echo "PREV did not rebuild (/tmp/r4-deploy-recover-*.log): production stays STOPPED, stopped:$STOPPED"; exit "$code"; }
+  fi
+  for p in $STOPPED; do pm2 start "$p" >/dev/null; sleep 3; done
+  [ "$(autonomy)" = '"autonomy": "enabled"' ] || envrun npm run -s production:sales:control -- autonomy on --reason "R4 $TARGET deploy failed in phase $PHASE; back on $PREV" > /dev/null 2>&1
+  sleep 15
+  echo "recovered on $(cd "$R" && git rev-parse --short HEAD): restarted$STOPPED; $(autonomy); gateway /health $(curl -s -o /dev/null -m 5 -w '%{http_code}' 127.0.0.1:8090/health)"
+  exit "$code"
+}
+trap recover EXIT
+trap 'exit 129' HUP INT TERM  # a dropped session mid-deploy recovers too
 
 step "0. preconditions"
 [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]] || { echo "TARGET must be the full 40-character SHA (got '$TARGET'): nothing was stopped"; exit 1; }
@@ -63,20 +92,23 @@ entries=$(docker exec -i r4-production-postgres pg_restore --list < "$B/r4_produ
 echo "backup $B ($entries table data entries)"; echo "$B" > ~/backups/r4-production/LATEST
 
 step "2. stop the workers, drain the outbound, stop the gateway, then the kill switch"
-for p in $WORKERS; do pm2 stop "$p" >/dev/null; done
+PHASE=stopped
+stop $WORKERS
 for _ in $(seq 1 30); do [ "$(db "select count(*) from outbound_messages where status in ('pending','dispatching')")" = 0 ] && break; sleep 2; done
-[ "$(db "select count(*) from outbound_messages where status in ('pending','dispatching')")" = 0 ] || { echo "outbound not drained: restarting workers"; for p in $WORKERS; do pm2 start "$p" >/dev/null; done; exit 1; }
-for p in $GATEWAY; do pm2 stop "$p" >/dev/null; done
+[ "$(db "select count(*) from outbound_messages where status in ('pending','dispatching')")" = 0 ] || { echo "outbound not drained"; exit 1; }
+stop $GATEWAY
 envrun npm run -s production:sales:control -- autonomy off --reason "R4 $TARGET code deploy (owner-authorized); lane $LANE unchanged" > /dev/null 2>&1
 [ "$(autonomy)" = '"autonomy": "disabled"' ] || { echo "kill switch not engaged"; exit 1; }
 
 step "3. code $TARGET"
+PHASE=code
 cd "$R"; git checkout -q "$TARGET"; [ "$(git rev-parse HEAD)" = "$TARGET" ]
 npm ci --no-audit --no-fund > /tmp/r4-deploy-npmci.log 2>&1 || { tail -5 /tmp/r4-deploy-npmci.log; exit 1; }
 npm run build > /tmp/r4-deploy-build.log 2>&1 || { tail -5 /tmp/r4-deploy-build.log; exit 1; }
 echo "built $(git log --oneline -1)"
 
 step "4. migrations (expected head $EXPECT_HEAD)"
+PHASE=migrated
 envrun_owner npm run -s db:migrate > /tmp/r4-deploy-coremigrate.log 2>&1 || { tail -5 /tmp/r4-deploy-coremigrate.log; exit 1; }
 envrun_owner npm run -s sales:migrate > /tmp/r4-deploy-salesmigrate.log 2>&1 || { tail -5 /tmp/r4-deploy-salesmigrate.log; exit 1; }
 grep -oE '"applied":\[[^]]*\]' /tmp/r4-deploy-coremigrate.log | head -1
