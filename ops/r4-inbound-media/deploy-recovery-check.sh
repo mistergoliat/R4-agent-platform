@@ -63,4 +63,7 @@ scenario build      fail prev   online  enabled  "recovered on"
 grep -q "build $PREV_FULL" "$S/builds" && echo "ok   build: PREV was rebuilt" || { echo "FAIL build: PREV was not rebuilt"; FAILED=1; }
 scenario rebuild    fail prev   stopped disabled "production stays STOPPED"
 scenario migrate    fail target stopped disabled "nothing is undone automatically"
+# Step 6 is informational: a worker log without its compatibility line must not stop the deploy with autonomy off.
+for f in r4-sales-worker r4-sales-worker-lane; do echo 'no compatibility line' > "$HOME/.pm2/logs/$f-out.log"; done
+scenario nocompat   0    target online  enabled  "DEPLOY DONE"
 [ "$FAILED" = 0 ] && echo "DEPLOY RECOVERY CHECK PASSED" || { echo "DEPLOY RECOVERY CHECK FAILED"; exit 1; }
