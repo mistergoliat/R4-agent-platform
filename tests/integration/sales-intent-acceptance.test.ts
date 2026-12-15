@@ -132,7 +132,7 @@ describe('acceptance interpreted in natural language (@19)', { timeout: 150_000 
     const r = await issueOnce('sales-production@19', new FixtureQuoteV2Service(), reply);
     expect(r.ownerCalls).toBe(1);
     expect(r.issued).toHaveLength(1);
-    expect(r.grammar).toEqual(['r4-sales-intent-guard-es-v1']);
+    expect(r.grammar).toEqual(['r4-sales-intent-guard-es-v2']);
     // Offer template v2: a natural closing question, no phrase to copy.
     expect(r.offers).toEqual(['¿Te emito esta cotización? Si quieres cambiar algo, dímelo.']);
     expect(r.captured.filter((c) => c.document)).toHaveLength(1);
@@ -177,7 +177,7 @@ describe('acceptance interpreted in natural language (@19)', { timeout: 150_000 
     expect(quotes.quotes[0]!.shipping?.amounts.net ?? 0).toBeGreaterThan(0);
     expect(r.ownerCalls).toBe(1);
     expect(r.issued).toHaveLength(1);
-    expect(r.grammar).toEqual(['r4-sales-intent-guard-es-v1']);
+    expect(r.grammar).toEqual(['r4-sales-intent-guard-es-v2']);
     expect(r.offers).toEqual(['¿Te emito esta cotización? Si quieres cambiar algo, dímelo.']);
     expect(r.captured.filter((c) => c.document)).toHaveLength(1);
   });

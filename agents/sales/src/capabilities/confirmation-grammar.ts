@@ -43,7 +43,7 @@ const DISQUALIFIERS = /[?¿]|\b(no|nunca|todavia|aun|pero|aunque|si\s+es\s+que|c
  * request is never taken as acceptance, whatever the agent proposes. Every other control (the exact offer presented
  * and delivered, immediacy, the window, prices, stock, F1 limits, idempotency, concurrency) is unchanged.
  */
-export const INTENT_GUARD_VERSION = 'r4-sales-intent-guard-es-v1';
+export const INTENT_GUARD_VERSION = 'r4-sales-intent-guard-es-v2';
 const INTENT_MAX_LENGTH = 400;
 /** A reply made only of approving emojis: the agent may take it as acceptance. */
 const POSITIVE_EMOJI_ONLY = /^(?:\s|👍[🏻-🏿]?|✅|👌[🏻-🏿]?|🙌[🏻-🏿]?|💯|🤝|✔️?|☑️?|🙏[🏻-🏿]?|😊|🙂|😀|😃|😄|😁|🔥|💪[🏻-🏿]?)+$/u;
@@ -89,6 +89,14 @@ const DELIVERY_CHANGE: Record<OfferDelivery, RegExp> = {
   excluded: new RegExp([String.raw`\bsin\b(?!\s+(despacho|envio|problema))`, String.raw`\bcon\s+(despacho|envio)\b`].join('|')),
   selected: new RegExp([String.raw`\bsin\b(?!\s+problema)`].join('|')),
 };
+
+/**
+ * (v2, owner 2026-12-15) A request to send the quote ("envíamela al correo", "favor enviar por pdf a mi correo") accepts
+ * it: there the email words say where it goes, not what changes, so they are not read as a change. Every other
+ * disqualifier still applies ("envíala a otro correo" is still a change, a question is still a question).
+ */
+const SEND_REQUEST = /\b(envi\w*|mand\w*)\b/;
+const SEND_TARGET = /\b(correo|mail|email)\b/g;
 
 /** Whether the offer the customer answers includes delivery (the snapshot's shipping kind). */
 export type OfferDelivery = 'excluded' | 'selected';
@@ -147,8 +155,9 @@ export function guardIntentReply(raw: string | null, delivery: OfferDelivery = '
   if (POSITIVE_EMOJI_ONLY.test(text)) return { confirmed: true, rule: 'agent_interpreted;emoji' };
   const normalized = normalizeMessage(text);
   if (normalized === '') return { confirmed: false, reason: 'empty' };
-  if (INTENT_DISQUALIFIERS.test(normalized) || DELIVERY_CHANGE[delivery].test(normalized)) return { confirmed: false, reason: 'disqualified' };
-  return { confirmed: true, rule: `agent_interpreted;guard=no_question_negation_hesitation_change;delivery=${delivery}` };
+  const checked = SEND_REQUEST.test(normalized) ? normalized.replace(SEND_TARGET, ' ') : normalized;
+  if (INTENT_DISQUALIFIERS.test(checked) || DELIVERY_CHANGE[delivery].test(checked)) return { confirmed: false, reason: 'disqualified' };
+  return { confirmed: true, rule: `agent_interpreted;guard=no_question_negation_hesitation_change;delivery=${delivery}${checked === normalized ? '' : ';send_request'}` };
 }
 
 export type ConfirmationVerdict =
