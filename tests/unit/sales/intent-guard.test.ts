@@ -48,6 +48,8 @@ describe('intent guard (r4-sales-intent-guard-es-v2)', () => {
   it.each([
     'favor enviar por pdf a mi correo', 'sí, envíala a mi correo', 'envíamela al correo', 'mándamela por mail porfa', 'envíala a mi email',
     'mándame el pdf al correo', 'ok, envíenmela al correo de la empresa',
+    // (owner's QA test 2026-12-15: «pdf al correo porfa», no send verb)
+    'pdf al correo porfa', 'al correo porfa', 'por mail', 'sí, a mi correo por favor', 'x correo porfa', 'ok, pdf por email',
   ])('a request to send the quote accepts it: %j', (text) => {
     expect(guardIntentReply(text)).toEqual({ confirmed: true, rule: 'agent_interpreted;guard=no_question_negation_hesitation_change;delivery=excluded;send_request' });
     expect(guardIntentReply(text, 'selected')).toMatchObject({ confirmed: true });
@@ -56,6 +58,7 @@ describe('intent guard (r4-sales-intent-guard-es-v2)', () => {
   it.each([
     'envíala a otro correo', '¿me la envías al correo?', 'mándala al correo pero sin la barra', 'no me la envíes al correo', 'envíala al correo con 3 unidades',
     'mándamela al correo más tarde', 'cámbiale el correo', 'mi correo es otro', 'te dejo mi correo',
+    'pdf al correo pero sin la barra', 'por correo más tarde', 'al otro correo', 'correo', 'mejor por mail', '¿al correo?',
   ])('a send request with anything else, or the email words alone, is still refused: %j', (text) => {
     expect(guardIntentReply(text)).toEqual({ confirmed: false, reason: 'disqualified' });
   });
