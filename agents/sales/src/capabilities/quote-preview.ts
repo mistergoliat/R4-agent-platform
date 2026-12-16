@@ -235,7 +235,7 @@ export function withoutStockCounts<T extends Pick<QuotePreviewV2Output, 'blocker
 export const quotePreviewV3Output = quotePreviewV2Output.extend({ presentation: offerPresentation(OFFER_TEMPLATE_VERSION) });
 /** quote.preview@4 (@19): the same output with template `r4-sales-offer-es-v2` (a natural closing question). */
 export const quotePreviewV4Output = quotePreviewV2Output.extend({ presentation: offerPresentation(OFFER_TEMPLATE_V2) });
-/** (@43) The same output with template `r4-sales-offer-es-v3` (the short offer); published as quote.preview@6. */
+/** (@44) The same output with template `r4-sales-offer-es-v3` (the short offer); published as quote.preview@6. */
 const quotePreviewShortOutput = quotePreviewV2Output.extend({ presentation: offerPresentation(OFFER_TEMPLATE_V3) });
 export type QuotePreviewV3Output = z.infer<typeof quotePreviewV3Output> | z.infer<typeof quotePreviewV4Output> | z.infer<typeof quotePreviewShortOutput>;
 
@@ -250,7 +250,7 @@ export function quotePreviewV3Capability(deps: { readonly store: Pick<PostgresSa
   const v2 = quotePreviewV2Capability(deps);
   // (@19) quote.preview@4: the same preview with offer template v2 (a natural closing question, no phrase to copy).
   // The SAME flag selects quote.create@6, so the template rendered here and the one checked at issuance never diverge.
-  // (@43) shortOffer (only through quote.preview@6) renders template v3 and selects quote.create@7 the same way.
+  // (@44) shortOffer (only through quote.preview@6) renders template v3 and selects quote.create@7 the same way.
   const v4 = deps.naturalAcceptance === true;
   const short = v4 && deps.shortOffer === true;
   const template: OfferTemplate = short ? OFFER_TEMPLATE_V3 : v4 ? OFFER_TEMPLATE_V2 : OFFER_TEMPLATE_VERSION;
@@ -285,7 +285,7 @@ export function quotePreviewV3Capability(deps: { readonly store: Pick<PostgresSa
 
 /** (ADR-079 F2) quote.preview@5: the @4 output plus `offerMessage`, the offer message at the top level (only with a presentation). */
 export const quotePreviewV5Output = quotePreviewV4Output.extend({ offerMessage: z.string().optional() });
-/** (@43) quote.preview@6: the @5 output with the short offer template v3. */
+/** (@44) quote.preview@6: the @5 output with the short offer template v3. */
 export const quotePreviewV6Output = quotePreviewShortOutput.extend({ offerMessage: z.string().optional() });
 export type QuotePreviewV5Output = z.infer<typeof quotePreviewV5Output> | z.infer<typeof quotePreviewV6Output>;
 
@@ -297,7 +297,7 @@ export type QuotePreviewV5Output = z.infer<typeof quotePreviewV5Output> | z.infe
  */
 export function quotePreviewV5Capability(deps: Parameters<typeof quotePreviewV3Capability>[0]): CapabilityRegistration<QuotePreviewInput, QuotePreviewV5Output> {
   const v4 = quotePreviewV3Capability({ ...deps, naturalAcceptance: true });
-  // (@43) quote.preview@6: the same capability whose offer message is the short template v3.
+  // (@44) quote.preview@6: the same capability whose offer message is the short template v3.
   const short = deps.shortOffer === true;
   return {
     definition: {

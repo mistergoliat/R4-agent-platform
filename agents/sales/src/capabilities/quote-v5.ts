@@ -35,7 +35,7 @@ export interface QuoteV5CapabilityDeps extends QuoteV4CapabilityDeps {
    * (offer template v2, intent guard); the closed grammar is not required. Absent/false: quote.create@5 (grammar).
    */
   readonly naturalAcceptance?: boolean;
-  /** (@43) With naturalAcceptance: the offer is the short template v3 (quote.create@7, with quote.preview@6). */
+  /** (@44) With naturalAcceptance: the offer is the short template v3 (quote.create@7, with quote.preview@6). */
   readonly shortOffer?: boolean;
   /**
    * (ADR-078 N3, sales-web@27; owner 2026-12-05) The web chat shows no PDF: a quote nobody receives is useless. Refused,

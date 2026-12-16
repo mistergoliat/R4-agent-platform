@@ -92,7 +92,7 @@ describe('offer message r4-sales-offer-es-v1', () => {
   });
 });
 
-/** (@43, owner 2026-12-16 «la cotización debería salir con menos») The short offer: products, delivery, total, question. */
+/** (@44, owner 2026-12-16 «la cotización debería salir con menos») The short offer: products, delivery, total, question. */
 describe('offer message r4-sales-offer-es-v3 (short)', () => {
   it('renders exactly the golden texts of the three shapes', () => {
     expect(OFFER_TEMPLATE_V3).toBe('r4-sales-offer-es-v3');

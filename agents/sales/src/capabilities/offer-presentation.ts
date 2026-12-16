@@ -27,7 +27,7 @@ export const OFFER_TEMPLATE_VERSION = 'r4-sales-offer-es-v1';
 /** (@19) The same offer, closing with a natural question instead of a literal phrase to copy. */
 export const OFFER_TEMPLATE_V2 = 'r4-sales-offer-es-v2';
 /**
- * (@43, owner 2026-12-16 «la cotización debería salir con menos») The same offer, short: one line per product, the
+ * (@44, owner 2026-12-16 «la cotización debería salir con menos») The same offer, short: one line per product, the
  * delivery, the total and the question. Net, tax and the conditions stay in the issued PDF; issuance still recomputes
  * every fact and refuses anything that changed.
  */
