@@ -5,7 +5,7 @@ import type { CapabilityRegistration } from '@r4/capability-runtime';
 import { AUTONOMOUS_QUOTE_CAPABILITY_IDS, SCOPES } from '../ids.js';
 import type { PostgresSalesStore } from '../workspace/store.js';
 import { snapshotLimitBreaches, type AutonomousQuoteLimits, type AutonomousQuoteLimitsV6 } from './autonomy-limits.js';
-import { OFFER_MESSAGE_MAX_CHARS, OFFER_TEMPLATE_V2, OFFER_TEMPLATE_VERSION, formatClp, offerReference, renderOfferMessage, type OfferTemplate } from './offer-presentation.js';
+import { OFFER_MESSAGE_MAX_CHARS, OFFER_TEMPLATE_V2, OFFER_TEMPLATE_V3, OFFER_TEMPLATE_VERSION, formatClp, offerReference, renderOfferMessage, type OfferTemplate } from './offer-presentation.js';
 import { buildCommercialSnapshot, type CommercialEligibility } from './commercial-snapshot.js';
 import { STOCK_DISCLOSURE_CAP } from './catalog.js';
 import { domainRead, readDefinition } from './common.js';
@@ -235,7 +235,9 @@ export function withoutStockCounts<T extends Pick<QuotePreviewV2Output, 'blocker
 export const quotePreviewV3Output = quotePreviewV2Output.extend({ presentation: offerPresentation(OFFER_TEMPLATE_VERSION) });
 /** quote.preview@4 (@19): the same output with template `r4-sales-offer-es-v2` (a natural closing question). */
 export const quotePreviewV4Output = quotePreviewV2Output.extend({ presentation: offerPresentation(OFFER_TEMPLATE_V2) });
-export type QuotePreviewV3Output = z.infer<typeof quotePreviewV3Output> | z.infer<typeof quotePreviewV4Output>;
+/** (@43) The same output with template `r4-sales-offer-es-v3` (the short offer); published as quote.preview@6. */
+const quotePreviewShortOutput = quotePreviewV2Output.extend({ presentation: offerPresentation(OFFER_TEMPLATE_V3) });
+export type QuotePreviewV3Output = z.infer<typeof quotePreviewV3Output> | z.infer<typeof quotePreviewV4Output> | z.infer<typeof quotePreviewShortOutput>;
 
 /**
  * quote.preview@3 (R4-J3E-C1, sales-production@7 only). quote.preview@2 plus
@@ -244,12 +246,14 @@ export type QuotePreviewV3Output = z.infer<typeof quotePreviewV3Output> | z.infe
  * message, and issues only if the message the customer answered is
  * byte-identical to it.
  */
-export function quotePreviewV3Capability(deps: { readonly store: Pick<PostgresSalesStore, 'workspace' | 'commercialVersion'>; readonly catalog: CatalogPort; readonly shipping: ShippingService; readonly limits: AutonomousQuoteLimitsV6; readonly now?: () => Date; readonly parity?: QuoteParityGuard | null; readonly eligibility?: CommercialEligibility | null; readonly naturalAcceptance?: boolean; readonly hideStockCounts?: boolean }): CapabilityRegistration<QuotePreviewInput, QuotePreviewV3Output> {
+export function quotePreviewV3Capability(deps: { readonly store: Pick<PostgresSalesStore, 'workspace' | 'commercialVersion'>; readonly catalog: CatalogPort; readonly shipping: ShippingService; readonly limits: AutonomousQuoteLimitsV6; readonly now?: () => Date; readonly parity?: QuoteParityGuard | null; readonly eligibility?: CommercialEligibility | null; readonly naturalAcceptance?: boolean; readonly hideStockCounts?: boolean; readonly shortOffer?: boolean }): CapabilityRegistration<QuotePreviewInput, QuotePreviewV3Output> {
   const v2 = quotePreviewV2Capability(deps);
   // (@19) quote.preview@4: the same preview with offer template v2 (a natural closing question, no phrase to copy).
   // The SAME flag selects quote.create@6, so the template rendered here and the one checked at issuance never diverge.
+  // (@43) shortOffer (only through quote.preview@6) renders template v3 and selects quote.create@7 the same way.
   const v4 = deps.naturalAcceptance === true;
-  const template: OfferTemplate = v4 ? OFFER_TEMPLATE_V2 : OFFER_TEMPLATE_VERSION;
+  const short = v4 && deps.shortOffer === true;
+  const template: OfferTemplate = short ? OFFER_TEMPLATE_V3 : v4 ? OFFER_TEMPLATE_V2 : OFFER_TEMPLATE_VERSION;
   return {
     definition: {
       ...v2.definition,
@@ -259,7 +263,7 @@ export function quotePreviewV3Capability(deps: { readonly store: Pick<PostgresSa
       version: v4 ? 4 : 3,
     },
     input: quotePreviewInput,
-    output: v4 ? quotePreviewV4Output : quotePreviewV3Output,
+    output: short ? quotePreviewShortOutput : v4 ? quotePreviewV4Output : quotePreviewV3Output,
     ownerValidUntil: (output) => output.evidence.validUntil,
     handler: async (input, context) => {
       const raw = await v2.handler(input, context);
@@ -281,7 +285,9 @@ export function quotePreviewV3Capability(deps: { readonly store: Pick<PostgresSa
 
 /** (ADR-079 F2) quote.preview@5: the @4 output plus `offerMessage`, the offer message at the top level (only with a presentation). */
 export const quotePreviewV5Output = quotePreviewV4Output.extend({ offerMessage: z.string().optional() });
-export type QuotePreviewV5Output = z.infer<typeof quotePreviewV5Output>;
+/** (@43) quote.preview@6: the @5 output with the short offer template v3. */
+export const quotePreviewV6Output = quotePreviewShortOutput.extend({ offerMessage: z.string().optional() });
+export type QuotePreviewV5Output = z.infer<typeof quotePreviewV5Output> | z.infer<typeof quotePreviewV6Output>;
 
 /**
  * (ADR-079 F2, sales-web@31) quote.preview@5 = quote.preview@4 (template v2) whose offer message is also the top-level
@@ -291,18 +297,20 @@ export type QuotePreviewV5Output = z.infer<typeof quotePreviewV5Output>;
  */
 export function quotePreviewV5Capability(deps: Parameters<typeof quotePreviewV3Capability>[0]): CapabilityRegistration<QuotePreviewInput, QuotePreviewV5Output> {
   const v4 = quotePreviewV3Capability({ ...deps, naturalAcceptance: true });
+  // (@43) quote.preview@6: the same capability whose offer message is the short template v3.
+  const short = deps.shortOffer === true;
   return {
     definition: {
       ...v4.definition,
-      version: 5,
-      description: `${v4.definition.description} offerMessage repeats presentation.offerMessage at the top level, only when presentation is present.`,
+      version: short ? 6 : 5,
+      description: `${v4.definition.description} offerMessage repeats presentation.offerMessage at the top level, only when presentation is present.${short ? ' The offer message is short: one line per product, the delivery and the total; net, VAT and the conditions are in the issued PDF.' : ''}`,
       messageOutputFields: ['offerMessage'],
     },
     input: quotePreviewInput,
-    output: quotePreviewV5Output,
+    output: short ? quotePreviewV6Output : quotePreviewV5Output,
     ownerValidUntil: (output) => output.evidence.validUntil,
     handler: async (input, context) => {
-      const preview = (await v4.handler(input, context)) as z.infer<typeof quotePreviewV4Output>;
+      const preview = (await v4.handler(input, context)) as z.infer<typeof quotePreviewV4Output> | z.infer<typeof quotePreviewShortOutput>;
       return preview.presentation ? { ...preview, offerMessage: preview.presentation.offerMessage } : preview;
     },
   };

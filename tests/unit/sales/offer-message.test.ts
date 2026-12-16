@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { OFFER_MESSAGE_MAX_CHARS, OFFER_TEMPLATE_VERSION, offerReference, parseConfirmation, presentsOffer, renderOfferMessage, type OfferContent } from '@r4-sales/agent';
+import { OFFER_MESSAGE_MAX_CHARS, OFFER_TEMPLATE_V2, OFFER_TEMPLATE_V3, OFFER_TEMPLATE_VERSION, offerReference, parseConfirmation, presentsOffer, renderOfferMessage, type OfferContent } from '@r4-sales/agent';
 
 /**
  * R4-J3E-C1: the offer message template r4-sales-offer-es-v1. Sales writes the
@@ -89,5 +89,49 @@ describe('offer message r4-sales-offer-es-v1', () => {
     expect(presentsOffer(ONE_LINE_TEXT, ONE_LINE_REF, 52_980)).toBe(true);
     // The message is not itself a confirmation (an agent quoting it could never count as one).
     expect(parseConfirmation(ONE_LINE_TEXT)).toMatchObject({ confirmed: false });
+  });
+});
+
+/** (@43, owner 2026-12-16 «la cotización debería salir con menos») The short offer: products, delivery, total, question. */
+describe('offer message r4-sales-offer-es-v3 (short)', () => {
+  it('renders exactly the golden texts of the three shapes', () => {
+    expect(OFFER_TEMPLATE_V3).toBe('r4-sales-offer-es-v3');
+    expect(renderOfferMessage(ONE_LINE, ONE_LINE_REF, OFFER_TEMPLATE_V3)).toBe([
+      'Cotización lista para emitir (Ref. Q-5F57B2-2)',
+      '',
+      '1. Par Mancuernas Hexagonales 12.5kg | HWM®: $47.990',
+      'Despacho con Pesas Chile a Ñuñoa: $4.990',
+      'Total: $52.980 (IVA incluido)',
+      '',
+      '¿Te emito esta cotización?',
+    ].join('\n'));
+    expect(renderOfferMessage(VARIANTS_NO_REGION, 'Q-ABCDEF-7', OFFER_TEMPLATE_V3)).toBe([
+      'Cotización lista para emitir (Ref. Q-ABCDEF-7)',
+      '',
+      '1. Kettlebell de competición (Peso: 12 kg): 2 × $44.990 = $89.980',
+      '2. Seguros para barra olímpica (par) (Color: Rojo; Material: Nylon): 3 × $9.990 = $29.970',
+      'Despacho con Fixture Courier a Valparaíso: $1',
+      'Total: $119.951 (IVA incluido)',
+      '',
+      '¿Te emito esta cotización?',
+    ].join('\n'));
+    expect(renderOfferMessage(EXCLUDED, 'Q-000000-0', OFFER_TEMPLATE_V3)).toBe([
+      'Cotización lista para emitir (Ref. Q-000000-0)',
+      '',
+      '1. Barra Z 1,2 m: 5 × $39.990 = $199.950',
+      'Despacho: no incluido.',
+      'Total: $199.950 (IVA incluido)',
+      '',
+      '¿Te emito esta cotización?',
+    ].join('\n'));
+  });
+
+  it('is shorter than v2, still presents the offer and is not itself a confirmation', () => {
+    const short = renderOfferMessage(ONE_LINE, ONE_LINE_REF, OFFER_TEMPLATE_V3);
+    expect(short.length).toBeLessThan(renderOfferMessage(ONE_LINE, ONE_LINE_REF, OFFER_TEMPLATE_V2).length / 2);
+    expect(presentsOffer(short, ONE_LINE_REF, 52_980)).toBe(true);
+    expect(parseConfirmation(short)).toMatchObject({ confirmed: false });
+    // v1 and v2 are untouched.
+    expect(renderOfferMessage(ONE_LINE, ONE_LINE_REF)).toBe(ONE_LINE_TEXT);
   });
 });
