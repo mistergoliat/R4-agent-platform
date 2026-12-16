@@ -8,6 +8,7 @@ import { identityVerificationSchemaIsCurrent } from '@r4-adapters/identity-verif
 import { WHATSAPP_CHANNEL_ID, WhatsAppCallTranscriptAdapter, WhatsAppInboundAdapter, WhatsAppMediaDownloader, loadWhatsAppCallConfig, WhatsAppOutboundAdapter, describeWhatsAppConfig, loadWhatsAppCloudConfig, type FetchLike, type WhatsAppCloudConfig } from '@r4-adapters/whatsapp-cloud';
 import { BrevoReplyNotifier, WEB_CHANNEL_ID, WebInboundAdapter, WebOutboundAdapter, describeWebChannelConfig, describeWebReplyNoticeConfig, loadWebChannelConfig, loadWebReplyNoticeConfig, type WebFetch } from '@r4-adapters/web';
 import { STORE_ORDERS_CAPABILITY_ID, STORE_ORDERS_DOMAIN, storeOrdersCapability, type StoreOrdersDeps } from '../capabilities/customer-store-orders.js';
+import { INCOMING_CAPABILITY_ID, INCOMING_DOMAIN, incomingCapability, type IncomingSources } from '../capabilities/catalog-incoming.js';
 import { CapabilityRegistry, type CapabilityRegistration } from '@r4/capability-runtime';
 import { systemClock, type Clock, type Principal } from '@r4/contracts';
 import type { ModelProvider } from '@r4/model-gateway';
@@ -93,7 +94,7 @@ import { catalogBuildStepCapability, catalogReplacementsCapability, graphReader,
 import { catalogWithFacts, type ProductFactsSource } from './product-facts.js';
 import type { CatalogDiscoverPort } from '@r4-adapters/catalog-http';
 import { checkoutPurchaseStatusCapability, checkoutRequestLinkCapability, checkoutStartPurchaseCapability } from '../capabilities/checkout.js';
-import { SALES_WEB_BAD_RATING_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_PROFILES, SALES_WEB_QUOTE_PROFILES, SALES_WEB_REPLY_FIRST_PROFILES, isSalesWebProfile, salesBadRatingFrame, salesWebAgentVersion, salesWebProfile } from './profile-web.js';
+import { SALES_SHORT_OFFER_PROFILES, SALES_WEB_BAD_RATING_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_PROFILES, SALES_WEB_QUOTE_PROFILES, SALES_WEB_REPLY_FIRST_PROFILES, isSalesWebProfile, salesBadRatingFrame, salesWebAgentVersion, salesWebProfile } from './profile-web.js';
 import { LANE_CAPABILITY_IDS, SALES_WEB_AGENT_ID } from '../ids.js';
 import { MetaInboundAdapter, MetaOutboundAdapter, describeMetaChannelConfig, loadMetaChannelConfig, type MetaFetch, type MetaSurface } from '@r4-adapters/meta';
 import { SALES_META_PROFILES, isSalesMetaProfile, salesMetaAgentOf, salesMetaProfile } from './profile-meta.js';
@@ -176,6 +177,8 @@ export interface SalesProductionWorkerOptions {
   readonly replyNotices?: Pick<ReplyNoticeStore, 'setNoticeAddress'>;
   /** (ADR-084) Customer Profile's store orders (StoreOrdersHttpClient); required when the selected profile grants customer.store_orders. */
   readonly storeOrders?: StoreOrdersDeps['orders'];
+  /** (ADR-066) Master's import list and the presale catalog (incomingSources); required when the selected profile grants catalog.incoming. */
+  readonly incoming?: IncomingSources;
   /** (R4-J4-R4) The R4_CUSTOMER_* configuration of the worker; required when the selected profile composes Customer and identity verification (v8). */
   readonly customer?: {
     readonly env: Readonly<Record<string, string | undefined>>;
@@ -325,11 +328,11 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
           // the issued quoteNumber referenceable by a later action ($from), and a failed email delivery is a failure (quote.email@2).
           const replyFirst = SALES_WEB_REPLY_FIRST_PROFILES.has(profileLabel(profile));
           if (capabilityAvailability(profile, AUTONOMOUS_QUOTE_CAPABILITY_IDS.quotePreview).available) {
-            const previewDeps = { store: sales, catalog, shipping: options.shipping, limits, now: () => clock.now(), parity: options.quoteParity ?? null, eligibility: salesCommercialEligibility(profile, options.promotionalQuotes === true), naturalAcceptance: SALES_INTENT_ACCEPTANCE_PROFILES.has(profileLabel(profile)), hideStockCounts: SALES_STOCK_COUNT_PROFILES.has(profileLabel(profile)) };
+            const previewDeps = { store: sales, catalog, shipping: options.shipping, limits, now: () => clock.now(), parity: options.quoteParity ?? null, eligibility: salesCommercialEligibility(profile, options.promotionalQuotes === true), naturalAcceptance: SALES_INTENT_ACCEPTANCE_PROFILES.has(profileLabel(profile)), hideStockCounts: SALES_STOCK_COUNT_PROFILES.has(profileLabel(profile)), shortOffer: SALES_SHORT_OFFER_PROFILES.has(profileLabel(profile)) };
             if (replyFirst) capabilities.register(quotePreviewV5Capability(previewDeps));
             else capabilities.register(quotePreviewV3Capability(previewDeps));
           }
-          if (capabilityAvailability(profile, CAPABILITY_IDS.quoteCreate).available) capabilities.registerWrite(withReferenceable(replyFirst, quoteCreateV5Capability({ store: sales, quotes, catalog, shipping: options.shipping, limits, conversation: options.store, admission: controls, now: () => clock.now(), parity: options.quoteParity ?? null, eligibility: salesCommercialEligibility(profile, options.promotionalQuotes === true), documents: SALES_QUOTE_DOCUMENT_PROFILES.has(profileLabel(profile)) ? quoteDocumentDelivery(options.store, options.logger, config.contactMode && profile.channel.id === WHATSAPP_CHANNEL_ID ? SALES_QUOTE_OPT_OUT_LINE : null) : null, naturalAcceptance: SALES_INTENT_ACCEPTANCE_PROFILES.has(profileLabel(profile)), requireCustomerEmail: SALES_WEB_EMAIL_REQUIRED_PROFILES.has(profileLabel(profile)) })));
+          if (capabilityAvailability(profile, CAPABILITY_IDS.quoteCreate).available) capabilities.registerWrite(withReferenceable(replyFirst, quoteCreateV5Capability({ store: sales, quotes, catalog, shipping: options.shipping, limits, conversation: options.store, admission: controls, now: () => clock.now(), parity: options.quoteParity ?? null, eligibility: salesCommercialEligibility(profile, options.promotionalQuotes === true), documents: SALES_QUOTE_DOCUMENT_PROFILES.has(profileLabel(profile)) ? quoteDocumentDelivery(options.store, options.logger, config.contactMode && profile.channel.id === WHATSAPP_CHANNEL_ID ? SALES_QUOTE_OPT_OUT_LINE : null) : null, naturalAcceptance: SALES_INTENT_ACCEPTANCE_PROFILES.has(profileLabel(profile)), shortOffer: SALES_SHORT_OFFER_PROFILES.has(profileLabel(profile)), requireCustomerEmail: SALES_WEB_EMAIL_REQUIRED_PROFILES.has(profileLabel(profile)) })));
           // (ADR-057 C4) The issued quote's PDF by email, through the same kill-switch-guarded Quote port.
           if (capabilityAvailability(profile, QUOTE_EMAIL_CAPABILITY_ID).available) capabilities.registerWrite(quoteEmailCapability({ store: sales, quotes, conversation: options.store, failedDeliveryFails: replyFirst }));
         } else {
@@ -376,6 +379,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
   // (ADR-081 N2) The contact's notice address, accepted only when they wrote it in this conversation.
   if (capabilityAvailability(profile, NOTICE_ADDRESS_CAPABILITY_ID).available) capabilities.registerWrite(noticeAddressCapability({ conversation: options.store, notices: options.replyNotices ?? null }));
   const storeOrders = composeStoreOrders(profile, options, capabilities);
+  const incoming = composeIncoming(profile, options, capabilities);
   // (R4-J4-R4) v8: the Customer reads and the identity verification; every other profile leaves Customer UNAVAILABLE.
   const customerIdentity = isCustomerIdentityProfile(profile);
   if (customerIdentity) composeCustomerIdentity(profile, options, capabilities);
@@ -391,6 +395,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
       ...(checkoutReal ? [{ domain: SALES_DOMAINS.checkout, bindingKind: 'real' as const }] : []),
       ...(deskReal ? [{ domain: DESK_DOMAIN, bindingKind: 'real' as const }] : []),
       ...(storeOrders ? [{ domain: STORE_ORDERS_DOMAIN, bindingKind: 'real' as const }] : []),
+      ...(incoming ? [{ domain: INCOMING_DOMAIN, bindingKind: 'real' as const }] : []),
     ],
     capabilities.list().map((c) => c.capabilityId),
   );
@@ -431,6 +436,17 @@ export function composeStoreOrders(profile: ProductionProfile, options: Pick<Sal
   if (profile.channel.id !== WEB_CHANNEL_ID) throw new Error(`refusing production composition: ${profileLabel(profile)} grants ${STORE_ORDERS_CAPABILITY_ID} outside the web chat (no store session there)`);
   if (!options.storeOrders) throw new Error(`refusing production composition: ${profileLabel(profile)} reads store orders but Customer Profile is not configured for them (R4_CUSTOMER_PROFILE_BASE_URL, R4_CUSTOMER_PROFILE_BEARER_TOKEN, R4_WEB_STORE_SESSION_SHOP)`);
   capabilities.register(storeOrdersCapability({ bindings: options.store, channel: WEB_CHANNEL_ID, orders: options.storeOrders, onOutcome: (event) => options.logger.info({ event: 'sales.store_orders', ...event }, 'store orders read') }));
+  return true;
+}
+
+/**
+ * (ADR-066) catalog.incoming@1, only where the profile grants it, and never without Master configured (fails closed).
+ * True when composed (its domain is then bound REAL).
+ */
+export function composeIncoming(profile: ProductionProfile, options: Pick<SalesProductionWorkerOptions, 'incoming' | 'logger'>, capabilities: CapabilityRegistry): boolean {
+  if (!capabilityAvailability(profile, INCOMING_CAPABILITY_ID).available) return false;
+  if (!options.incoming) throw new Error(`refusing production composition: ${profileLabel(profile)} reads incoming imports but Master is not configured (R4_MASTER_BASE_URL, R4_MASTER_API_TOKEN)`);
+  capabilities.register(incomingCapability({ sources: options.incoming, onOutcome: (event) => options.logger.info({ event: 'sales.incoming', ...event }, 'incoming imports read') }));
   return true;
 }
 

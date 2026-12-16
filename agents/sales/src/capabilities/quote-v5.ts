@@ -5,7 +5,7 @@ import { CAPABILITY_IDS, SCOPES } from '../ids.js';
 import { snapshotLimitBreaches } from './autonomy-limits.js';
 import { buildCommercialSnapshot, quoteRequestOf, type CommercialBlocker } from './commercial-snapshot.js';
 import { INTENT_GUARD_VERSION, guardIntentReply, type OfferDelivery } from './confirmation-grammar.js';
-import { OFFER_MESSAGE_MAX_CHARS, OFFER_TEMPLATE_V2, OFFER_TEMPLATE_VERSION, offerReference, renderOfferMessage } from './offer-presentation.js';
+import { OFFER_MESSAGE_MAX_CHARS, OFFER_TEMPLATE_V2, OFFER_TEMPLATE_V3, OFFER_TEMPLATE_VERSION, offerReference, renderOfferMessage } from './offer-presentation.js';
 import type { QuoteParityGuard } from './parity-guard.js';
 import type { CommercialEligibility } from './commercial-snapshot.js';
 import { QUOTE_V2_CORRELATION, QUOTE_V2_TIMEOUT_MS, classifySend, quoteCreateV2Output, reconcileQuoteV2Command, settle, type QuoteCreateV2Output, type QuoteDocumentDelivery } from './quote-v2.js';
@@ -35,6 +35,8 @@ export interface QuoteV5CapabilityDeps extends QuoteV4CapabilityDeps {
    * (offer template v2, intent guard); the closed grammar is not required. Absent/false: quote.create@5 (grammar).
    */
   readonly naturalAcceptance?: boolean;
+  /** (@44) With naturalAcceptance: the offer is the short template v3 (quote.create@7, with quote.preview@6). */
+  readonly shortOffer?: boolean;
   /**
    * (ADR-078 N3, sales-web@27; owner 2026-12-05) The web chat shows no PDF: a quote nobody receives is useless. Refused,
    * before anything is decided or recorded, until the customer wrote an email address in this conversation.
@@ -54,10 +56,10 @@ export const intentGuardJudge = (delivery: OfferDelivery): ReplyJudge => Object.
   parse: (text) => guardIntentReply(text, delivery),
   refusal: (reason) =>
     reason === 'empty'
-      ? 'the customer\'s reply to the offer has no words you can rely on (for example only punctuation): nothing was issued; ask briefly whether they want this quote issued, without presenting the offer again'
+      ? 'the customer\'s reply to the offer has no words you can rely on (for example only punctuation): nothing was issued; to ask whether they want it issued, present the offer again as your last message (quote.preview with replyWith offerMessage, which already asks whether to issue it): a reply to a bare question cannot issue the quote'
       : reason === 'too_long'
-        ? 'the customer\'s reply to the offer is long: nothing was issued; answer what they wrote and, if they still want this quote, ask briefly whether to issue it'
-        : 'the customer\'s reply to the offer is a question, a negation, a hesitation, a condition or a change request, not an acceptance: nothing was issued; answer it or adjust the selection first, and present a new offer only in a later reply when the quote changes; never present the same offer again without answering',
+        ? 'the customer\'s reply to the offer is long: nothing was issued; answer what they wrote and, if they still want this quote, never ask a bare yes/no question about issuing it (a reply to it cannot issue the quote): present the offer again as your last message (quote.preview with replyWith offerMessage, which already asks whether to issue it), after your answer'
+        : 'the customer\'s reply to the offer is a question, a negation, a hesitation, a condition or a change request, not an acceptance: nothing was issued; answer it or adjust the selection first, and present a new offer only when the quote changes; when it does not change and they want it issued, never ask a bare yes/no question about issuing it (a reply to it cannot issue the quote): present the offer again as your last message (quote.preview with replyWith offerMessage, which already asks whether to issue it), after your answer',
 });
 
 /** Failure code of an issuance stopped by the kill switch before anything reached the Quote owner. */
@@ -101,7 +103,7 @@ export function quoteCreateV5Capability(deps: QuoteV5CapabilityDeps): WriteCapab
   return {
     definition: {
       capabilityId: CAPABILITY_IDS.quoteCreate,
-      version: natural ? 6 : 5,
+      version: natural && deps.shortOffer === true ? 7 : natural ? 6 : 5,
       description: natural
         ? 'Issues the formal quote (Quote owner V2) previewed by quote.preview, without a human approval, once the customer accepts the offer Sales wrote, in their own words. Before proposing: quote.preview returned status=ready and issuable=true, your LAST message to the customer was presentation.offerMessage exactly as given, and the customer\'s reply shows that they want that quote (for example "sí", "dale", "ok", "me parece", "perfecto", "sí, emítelas", "mándamela"; any natural wording, no literal phrase). Never propose it when the reply asks something, rejects, hesitates or asks for a change: answer or adjust first. The only argument is the previewId. The platform compares your message with the offer Sales rendered and refuses a reply that is a question, a negation, a hesitation or a change request; it never decides acceptance for you. Refused, with nothing issued, when your message was not exactly the current offerMessage or anything changed since (offer_not_presented, preview_stale: preview again and reply with the new offerMessage), when the reply came too late, when an autonomy limit would be exceeded, when the same quote was already issued, or when autonomous operation is disabled (autonomy_disabled: nothing was sent; say the quote cannot be issued right now). When the outcome is uncertain because the quote owner did not answer or was unavailable, the platform keeps reconciling the same issuance under the same key: tell the customer it is pending and will be confirmed, and do not present the offer again or propose another issuance. Quote numbers, totals and validity come only from the result of an issued quote.'
         :
@@ -159,7 +161,11 @@ export function quoteCreateV5Capability(deps: QuoteV5CapabilityDeps): WriteCapab
         if (error instanceof DomainError && error.code === QUOTE_WRITES_BLOCKED) return sendHeld('autonomy_disabled');
         // (GAP-16) The owner is temporarily unavailable: held on this key like a kill-switch stop, never failed.
         if (error instanceof DomainError && error.category === 'temporarily_unavailable') return ownerUnavailableHeld(error);
-        return classifySend(error);
+        const refused = classifySend(error);
+        // (0014) A definitive refusal by the owner (failed/rejected settle the command; the key is never sent again):
+        // nothing was issued, so this authorization stops counting as an issued quote.
+        if (refused.status === 'failed' || refused.status === 'rejected') await store.recordQuoteV2SendFailure(context.executionKey, refused.code);
+        return refused;
       }
       return settle(deps, record, result.quote, result.operation, result.replayed, context, { strict: true, documents: deps.documents ?? null });
     },
@@ -291,7 +297,7 @@ async function decide(deps: QuoteV5CapabilityDeps, input: QuoteCreateV3Input, co
   const commercialVersion = await store.commercialVersion(taskId);
   const reference = offerReference(built.previewId, commercialVersion);
   const gross = built.snapshot.totals.gross;
-  const template = deps.naturalAcceptance === true ? OFFER_TEMPLATE_V2 : OFFER_TEMPLATE_VERSION;
+  const template = deps.naturalAcceptance === true ? (deps.shortOffer === true ? OFFER_TEMPLATE_V3 : OFFER_TEMPLATE_V2) : OFFER_TEMPLATE_VERSION;
   const expected = renderOfferMessage(built.snapshot, reference, template);
   const offer = { reference, offerTemplate: template, offerMessageSha256: sha256(expected) };
   if (expected.length > OFFER_MESSAGE_MAX_CHARS) {

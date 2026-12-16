@@ -8,11 +8,11 @@ import { pageHint } from '@r4-adapters/web';
  * the platform's deterministic guard refuses only what is certainly not "issue this offer as presented". The closed
  * grammar of @6–@18 is unchanged. Cases from the first @18 canary and from the independent review of #66.
  */
-describe('intent guard (r4-sales-intent-guard-es-v1)', () => {
+describe('intent guard (r4-sales-intent-guard-es-v2)', () => {
   it.each([
     'si', 'sí', 'si porfa', 'sí, dale', 'dale', 'oka', 'ok, me parece', 'perfecto', 'sí, emítelas', 'si emitela pls', 'mándamela',
     'listo, gracias', 'sí, gracias', 'sí! 👍', 'de una', 'ya po, emítela', 'qué bueno, dale', 'sí, solo eso', 'sí, sin despacho',
-    '👍', '👍🏽', '✅', '👌', '🙌🔥',
+    '👍', '👍🏽', '✅', '👌', '🙌🔥', 'buenísimo, gracias',
   ])('lets the agent accept %j', (text) => {
     expect(guardIntentReply(text)).toMatchObject({ confirmed: true });
   });
@@ -25,6 +25,9 @@ describe('intent guard (r4-sales-intent-guard-es-v1)', () => {
     // negations and Chilean refusals
     'no', 'no gracias', 'nooo', 'nah', 'nel', 'nopo', 'nones', 'negativo', 'nada', 'paso', 'filo', 'olvídalo', 'déjalo', 'cancela',
     'ni cagando', 'ni ahí', 'ni loco', 'chao', 'gracias', 'gracias igual', 'ok gracias', 'está bien así',
+    // (v2) only thanking
+    'muchas gracias', 'Muchas gracias!', 'mil gracias', 'muchísimas gracias 🙏', 'ok muchas gracias', 'gracias por la info',
+    'gracias por la información', 'muchas gracias por todo', 'gracias por tu ayuda',
     // hesitations and postponements
     'mmm', 'hmm', 'mmm ok', 'a ver', 'ya veremos', 'puede ser', 'capaz', 'talvez', 'kizas', 'igual', 'veamos', 'déjame ver', 'lo veo',
     'lo reviso', 'te aviso', 'te confirmo', 'te confirmo más rato', 'más rato', 'mas tarde', 'en un rato', 'un momento',
@@ -37,10 +40,29 @@ describe('intent guard (r4-sales-intent-guard-es-v1)', () => {
     'si me haces descuento dale', 'si incluye despacho', 'si es con despacho', 'sí, con despacho', 'sí, con instalación', 'sí, sin la barra',
     'sí, solo la barra', 'sí, la de 16 kg', 'sí, en negro', 'dale, en negro', 'sí, 3', 'sí, x3', 'solo una', '3 unidades', 'que sean 3',
     'dame 3', 'pon 3', 'sí y añade una', 'reemplázala por la de 20', 'elimina la barra', 'borra la barra', 'reduce a 1', 'mejor 2',
-    'cámbiala por la de 16 kg', 'agrégale otra', 'sácale una', 'sí, pero sin IVA', 'en vez de la HWM la otra', 'sí, envíala a mi correo',
+    'cámbiala por la de 16 kg', 'agrégale otra', 'sácale una', 'sí, pero sin IVA', 'en vez de la HWM la otra',
     // emojis that are never an acceptance
     '👎', '🤔', '😡', '🙄', '😂', 'ok 🤔',
   ])('never takes %j as acceptance', (text) => {
+    expect(guardIntentReply(text)).toEqual({ confirmed: false, reason: 'disqualified' });
+  });
+
+  // (v2, owner 2026-12-15: a web customer's «favor enviar por pdf a mi correo» was refused and no quote was issued)
+  it.each([
+    'favor enviar por pdf a mi correo', 'sí, envíala a mi correo', 'envíamela al correo', 'mándamela por mail porfa', 'envíala a mi email',
+    'mándame el pdf al correo', 'ok, envíenmela al correo de la empresa',
+    // (owner's QA test 2026-12-15: «pdf al correo porfa», no send verb)
+    'pdf al correo porfa', 'al correo porfa', 'por mail', 'sí, a mi correo por favor', 'x correo porfa', 'ok, pdf por email',
+  ])('a request to send the quote accepts it: %j', (text) => {
+    expect(guardIntentReply(text)).toEqual({ confirmed: true, rule: 'agent_interpreted;guard=no_question_negation_hesitation_change;delivery=excluded;send_request' });
+    expect(guardIntentReply(text, 'selected')).toMatchObject({ confirmed: true });
+  });
+
+  it.each([
+    'envíala a otro correo', '¿me la envías al correo?', 'mándala al correo pero sin la barra', 'no me la envíes al correo', 'envíala al correo con 3 unidades',
+    'mándamela al correo más tarde', 'cámbiale el correo', 'mi correo es otro', 'te dejo mi correo',
+    'pdf al correo pero sin la barra', 'por correo más tarde', 'al otro correo', 'correo', 'mejor por mail', '¿al correo?',
+  ])('a send request with anything else, or the email words alone, is still refused: %j', (text) => {
     expect(guardIntentReply(text)).toEqual({ confirmed: false, reason: 'disqualified' });
   });
 

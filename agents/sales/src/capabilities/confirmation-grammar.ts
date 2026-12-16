@@ -43,7 +43,7 @@ const DISQUALIFIERS = /[?¿]|\b(no|nunca|todavia|aun|pero|aunque|si\s+es\s+que|c
  * request is never taken as acceptance, whatever the agent proposes. Every other control (the exact offer presented
  * and delivered, immediacy, the window, prices, stock, F1 limits, idempotency, concurrency) is unchanged.
  */
-export const INTENT_GUARD_VERSION = 'r4-sales-intent-guard-es-v1';
+export const INTENT_GUARD_VERSION = 'r4-sales-intent-guard-es-v2';
 const INTENT_MAX_LENGTH = 400;
 /** A reply made only of approving emojis: the agent may take it as acceptance. */
 const POSITIVE_EMOJI_ONLY = /^(?:\s|👍[🏻-🏿]?|✅|👌[🏻-🏿]?|🙌[🏻-🏿]?|💯|🤝|✔️?|☑️?|🙏[🏻-🏿]?|😊|🙂|😀|😃|😄|😁|🔥|💪[🏻-🏿]?)+$/u;
@@ -77,7 +77,9 @@ const INTENT_DISQUALIFIERS = new RegExp(
     // pickup and carriers are never "issue this offer as presented" (pickup is offered only when an owner returns it)
     String.raw`\b(retir\w*|starken|chilexpress|blue\s*express|bluexpress|correos|pullman|varmontt)\b`,
     String.raw`\b(esta\s+bien\s+asi|asi\s+esta\s+bien)\b`,
-    String.raw`^(ok\s+)?gracias(\s+igual)?$`,
+    // (v2, review 2026-12-12) a reply that only thanks is never an acceptance: «muchas gracias», «gracias por la info».
+    // ponytail: closed list; other ways of only thanking still reach the agent's reading.
+    String.raw`^(ok\s+)?(muchas\s+|muchisimas\s+|mil\s+)?gracias(\s+igual|\s+por\s+(la\s+info\w*|todo|la\s+ayuda|tu\s+ayuda|su\s+ayuda))?$`,
     String.raw`\d`,
   ].join('|'),
 );
@@ -89,6 +91,17 @@ const DELIVERY_CHANGE: Record<OfferDelivery, RegExp> = {
   excluded: new RegExp([String.raw`\bsin\b(?!\s+(despacho|envio|problema))`, String.raw`\bcon\s+(despacho|envio)\b`].join('|')),
   selected: new RegExp([String.raw`\bsin\b(?!\s+problema)`].join('|')),
 };
+
+/**
+ * (v2, owner 2026-12-15) A request to send the quote ("envíamela al correo", "favor enviar por pdf a mi correo", "pdf al
+ * correo porfa") accepts it: there the email words say where it goes, not what changes, so they are not read as a
+ * change. With a send verb every email word is; without one, only "al / a mi / por / x correo". Every other disqualifier
+ * still applies ("envíala a otro correo" is still a change, a question is still a question, "te dejo mi correo" is not
+ * an acceptance).
+ */
+const SEND_REQUEST = /\b(envi\w*|mand\w*)\b/;
+const SEND_TARGET = /\b(correo|mail|email)\b/g;
+const SEND_TO = /\b(al|a\s+mi|por|x)\s+(correo|mail|email)\b/g;
 
 /** Whether the offer the customer answers includes delivery (the snapshot's shipping kind). */
 export type OfferDelivery = 'excluded' | 'selected';
@@ -147,8 +160,9 @@ export function guardIntentReply(raw: string | null, delivery: OfferDelivery = '
   if (POSITIVE_EMOJI_ONLY.test(text)) return { confirmed: true, rule: 'agent_interpreted;emoji' };
   const normalized = normalizeMessage(text);
   if (normalized === '') return { confirmed: false, reason: 'empty' };
-  if (INTENT_DISQUALIFIERS.test(normalized) || DELIVERY_CHANGE[delivery].test(normalized)) return { confirmed: false, reason: 'disqualified' };
-  return { confirmed: true, rule: `agent_interpreted;guard=no_question_negation_hesitation_change;delivery=${delivery}` };
+  const checked = normalized.replace(SEND_REQUEST.test(normalized) ? SEND_TARGET : SEND_TO, ' ');
+  if (INTENT_DISQUALIFIERS.test(checked) || DELIVERY_CHANGE[delivery].test(checked)) return { confirmed: false, reason: 'disqualified' };
+  return { confirmed: true, rule: `agent_interpreted;guard=no_question_negation_hesitation_change;delivery=${delivery}${checked === normalized ? '' : ';send_request'}` };
 }
 
 export type ConfirmationVerdict =

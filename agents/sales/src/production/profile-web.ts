@@ -7,6 +7,7 @@ import { AUTONOMOUS_QUOTE_CAPABILITY_IDS, CAPABILITY_IDS, LANE_CAPABILITY_IDS, S
 import { CHANNEL_DOMAIN, NOTICE_ADDRESS_CAPABILITY_ID } from '../capabilities/notice-address.js';
 import { QUOTE_EMAIL_CAPABILITY_ID } from '../capabilities/quote-email.js';
 import { DESK_DOMAIN, DESK_INGEST_CONTRACT_REF, DESK_OPPORTUNITY_CAPABILITY_ID } from '../capabilities/desk-opportunity.js';
+import { INCOMING_CAPABILITY_ID, INCOMING_CONTRACT_REF, INCOMING_DOMAIN } from '../capabilities/catalog-incoming.js';
 import { QUOTE_CONTRACT_REF } from './profile-v4.js';
 import { SALES_DOMAINS } from './profile.js';
 import { SALES_PRODUCTION_PROFILE_V13 } from './profile-v13.js';
@@ -404,15 +405,58 @@ export const SALES_WEB_PROFILE_V36: ProductionProfile = Object.freeze({ ...SALES
 export const SALES_WEB_PROFILE_V38: ProductionProfile = Object.freeze({ ...SALES_WEB_PROFILE_V36, version: 38,
   description: 'sales-web@36 with a sharper order-delay rule: a purchase about three weeks old or more goes to after-sales in that same reply, without asking how it was sent; the date or the shipping mode is asked once at most, and an email or an unanswered question passes it on; within the lead time it says so from the customer\'s date. Everything else is the same as @36.' } satisfies ProductionProfile);
 
+/** (ADR-066 M1, owner 2026-12-14 «si dale, podemos activarlo en QA») sales-web@40 = @38 reading the imports on their way and the presale offer. @39 is reserved for @38 + store orders. */
+export const SALES_WEB_PROFILE_V40: ProductionProfile = Object.freeze({
+  ...SALES_WEB_PROFILE_V38,
+  version: 40,
+  description: 'sales-web@38 that says when a product that cannot be bought now reaches the warehouse, from the imports on their way (ADR-066), and offers its presale when the owner\'s rules allow it, always subject to confirmation; never quantities, balances, prices or reservations. Everything else is the same as @38.',
+  domains: {
+    ...SALES_WEB_PROFILE_V38.domains,
+    [INCOMING_DOMAIN]: { status: 'REAL', contractRef: INCOMING_CONTRACT_REF, note: 'Master import list (dedicated read-only token) and the public presale catalog, kept in memory 30 min (2 h at most); read-only, no quantities or prices' },
+  },
+  capabilities: [...SALES_WEB_PROFILE_V38.capabilities, { capabilityId: INCOMING_CAPABILITY_ID, domain: INCOMING_DOMAIN, effect: 'read' as const }],
+} satisfies ProductionProfile);
+
+/** (owner 2026-12-14 «agrégalo a la @40 en QA») sales-web@41 = @40 plus the capped units in stock; definition v40 is registered, so a new version. */
+export const SALES_WEB_PROFILE_V41: ProductionProfile = Object.freeze({
+  ...SALES_WEB_PROFILE_V40,
+  version: 41,
+  description: 'sales-web@40 that tells the units in stock when asked, capped at 20 («más de 20» above it), as WhatsApp since @23; the offer hides the uncapped quantity. Everything else is the same as @40.',
+} satisfies ProductionProfile);
+
+/** (owner 2026-12-16, production review point 12) sales-web@42 = @41 with wording fixes and pickup from the signed knowledge in the definition; v41 is registered in QA, so a new version. */
+export const SALES_WEB_PROFILE_V42: ProductionProfile = Object.freeze({
+  ...SALES_WEB_PROFILE_V41,
+  version: 42,
+  description: 'sales-web@41 that names shipping offers by their carrier, states a $1 offer like any other, answers a specific product asked during the home-gym flow without the next flow question and answers pickup from the signed store knowledge. Everything else is the same as @41.',
+} satisfies ProductionProfile);
+
+/**
+ * (owner 2026-12-16 «la cotización debería salir con menos», «Ambas») sales-web@44 = sales-web@42 with the short offer
+ * (quote.preview@6 and quote.create@7, template r4-sales-offer-es-v3) and a quote in fewer steps: a pickup question means
+ * no delivery, products the visitor accepts are the selection, and the offer is presented as soon as products, delivery
+ * and email are known, without asking to confirm them first; accepted products are one unit of each unless the visitor
+ * says how many, and a question the visitor skips is not repeated. (@43 was an earlier text of this change, registered
+ * only on a test database and never published.)
+ */
+export const SALES_WEB_PROFILE_V44: ProductionProfile = Object.freeze({
+  ...SALES_WEB_PROFILE_V42,
+  version: 44,
+  description: 'sales-web@42 with the short offer message and a formal quote in fewer steps: a pickup question means no delivery, products the visitor accepts are the selection, and the offer is presented as soon as products, delivery and email are known. Everything else is the same as @42.',
+} satisfies ProductionProfile);
+
+/** (@44) Profiles whose quote offer is the short template v3 (quote.preview@6, quote.create@7). */
+export const SALES_SHORT_OFFER_PROFILES: ReadonlySet<string> = new Set(['sales-web@44']);
+
 /**
  * (ADR-079 F2) Web profiles whose definition declares `replyFirst`: only they compose quote.preview@5 (the offer
  * message also as a top-level output field, declared a message for the requester), quote.create declaring quoteNumber
  * referenceable, and quote.email@2 (a delivery the owner reports failed is a failed execution).
  */
-export const SALES_WEB_REPLY_FIRST_PROFILES: ReadonlySet<string> = new Set(['sales-web@31', 'sales-web@32', 'sales-web@33', 'sales-web@34', 'sales-web@35', 'sales-web@36', 'sales-web@38']);
+export const SALES_WEB_REPLY_FIRST_PROFILES: ReadonlySet<string> = new Set(['sales-web@31', 'sales-web@32', 'sales-web@33', 'sales-web@34', 'sales-web@35', 'sales-web@36', 'sales-web@38', 'sales-web@40', 'sales-web@41', 'sales-web@42', 'sales-web@44']);
 
 /** (ADR-082 D1) Web profiles a «mal» of the conversation wakes (their definition reads the frame below). */
-export const SALES_WEB_BAD_RATING_PROFILES: ReadonlySet<string> = new Set(['sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33', 'sales-web@34', 'sales-web@35', 'sales-web@36', 'sales-web@38']);
+export const SALES_WEB_BAD_RATING_PROFILES: ReadonlySet<string> = new Set(['sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33', 'sales-web@34', 'sales-web@35', 'sales-web@36', 'sales-web@38', 'sales-web@40', 'sales-web@41', 'sales-web@42', 'sales-web@44']);
 
 /** (ADR-082 D1) The platform's header of a bad rating; a contact's text can never start with "[r4:" (ingress). */
 export const SALES_BAD_RATING_HEADER = '[r4:valoracion-mal]';
@@ -425,13 +469,13 @@ export function salesBadRatingFrame(comment: string | null): string {
 }
 
 /** (ADR-078 N3, owner 2026-12-05) Web profiles whose quote.create refuses to issue until the visitor wrote an email address. */
-export const SALES_WEB_EMAIL_REQUIRED_PROFILES: ReadonlySet<string> = new Set(['sales-web@27', 'sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33', 'sales-web@34', 'sales-web@35', 'sales-web@36', 'sales-web@38']);
-export const SALES_WEB_QUOTE_PROFILES: ReadonlySet<string> = new Set(['sales-web@19', 'sales-web@20', 'sales-web@21', 'sales-web@22', 'sales-web@23', 'sales-web@24', 'sales-web@25', 'sales-web@26', 'sales-web@27', 'sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33', 'sales-web@34', 'sales-web@35', 'sales-web@36', 'sales-web@38']);
+export const SALES_WEB_EMAIL_REQUIRED_PROFILES: ReadonlySet<string> = new Set(['sales-web@27', 'sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33', 'sales-web@34', 'sales-web@35', 'sales-web@36', 'sales-web@38', 'sales-web@40', 'sales-web@41', 'sales-web@42', 'sales-web@44']);
+export const SALES_WEB_QUOTE_PROFILES: ReadonlySet<string> = new Set(['sales-web@19', 'sales-web@20', 'sales-web@21', 'sales-web@22', 'sales-web@23', 'sales-web@24', 'sales-web@25', 'sales-web@26', 'sales-web@27', 'sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33', 'sales-web@34', 'sales-web@35', 'sales-web@36', 'sales-web@38', 'sales-web@40', 'sales-web@41', 'sales-web@42', 'sales-web@44']);
 
-export const SALES_WEB_PROFILES: readonly ProductionProfile[] = Object.freeze([SALES_WEB_PROFILE_V1, SALES_WEB_PROFILE_V2, SALES_WEB_PROFILE_V3, SALES_WEB_PROFILE_V4, SALES_WEB_PROFILE_V5, SALES_WEB_PROFILE_V6, SALES_WEB_PROFILE_V7, SALES_WEB_PROFILE_V8, SALES_WEB_PROFILE_V9, SALES_WEB_PROFILE_V10, SALES_WEB_PROFILE_V11, SALES_WEB_PROFILE_V12, SALES_WEB_PROFILE_V13, SALES_WEB_PROFILE_V14, SALES_WEB_PROFILE_V15, SALES_WEB_PROFILE_V16, SALES_WEB_PROFILE_V17, SALES_WEB_PROFILE_V18, SALES_WEB_PROFILE_V19, SALES_WEB_PROFILE_V20, SALES_WEB_PROFILE_V21, SALES_WEB_PROFILE_V22, SALES_WEB_PROFILE_V23, SALES_WEB_PROFILE_V24, SALES_WEB_PROFILE_V25, SALES_WEB_PROFILE_V26, SALES_WEB_PROFILE_V27, SALES_WEB_PROFILE_V28, SALES_WEB_PROFILE_V29, SALES_WEB_PROFILE_V30, SALES_WEB_PROFILE_V31, SALES_WEB_PROFILE_V32, SALES_WEB_PROFILE_V33, SALES_WEB_PROFILE_V34, SALES_WEB_PROFILE_V35, SALES_WEB_PROFILE_V36, SALES_WEB_PROFILE_V38]);
+export const SALES_WEB_PROFILES: readonly ProductionProfile[] = Object.freeze([SALES_WEB_PROFILE_V1, SALES_WEB_PROFILE_V2, SALES_WEB_PROFILE_V3, SALES_WEB_PROFILE_V4, SALES_WEB_PROFILE_V5, SALES_WEB_PROFILE_V6, SALES_WEB_PROFILE_V7, SALES_WEB_PROFILE_V8, SALES_WEB_PROFILE_V9, SALES_WEB_PROFILE_V10, SALES_WEB_PROFILE_V11, SALES_WEB_PROFILE_V12, SALES_WEB_PROFILE_V13, SALES_WEB_PROFILE_V14, SALES_WEB_PROFILE_V15, SALES_WEB_PROFILE_V16, SALES_WEB_PROFILE_V17, SALES_WEB_PROFILE_V18, SALES_WEB_PROFILE_V19, SALES_WEB_PROFILE_V20, SALES_WEB_PROFILE_V21, SALES_WEB_PROFILE_V22, SALES_WEB_PROFILE_V23, SALES_WEB_PROFILE_V24, SALES_WEB_PROFILE_V25, SALES_WEB_PROFILE_V26, SALES_WEB_PROFILE_V27, SALES_WEB_PROFILE_V28, SALES_WEB_PROFILE_V29, SALES_WEB_PROFILE_V30, SALES_WEB_PROFILE_V31, SALES_WEB_PROFILE_V32, SALES_WEB_PROFILE_V33, SALES_WEB_PROFILE_V34, SALES_WEB_PROFILE_V35, SALES_WEB_PROFILE_V36, SALES_WEB_PROFILE_V38, SALES_WEB_PROFILE_V40, SALES_WEB_PROFILE_V41, SALES_WEB_PROFILE_V42, SALES_WEB_PROFILE_V44]);
 
 /** The sales-web definition version each web profile pins. */
-const SALES_WEB_AGENT_VERSIONS: Readonly<Record<string, number>> = Object.freeze({ 'sales-web@1': 1, 'sales-web@2': 2, 'sales-web@3': 3, 'sales-web@4': 4, 'sales-web@5': 5, 'sales-web@6': 6, 'sales-web@7': 7, 'sales-web@8': 8, 'sales-web@9': 9, 'sales-web@10': 10, 'sales-web@11': 11, 'sales-web@12': 12, 'sales-web@13': 13, 'sales-web@14': 14, 'sales-web@15': 15, 'sales-web@16': 16, 'sales-web@17': 17, 'sales-web@18': 18, 'sales-web@19': 19, 'sales-web@20': 20, 'sales-web@21': 21, 'sales-web@22': 22, 'sales-web@23': 23, 'sales-web@24': 24, 'sales-web@25': 25, 'sales-web@26': 26, 'sales-web@27': 27, 'sales-web@28': 28, 'sales-web@29': 29, 'sales-web@30': 30, 'sales-web@31': 31, 'sales-web@32': 32, 'sales-web@33': 33, 'sales-web@34': 34, 'sales-web@35': 35, 'sales-web@36': 36, 'sales-web@38': 38 });
+const SALES_WEB_AGENT_VERSIONS: Readonly<Record<string, number>> = Object.freeze({ 'sales-web@1': 1, 'sales-web@2': 2, 'sales-web@3': 3, 'sales-web@4': 4, 'sales-web@5': 5, 'sales-web@6': 6, 'sales-web@7': 7, 'sales-web@8': 8, 'sales-web@9': 9, 'sales-web@10': 10, 'sales-web@11': 11, 'sales-web@12': 12, 'sales-web@13': 13, 'sales-web@14': 14, 'sales-web@15': 15, 'sales-web@16': 16, 'sales-web@17': 17, 'sales-web@18': 18, 'sales-web@19': 19, 'sales-web@20': 20, 'sales-web@21': 21, 'sales-web@22': 22, 'sales-web@23': 23, 'sales-web@24': 24, 'sales-web@25': 25, 'sales-web@26': 26, 'sales-web@27': 27, 'sales-web@28': 28, 'sales-web@29': 29, 'sales-web@30': 30, 'sales-web@31': 31, 'sales-web@32': 32, 'sales-web@33': 33, 'sales-web@34': 34, 'sales-web@35': 35, 'sales-web@36': 36, 'sales-web@38': 38, 'sales-web@40': 40, 'sales-web@41': 41, 'sales-web@42': 42, 'sales-web@44': 44 });
 
 export function salesWebProfile(label: string): ProductionProfile | null {
   return SALES_WEB_PROFILES.find((p) => profileLabel(p) === label) ?? null;
