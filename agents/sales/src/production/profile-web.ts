@@ -428,7 +428,7 @@ export const SALES_WEB_PROFILE_V41: ProductionProfile = Object.freeze({
 export const SALES_WEB_PROFILE_V42: ProductionProfile = Object.freeze({
   ...SALES_WEB_PROFILE_V41,
   version: 42,
-  description: 'sales-web@41 that names shipping offers without repeating a word, states a $1 offer like any other, answers a specific product asked during the home-gym flow without the next flow question and answers pickup from the signed store knowledge. Everything else is the same as @41.',
+  description: 'sales-web@41 that names shipping offers by their carrier, states a $1 offer like any other, answers a specific product asked during the home-gym flow without the next flow question and answers pickup from the signed store knowledge. Everything else is the same as @41.',
 } satisfies ProductionProfile);
 
 /**

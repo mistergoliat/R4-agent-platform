@@ -65,7 +65,7 @@ describe('sales-web@42: sales-web@41 with wording fixes and pickup from the sign
     const after = ib.split('\n');
     expect(after).toHaveLength(before.length);
     expect(after.filter((l, i) => l !== before[i])).toHaveLength(7);
-    expect(ib).toContain('Name an offer without repeating a word («Blue Express», not «Blue Express Express»). State a $1 offer like any other: never call it free, promotional or not free.');
+    expect(ib).toContain('Call an offer by its carrierName alone («Blue Express», «Starken»); add its serviceType only to tell apart two offers of the same carrier. State a $1 offer like any other: never call it free, promotional or not free.');
     expect(ib).not.toContain('not free shipping');
     expect(ib).toContain('If they ask for a specific product meanwhile, answer just that, without the next flow question.');
     expect(ib).not.toMatch(/mi gym/i);
