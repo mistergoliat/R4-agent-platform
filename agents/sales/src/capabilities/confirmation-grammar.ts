@@ -77,7 +77,9 @@ const INTENT_DISQUALIFIERS = new RegExp(
     // pickup and carriers are never "issue this offer as presented" (pickup is offered only when an owner returns it)
     String.raw`\b(retir\w*|starken|chilexpress|blue\s*express|bluexpress|correos|pullman|varmontt)\b`,
     String.raw`\b(esta\s+bien\s+asi|asi\s+esta\s+bien)\b`,
-    String.raw`^(ok\s+)?gracias(\s+igual)?$`,
+    // (v2, review 2026-12-12) a reply that only thanks is never an acceptance: «muchas gracias», «gracias por la info».
+    // ponytail: closed list; other ways of only thanking still reach the agent's reading.
+    String.raw`^(ok\s+)?(muchas\s+|muchisimas\s+|mil\s+)?gracias(\s+igual|\s+por\s+(la\s+info\w*|todo|la\s+ayuda|tu\s+ayuda|su\s+ayuda))?$`,
     String.raw`\d`,
   ].join('|'),
 );

@@ -12,7 +12,7 @@ describe('intent guard (r4-sales-intent-guard-es-v2)', () => {
   it.each([
     'si', 'sí', 'si porfa', 'sí, dale', 'dale', 'oka', 'ok, me parece', 'perfecto', 'sí, emítelas', 'si emitela pls', 'mándamela',
     'listo, gracias', 'sí, gracias', 'sí! 👍', 'de una', 'ya po, emítela', 'qué bueno, dale', 'sí, solo eso', 'sí, sin despacho',
-    '👍', '👍🏽', '✅', '👌', '🙌🔥',
+    '👍', '👍🏽', '✅', '👌', '🙌🔥', 'buenísimo, gracias',
   ])('lets the agent accept %j', (text) => {
     expect(guardIntentReply(text)).toMatchObject({ confirmed: true });
   });
@@ -25,6 +25,9 @@ describe('intent guard (r4-sales-intent-guard-es-v2)', () => {
     // negations and Chilean refusals
     'no', 'no gracias', 'nooo', 'nah', 'nel', 'nopo', 'nones', 'negativo', 'nada', 'paso', 'filo', 'olvídalo', 'déjalo', 'cancela',
     'ni cagando', 'ni ahí', 'ni loco', 'chao', 'gracias', 'gracias igual', 'ok gracias', 'está bien así',
+    // (v2) only thanking
+    'muchas gracias', 'Muchas gracias!', 'mil gracias', 'muchísimas gracias 🙏', 'ok muchas gracias', 'gracias por la info',
+    'gracias por la información', 'muchas gracias por todo', 'gracias por tu ayuda',
     // hesitations and postponements
     'mmm', 'hmm', 'mmm ok', 'a ver', 'ya veremos', 'puede ser', 'capaz', 'talvez', 'kizas', 'igual', 'veamos', 'déjame ver', 'lo veo',
     'lo reviso', 'te aviso', 'te confirmo', 'te confirmo más rato', 'más rato', 'mas tarde', 'en un rato', 'un momento',
