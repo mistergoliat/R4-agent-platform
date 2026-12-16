@@ -2,6 +2,7 @@
 
 - **Estado:** **Propuesto** (propuesta del owner, 2026-10-14; redactado en la corrección de GAP-16). No modifica `packages/`, `apps/` ni `adapters/`. Documenta la semántica vigente de `quote.create@5` y las brechas conocidas.
 - **Fecha:** 2026-10-14
+- **Enmienda 1:** (2026-12-14) — situación 6 / L6: un rechazo definitivo del owner ya no bloquea la reemisión; ver «Enmienda 1»
 - **Alcance:** cualquier escritura comercial **autorizada** de forma autónoma. Hoy la única es `quote.create@5` (`sales-production@7`). Las capacidades históricas `quote.create@2–@4` conservan su semántica (§Compatibilidad).
 - **No bloquea** el canary EC2 de `@7`. **Debe quedar aceptado antes de la aceptación operacional J7.**
 - **Independiente de ADR-036**, que trata la autenticidad y la procedencia de los mensajes del cliente. Este ADR trata qué pasa con una escritura **después** de autorizada.
@@ -47,7 +48,7 @@ En ambas, la autorización y la confirmación quedaban consumidas sin cotizació
 | 3 | **Confirmada como aplicada** | Reconciliación sin nuevo envío | Reconciliación: `applied`, liquidación estricta | Recibo `succeeded`, `replayed: true` | Test "lost answer" (GAP-16) |
 | 4 | **Confirmada como no aplicada** | Reintento con la misma clave, sujeto a política | Reconciliación: `not_applied` | Replay de la misma clave y cuerpo si quedan intentos (`maxAttempts = 3`; backoff 20/40/80 s) | Tests C1 E2E 2 y "owner unavailable" (GAP-16) |
 | 5 | **Reintentos agotados** | Reconciliación o intervención operacional | — | `needs_reconciliation`; el run termina `write_outcome_uncertain`, la tarea queda `blocked`; el scheduler reconcilia según su política: `applied` → `succeeded`; `not_applied` → `failed/write_not_applied`, **sin replay** | Test "stays unavailable" (GAP-16); runbook pendiente |
-| 6 | **Rechazo definitivo del owner después de autorizar** (422, 409, 401/403) | Definitivo, operacional | `rejected` / `failed` | Recibo definitivo; la autorización queda y bloquea una reemisión (`duplicate_quote`) | `classifySend`; sin cambio |
+| 6 | **Rechazo definitivo del owner después de autorizar** (422, 409, 401/403) | Definitivo, operacional | `rejected` / `failed` | Recibo definitivo; desde la enmienda 1 el rechazo se registra y la autorización deja de contar: una nueva confirmación del cliente puede emitir el mismo snapshot | `classifySend` + `quote_v2_send_failures` (0014) |
 
 ### Reglas
 
@@ -56,7 +57,7 @@ En ambas, la autorización y la confirmación quedaban consumidas sin cotizació
 - **R3. Nunca una clave nueva** para un cuerpo autorizado. Todo replay envía el mismo cuerpo congelado con la misma clave; el owner garantiza una sola cotización por clave.
 - **R4. Retención conocida e incierto se distinguen por la fila de envío.** Sin envío registrado, `not_found` es final de inmediato (situación 1). Con envío, solo tras la ventana del owner (situación 2).
 - **R5. Al reanudar no se re-verifican precios, stock ni despacho**: se envía lo que el cliente confirmó. Si una retención se debió a un problema comercial, el operador cancela o toma la tarea **antes** de liberar (C1 §13.3).
-- **R6. Situaciones 5 y 6 requieren un operador**, con alerta y runbook (J7): listar ejecuciones `needs_reconciliation` y `executing` con `action_retry` pendiente; decidir por cada una; informar al cliente.
+- **R6. La situación 5 requiere un operador** (la 6 también hasta la enmienda 1; desde entonces la resuelve una nueva confirmación del cliente), con alerta y runbook (J7): listar ejecuciones `needs_reconciliation` y `executing` con `action_retry` pendiente; decidir por cada una; informar al cliente.
 
 ## Límites conocidos (candidatos a decisión; ninguno se implementa con este ADR)
 
@@ -95,3 +96,35 @@ Mutación verificada: si se quita la rama de GAP-16, fallan los tests de las sit
 2. Elegir la opción para L2 y L6 (liberación o replay tras agotar reintentos).
 3. Decidir si L1 justifica una migración para registrar el fin de cada intento.
 4. Fijar el presupuesto de run de producción (L4) y el runbook de las situaciones 5 y 6 (J7).
+
+## Enmienda 1 — un rechazo definitivo del owner no es una cotización emitida (2026-12-14)
+
+- **Mandato:** decisión tras la revisión general del proyecto (2026-12-12): que una emisión rechazada no deje la
+  cotización bloqueada como «ya emitida». Elige la opción para L6 (punto 2 de «Pendiente de decisión»); L2 no cambia.
+- **Estado:** implementada; pendiente de despliegue.
+
+**Problema.** En la situación 6 el owner rechaza el envío de forma definitiva (401/403, 400, 409, 422): la plataforma
+liquida el comando `failed`/`rejected` y nunca vuelve a enviar esa clave, y en el owner no existe nada. Aun así la
+autorización seguía contando: el mismo snapshot se rechazaba como `duplicate_quote` («already issued») para siempre en
+esa conversación, y consumía los topes por conversación y por hora. El agente podía decirle al cliente que la cotización
+ya estaba emitida.
+
+**Decisión.**
+- `quote.create@6` (`quote-v5.ts`) registra el rechazo en `sales.quote_v2_send_failures` (0014, append-only, una fila
+  por clave) sólo cuando `classifySend` liquida `failed` o `rejected` tras la respuesta del owner.
+- Una autorización con rechazo registrado no cuenta como duplicado ni para los topes.
+- La confirmación del cliente sigue gastada (`customer_confirmation_used`): reemitir exige que el agente presente la
+  oferta otra vez y que el cliente la confirme de nuevo. Es una clave nueva para una autorización nueva; R3 se mantiene,
+  porque la clave rechazada nunca se reenvía.
+- La base sigue permitiendo una sola autorización viva por (task, snapshot): la nueva nombra el rechazo que reemplaza
+  (`supersedes`, único, con FK a `quote_v2_send_failures`) y el índice único pasa a ser `(task_id, preview_id,
+  coalesce(supersedes, ''))`.
+
+**Sin cambio.** Situaciones 1–5 (retención, incierto, aplicada, no aplicada, reintentos agotados): un `unknown` o un
+`needs_reconciliation` siguen contando, porque la cotización podría existir. Un promocional que dejó de ser válido
+antes del envío sigue gastando la autorización (no llega al owner). `quote.create@2–@5` no registran rechazos.
+
+**Verificación (enmienda 1).** `tests/integration/sales-deterministic-offer-quote.test.ts` G1: un 401 liquida
+`failed` sin cotización y queda registrado; la misma confirmación no se reutiliza; la oferta presentada y confirmada de
+nuevo emite una sola cotización que nombra el rechazo; después vuelve `duplicate_quote` y la base rechaza otra
+autorización viva (sin `supersedes`, con un rechazo ya reemplazado, o nombrando una clave sin rechazo).

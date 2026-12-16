@@ -339,6 +339,14 @@ export class PostgresSalesStore {
     await this.#pool.query('insert into sales.quote_v2_sends (execution_key, validation) values ($1, $2) on conflict do nothing', [executionKey, JSON.stringify(validation)]);
   }
 
+  /**
+   * (0014) The Quote owner refused this authorized send for good (the command settled failed/rejected, never sent
+   * again): nothing was issued, so it no longer counts as an issued quote. Idempotent.
+   */
+  async recordQuoteV2SendFailure(executionKey: string, reasonCode: string): Promise<void> {
+    await this.#pool.query('insert into sales.quote_v2_send_failures (execution_key, reason_code) values ($1, $2) on conflict do nothing', [executionKey, reasonCode.slice(0, 100)]);
+  }
+
   /** (0011) The validations recorded with this key's send attempts, oldest first (promotional quotes only). */
   async quoteV2SendValidations(executionKey: string): Promise<object[]> {
     const r = await this.#pool.query<{ validation: object }>('select validation from sales.quote_v2_sends where execution_key = $1 and validation is not null order by sent_at', [executionKey]);
@@ -588,11 +596,17 @@ export class PostgresSalesStore {
         await client.query('commit');
         return { decision: previous, replayed: true };
       }
-      const counts = await client.query<{ conversation: string; last_hour: string; same_snapshot: string | null }>(
-        `select count(*) filter (where task_id = $1) as conversation,
-                count(*) filter (where decided_at > clock_timestamp() - interval '1 hour') as last_hour,
-                min(execution_key) filter (where task_id = $1 and preview_id = $2) as same_snapshot
-           from sales.quote_autonomous_decisions where outcome = 'authorized'`,
+      // (0014) An authorization whose send the owner refused for good issued nothing: it is not counted. A new
+      // authorization of that snapshot names the last refused one (`supersedes`), as the unique index requires.
+      const counts = await client.query<{ conversation: string; last_hour: string; same_snapshot: string | null; refused_tail: string | null }>(
+        `select count(*) filter (where task_id = $1 and f.execution_key is null) as conversation,
+                count(*) filter (where decided_at > clock_timestamp() - interval '1 hour' and f.execution_key is null) as last_hour,
+                min(d.execution_key) filter (where task_id = $1 and preview_id = $2 and f.execution_key is null) as same_snapshot,
+                min(d.execution_key) filter (where task_id = $1 and preview_id = $2 and f.execution_key is not null
+                  and not exists (select 1 from sales.quote_autonomous_decisions s where s.supersedes = d.execution_key)) as refused_tail
+           from sales.quote_autonomous_decisions d
+           left join sales.quote_v2_send_failures f on f.execution_key = d.execution_key
+          where d.outcome = 'authorized'`,
         [command.taskId, command.previewId],
       );
       const row = counts.rows[0]!;
@@ -601,9 +615,9 @@ export class PostgresSalesStore {
       const verdict = command.judge({ authorizedInConversation: Number(row.conversation), authorizedLastHour: Number(row.last_hour), sameSnapshotAuthorizedBy: row.same_snapshot, confirmationUsedBy: used });
       const authorized = verdict.reasonCode === 'eligible';
       await client.query(
-        `insert into sales.quote_autonomous_decisions (execution_key, task_id, preview_id, outcome, reason_code, snapshot, limits, measurements, quote_request)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [command.executionKey, command.taskId, command.previewId, authorized ? 'authorized' : 'rejected', verdict.reasonCode, JSON.stringify(command.snapshot), JSON.stringify(command.limits), JSON.stringify(verdict.measurements), JSON.stringify(command.quoteRequest)],
+        `insert into sales.quote_autonomous_decisions (execution_key, task_id, preview_id, outcome, reason_code, snapshot, limits, measurements, quote_request, supersedes)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [command.executionKey, command.taskId, command.previewId, authorized ? 'authorized' : 'rejected', verdict.reasonCode, JSON.stringify(command.snapshot), JSON.stringify(command.limits), JSON.stringify(verdict.measurements), JSON.stringify(command.quoteRequest), authorized ? row.refused_tail : null],
       );
       if (authorized) {
         await client.query(

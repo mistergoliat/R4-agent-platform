@@ -46,7 +46,7 @@ const setAutonomy = (enabled: boolean) => controls.set({ scope: 'global', autono
 beforeAll(async () => {
   db = await createMigratedTestDatabase();
   pool = openPool(db.url);
-  expect((await migrateSales(pool)).applied).toEqual(['0006_sales_reference_application', '0007_sales_quote_v2_issuance', '0008_sales_autonomous_quote_decisions', '0009_sales_quote_intent_evidence', '0010_sales_checkout_requests', '0011_sales_quote_send_validation', '0012_sales_purchase_act_evidence', '0013_sales_conversation_retention']);
+  expect((await migrateSales(pool)).applied).toEqual(['0006_sales_reference_application', '0007_sales_quote_v2_issuance', '0008_sales_autonomous_quote_decisions', '0009_sales_quote_intent_evidence', '0010_sales_checkout_requests', '0011_sales_quote_send_validation', '0012_sales_purchase_act_evidence', '0013_sales_conversation_retention', '0014_sales_quote_send_failures']);
   controls = new AutonomyControls({ store: new PostgresProductionStore(pool), logger });
   // A fresh deployment is autonomous for nobody (global DISABLED): the matrix runs with autonomy enabled unless a case engages the switch.
   expect((await controls.admit()).admitted).toBe(false);
@@ -578,6 +578,43 @@ async function verifiedSet(items: readonly { productId: string; quantity: number
 const guard = async (evidence: Promise<unknown>, maxAgeSeconds = 3600) => createQuoteParityGuard({ evidence: await evidence, maxAgeSeconds });
 const FRESH = new Date(NOW.getTime() - 10 * 60_000).toISOString();
 const blockerCodes = (p: unknown) => (p as { blockers: { code: string }[] }).blockers.map((b) => b.code);
+
+describe('G. (review 2026-12-12, 0014) a send the Quote owner refused for good is not an issued quote', () => {
+  it('G1 a 401 settles failed and issues nothing; the same offer confirmed again issues once; the database still allows one live authorization', async () => {
+    const w = world();
+    const p = await offered(w);
+    w.thread.customer('Sí, emítela.');
+    w.owner.faults.credential = () => 'invalid';
+    const refusedKey = newKey();
+    expect(await w.issue(p.previewId!, refusedKey)).toMatchObject({ status: 'failed', code: 'quote_owner_unauthorized' });
+    expect(w.owner.quotes).toHaveLength(0);
+    expect((await pool.query('select reason_code from sales.quote_v2_send_failures where execution_key = $1', [refusedKey])).rows).toEqual([{ reason_code: 'quote_owner_unauthorized' }]);
+
+    // Credentials fixed: the same confirmation is not reused, the offer is presented again and confirmed again.
+    w.owner.faults.credential = () => 'valid';
+    expect(await w.issue(p.previewId!)).toMatchObject({ status: 'rejected', code: 'customer_confirmation_used' });
+    w.thread.agent(p.presentation!.offerMessage);
+    w.thread.customer('Sí, emítela.');
+    const key = newKey();
+    expect(await w.issue(p.previewId!, key)).toMatchObject({ status: 'applied', result: { quoteNumber: 'PC-000001' } });
+    expect(w.owner.quotes).toHaveLength(1);
+    expect(await w.decisions()).toEqual(['authorized:eligible', 'rejected:customer_confirmation_used', 'authorized:eligible']);
+    expect((await pool.query('select supersedes from sales.quote_autonomous_decisions where execution_key = $1', [key])).rows).toEqual([{ supersedes: refusedKey }]);
+
+    // Issued now: the snapshot is a duplicate again, and the database refuses another live authorization of it.
+    w.thread.agent(p.presentation!.offerMessage);
+    w.thread.customer('Sí, emítela.');
+    expect(await w.issue(p.previewId!)).toMatchObject({ status: 'rejected', code: 'duplicate_quote' });
+    const insert = (supersedes: string | null) => pool.query(
+      `insert into sales.quote_autonomous_decisions (execution_key, task_id, preview_id, outcome, reason_code, snapshot, limits, measurements, quote_request, supersedes)
+       values ($1, $2, $3, 'authorized', 'eligible', '{}', '{}', '{}', '{}', $4)`,
+      [newKey(), w.taskId, p.previewId, supersedes],
+    );
+    await expect(insert(null)).rejects.toMatchObject({ code: '23505' });
+    await expect(insert(refusedKey)).rejects.toMatchObject({ code: '23505' });
+    await expect(insert(key)).rejects.toMatchObject({ code: '23503' });
+  });
+});
 
 describe('P. (R4-J5 F1, P-1) only parity-verified SKUs are quoted; the check repeats at issuance', () => {
   it('P1 every line verified, current and as verified: preview ready and the confirmed offer issues', async () => {

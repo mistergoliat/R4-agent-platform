@@ -159,7 +159,11 @@ export function quoteCreateV5Capability(deps: QuoteV5CapabilityDeps): WriteCapab
         if (error instanceof DomainError && error.code === QUOTE_WRITES_BLOCKED) return sendHeld('autonomy_disabled');
         // (GAP-16) The owner is temporarily unavailable: held on this key like a kill-switch stop, never failed.
         if (error instanceof DomainError && error.category === 'temporarily_unavailable') return ownerUnavailableHeld(error);
-        return classifySend(error);
+        const refused = classifySend(error);
+        // (0014) A definitive refusal by the owner (failed/rejected settle the command; the key is never sent again):
+        // nothing was issued, so this authorization stops counting as an issued quote.
+        if (refused.status === 'failed' || refused.status === 'rejected') await store.recordQuoteV2SendFailure(context.executionKey, refused.code);
+        return refused;
       }
       return settle(deps, record, result.quote, result.operation, result.replayed, context, { strict: true, documents: deps.documents ?? null });
     },
