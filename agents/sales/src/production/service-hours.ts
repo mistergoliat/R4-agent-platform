@@ -2,11 +2,12 @@
  * (Owner decision 2026-11-12; closing moved from 17:00 to 19:00 by the owner decision of 2026-12-02, for every channel)
  * The Sales team's service hours: business days (Monday to Friday) from 10:00 to 19:00, Chile time (America/Santiago).
  * Outside them, every platform message that promises a person says so: "nuestro equipo
- * está entrenando" and when they will answer. Pure: the instant is always passed in (the composition owns the clock).
- *
- * ponytail: Chilean public holidays are not modelled (a holiday counts as a business day); add a holiday list when the
- * owner provides one.
+ * está entrenando" and when they will answer. The instant is always passed in (the composition owns the clock).
+ * (owner 2026-12-17) A day the work calendar closes is not a business day, and a day it closes early ends then
+ * (work-calendar.ts); while the calendar is not read, only the weekly hours apply.
  */
+
+import { salesClosingMinute } from './work-calendar.js';
 
 export const SALES_SERVICE_HOURS = Object.freeze({ timeZone: 'America/Santiago', opens: 10, closes: 19 });
 
@@ -18,15 +19,17 @@ export interface ServiceWindow {
 }
 
 const WEEKDAYS: Readonly<Record<string, number>> = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
-const CHILE = new Intl.DateTimeFormat('en-US', { timeZone: SALES_SERVICE_HOURS.timeZone, weekday: 'short', hour: '2-digit', hourCycle: 'h23' });
+const CHILE = new Intl.DateTimeFormat('en-US', { timeZone: SALES_SERVICE_HOURS.timeZone, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
 export function salesServiceWindow(at: Date): ServiceWindow {
   const parts = Object.fromEntries(CHILE.formatToParts(at).map((p) => [p.type, p.value]));
   const weekday = WEEKDAYS[parts.weekday ?? ''] ?? 1;
-  const hour = Number(parts.hour);
-  const businessDay = weekday <= 5;
-  if (businessDay && hour >= SALES_SERVICE_HOURS.opens && hour < SALES_SERVICE_HOURS.closes) return { open: true, reopens: null };
-  return { open: false, reopens: businessDay && hour < SALES_SERVICE_HOURS.opens ? 'today' : 'next_business_day' };
+  const minute = Number(parts.hour) * 60 + Number(parts.minute);
+  const opens = SALES_SERVICE_HOURS.opens * 60;
+  const closes = Math.min(SALES_SERVICE_HOURS.closes * 60, salesClosingMinute(at) ?? Infinity);
+  const businessDay = weekday <= 5 && closes > opens;
+  if (businessDay && minute >= opens && minute < closes) return { open: true, reopens: null };
+  return { open: false, reopens: businessDay && minute < opens ? 'today' : 'next_business_day' };
 }
 
 const MINUTE = 60_000;
