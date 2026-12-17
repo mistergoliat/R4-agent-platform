@@ -89,7 +89,8 @@ tamaño del tope.
   están cargadas. Lo genera la plataforma: no se escribe a mano en `instructions`.
 - **El modelo la pide.** Hay dos formas:
   - El campo opcional `loadSkills` en `read_capability`, con hasta 3 ids. Es la forma normal: la skill se pide en el
-    mismo paso en que el agente lee el catálogo y no suma llamadas.
+    mismo paso en que el agente lee el catálogo y no suma llamadas. Entra desde el paso siguiente: la respuesta de ese
+    turno ya la tiene, pero la lectura que la pidió se decidió sin ella.
   - La decisión nueva `load_skill`, para cuando no hay nada que leer. Suma una llamada, y solo la primera vez que esa
     skill hace falta en la conversación.
 - **Pegajosa.** Una skill cargada queda en la tarea (la conversación) hasta que termina. No existe la descarga: hasta
@@ -97,9 +98,10 @@ tamaño del tope.
 - **Disparadores de la plataforma.** La definición puede declarar que un hecho de la plataforma carga una skill antes
   de la llamada. Ejemplo: la entrada `[r4:valoracion-mal]` carga `mala-valoracion`. Solo valen hechos de la
   plataforma, nunca texto libre del cliente.
-- **Compuerta.** Si el modelo pide una capability listada en `gates` de una skill que no está cargada, la plataforma la
-  rechaza con `skill_not_loaded`, igual que `capability_not_permitted`. El rechazo trae el `id` de la skill, el modelo
-  la carga y vuelve a intentar. Así ninguna cotización se emite sin que el modelo haya leído las reglas de cotizar.
+- **Compuerta.** Si el modelo pide una capability listada en `gates` de una skill que no estaba cargada en un paso
+  anterior, la plataforma la rechaza con `skill_not_loaded`, igual que `capability_not_permitted`. Pedirla en el mismo
+  paso no basta, porque esa decisión se tomó sin las reglas. El rechazo trae el `id` de la skill, el modelo la carga y
+  vuelve a intentar. Así ninguna cotización se emite sin que el modelo haya leído antes las reglas de cotizar.
 - **Id inválido.** Un id desconocido o que no está en la definición se rechaza, con el índice en la observación.
 
 ## Decisión 4 — Cómo llega al modelo y qué pasa con el caché
@@ -109,6 +111,9 @@ tamaño del tope.
      prefijo cacheado de ADR-076);
   2. las skills cargadas, en el orden en que se cargaron;
   3. lo que cambia en cada llamada (conversación, memoria de trabajo, `asOf`, iteración).
+- **Dentro del mensaje de sistema.** Las skills cargadas viajan en el mensaje de sistema, después de las capabilities.
+  El modelo en uso solo cachea el prefijo del mensaje de sistema (medido el 2026-11-27; es la razón del orden `cache`
+  de ADR-076). Una skill fuera de ese mensaje nunca se cachearía.
 - **Caché.** El prefijo común sigue en caché entre conversaciones. Dentro de una conversación, la parte de las skills
   queda en caché desde la segunda llamada con el mismo conjunto. Cargar una skill invalida el caché solo desde ese
   punto.
@@ -133,23 +138,50 @@ Una regla nueva se agrega a su skill y deja de competir con todas las demás.
 
 | Skill | Cuándo se carga | Líneas de la `@45` | Caracteres |
 |---|---|---|---|
-| base | siempre: identidad, tono, alcance, salud, tarjetas, contacto, verdad y evidencia, conocimiento firmado, lectura del catálogo, consultas al equipo, ofertas, registro interno | el resto | 23.092 |
+| base | siempre: identidad, tono, alcance, salud, tarjetas, contacto, verdad y evidencia, conocimiento firmado, lectura del catálogo, disponibilidad y sin stock, despacho, consultas al equipo, ofertas, registro interno | el resto | 27.031 |
 | `cotizacion` | el cliente pide una cotización formal, en PDF o por correo, o pide reenviar una | 68, 69, 71–74 | 7.430 |
 | `gimnasio` | armar o equipar un gimnasio en casa | 40–48, 64 | 6.861 |
 | `postventa` | un pedido, un reclamo, una garantía, un cambio, un armado o una mantención | 80–90 | 4.326 |
 | `precios-especiales` | un descuento por cantidad, un revendedor, un proyecto o un pedido grande | 16–22 | 2.708 |
-| `disponibilidad` | sin stock, cuándo llega, cuántas unidades hay, un producto que no existe, el modelo superior | 32–34, 65, 78 | 2.269 |
-| `despacho` | el costo o el plazo de un despacho a una comuna | 67 | 1.670 |
 | `mala-valoracion` | la entrada `[r4:valoracion-mal]` (disparador de la plataforma) | 92–97 | 1.527 |
 
+- **Despacho y disponibilidad quedan en la base.** Son cortos (1.670 y 2.269 caracteres) y suelen hacer falta en el
+  primer paso de un turno («¿cuánto sale el despacho a…?», «¿tienen…?»). Como skills, costarían una llamada extra justo
+  ahí.
 - **Compuertas:**
   - `quote.preview`, `quote.create` y `quote.email` exigen `cotizacion`;
-  - `catalog.build_step` exige `gimnasio`;
-  - `shipping.quote` exige `despacho`.
-- **La base queda en 23.092 caracteres,** sobre el tope de 20.000 de la Decisión 5. Bajarla es un segundo paso, en
+  - `catalog.build_step` exige `gimnasio`.
+
+  En los dos casos hay pasos antes (leer productos, preguntar por el despacho o el presupuesto) donde la skill se carga
+  sin llamada extra.
+- **La base queda en 27.031 caracteres,** sobre el tope de 20.000 de la Decisión 5. Bajarla es un segundo paso, en
   otra versión con su propio examen:
   - pasar a cada skill los momentos del registro interno que le pertenecen (cotización, postventa);
   - quitar lo que siga repetido.
+
+## Efecto en el costo y el tiempo
+
+**Supuestos de la estimación:**
+- los precios del modelo en uso: la entrada en caché cuesta 12 veces menos que la entrada nueva;
+- unos 4 caracteres por token;
+- la línea base del Contexto: 27.100 tokens por llamada, con 0,88 desde caché.
+
+| | Hoy | Con skills |
+|---|---|---|
+| Instrucciones en cada llamada | unos 12.500 tokens | base de unos 6.800 tokens, más las skills cargadas |
+| Tamaño de cada skill | | `cotizacion` ~1.900, `gimnasio` ~1.700, `postventa` ~1.100, `precios-especiales` ~700, `mala-valoracion` ~400 tokens |
+| Costo de entrada por llamada, sin skills cargadas | 100 % | unos 9 % menos |
+| Costo de cargar una skill | | una vez a precio de entrada nueva; después, a precio de caché |
+| Costo de entrada de una conversación de unas 10 llamadas, con una skill cargada | 100 % | unos 3 % a 5 % menos |
+
+- **El costo casi no cambia.** Las instrucciones ya viajan casi todas desde caché, así que achicarlas ahorra poco
+  dinero. El ahorro no justifica este cambio por sí solo.
+- **El tiempo casi no cambia.** Depende sobre todo del número de llamadas (ADR-079). Una skill de compuerta que no se
+  cargó antes suma una llamada, una vez por conversación. El examen lo vigila.
+- **Lo que sí cambia:**
+  - en cada llamada el modelo lee alrededor de la mitad de las reglas: la base y las de la tarea en curso;
+  - cada skill tiene su propio espacio para crecer;
+  - un arreglo toca una sola skill y se mide con los casos de su área.
 
 ## Evaluación
 
