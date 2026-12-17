@@ -8,7 +8,8 @@
 - **Mandato:** owner, 2026-12-17. Primero planteó: «creo que debemos agregar una sección de skills que ya debería estar
   diseñada». Después pidió: «dale, escribe el ADR de skills». Luego cerró el alcance: «no implementes, queda
   diseñado». Y agregó un requisito: «en el futuro, si encontramos falencias en algo, no sea necesariamente una versión
-  nueva como lo estábamos haciendo antes. Podrían a veces ser mejoras de skills como hotfixes».
+  nueva como lo estábamos haciendo antes. Podrían a veces ser mejoras de skills como hotfixes». Sobre la consola:
+  «faltaría agregar una sección de skills y que quizás, se puedan editar desde ahí mismo».
 - **Autoridad superior:**
   - Constitución. Un agente tiene goal, contexto limitado, skills y capabilities. La pregunta abierta 21 es «¿Qué es un
     skill, cómo se versiona y cómo se relaciona con capabilities?». Además: «la salida del modelo no es confiable» y
@@ -83,8 +84,9 @@ tamaño del tope.
   - Por agente y skill hay una sola versión activa.
 - **Arreglar una skill funciona como un hotfix.** No cambia la versión del agente, no toca las listas de perfiles, no
   migra conversaciones y no reinicia procesos. Los pasos son:
-  1. Se cambia el texto de la skill en el pack de Sales, en un PR con sus pruebas (topes y `gates` válidas).
-  2. Se registra como `candidate`. Nunca queda activa sola.
+  1. Se cambia el texto de la skill en la consola (Decisión 7) o en un PR del pack de Sales. En los dos casos se
+     validan los topes y que las `gates` sean válidas.
+  2. Queda registrada como `candidate`. Nunca queda activa sola.
   3. Se pasa el examen fijo completo con el candidato y se compara con la versión activa (unos 25 minutos y menos de
      US$1). No puede romperse ningún caso que hoy pasa.
   4. El owner la activa en la consola, con el resultado del examen a la vista. La consola no activa un candidato sin
@@ -197,6 +199,38 @@ Una regla nueva se agrega a su skill y deja de competir con todas las demás.
   - pasar a cada skill los momentos del registro interno que le pertenecen (cotización, postventa);
   - quitar lo que siga repetido.
 
+## Decisión 7 — En la consola: ver, editar y activar skills
+
+- **Dónde.** En la ficha de cada agente hay una sección «Skills», justo después de «Dominios que puede tocar». Para
+  cada skill muestra:
+  - su nombre y cuándo se carga (`when`);
+  - su versión activa, desde cuándo y quién la activó;
+  - las capabilities que exige (`gates`);
+  - en cuántas conversaciones se cargó en los últimos 7 días;
+  - si hay una candidata pendiente, y el estado de su examen.
+- **Editar desde la consola.**
+  - «Editar» abre el texto de la versión activa. Guardar crea una versión `candidate` nueva: nunca cambia la activa
+    y nunca se activa sola.
+  - Al guardar, la plataforma valida lo mismo que las pruebas del repositorio: los topes, que las `gates` sean
+    capabilities del agente y que el `when` no esté vacío.
+  - La versión guarda quién la escribió y una nota de qué cambió.
+  - Editar exige el ámbito `skill.edit`, que tiene el owner y a quien él se lo dé.
+- **Probar.** La candidata muestra «Examen pendiente» hasta que se registra el resultado del examen fijo. Por ahora lo
+  corre el operador en el entorno de pruebas. El resultado queda guardado en la versión: casos aprobados, casos rotos
+  frente a la activa, llamadas por turno y caché.
+- **Activar.**
+  - El botón aparece solo para el owner (`skill.activate`), y solo se habilita con un examen sin casos rotos.
+  - Antes de confirmar, muestra la diferencia de texto contra la versión activa.
+  - La versión nueva rige a los 5 minutos.
+- **Volver atrás.** El botón «Volver a la versión anterior» está en la misma sección y también rige a los 5 minutos.
+- **Fuente de verdad.**
+  - Desde la versión 1, el texto de cada skill vive en el registro de R4.
+  - El repositorio guarda la versión 1 y puede registrar candidatas por PR, igual que la consola. Los dos no se
+    sincronizan solos.
+  - El texto editado en la consola no queda en el repositorio público.
+- **El lienzo va primero.** Como cualquier pantalla nueva de la consola, se dibuja primero en el lienzo «Consola R4».
+  Se implementa solo cuando el owner la aprueba.
+
 ## Efecto en el costo y el tiempo
 
 **Supuestos de la estimación:**
@@ -255,13 +289,14 @@ romper ningún caso y no puede empeorar las llamadas por turno ni el caché más
 
 - **Dentro:**
   - el registro de versiones de skills por agente, en la base de datos que ya existe;
-  - activar y retirar desde la consola, solo el owner;
+  - la sección «Skills» de la consola: ver, editar como candidata, registrar el examen, activar y volver atrás
+    (Decisión 7);
   - el campo `loadSkills` y la decisión `load_skill`;
   - la fuente de contexto de skills, con el refresco;
   - la compuerta y los disparadores;
   - la versión web del pack de Sales.
 - **Fuera:**
-  - editar el texto de una skill en la consola: el texto se cambia en el repositorio, con revisión y pruebas;
+  - que la consola lance el examen sola: por ahora lo corre el operador y la consola registra el resultado;
   - compartir una misma skill entre agentes en ejecución;
   - descargar skills;
   - skills que cambian capabilities o permisos;
@@ -284,6 +319,7 @@ romper ningún caso y no puede empeorar las llamadas por turno ni el caché más
 | Cargar una skill invalida el caché desde ese punto, en esa conversación. | Lo vigila el límite de caché del examen. |
 | Un hotfix rompe una conducta que estaba bien. | El examen fijo completo antes de activar; la consola no activa sin examen; volver atrás toma 5 minutos. |
 | Un hotfix cambia las reglas a mitad de una conversación en curso. | Rige desde el siguiente mensaje de esa conversación. Se acepta, porque es lo que hace útil un hotfix. |
+| Alguien escribe en la consola un texto que daña la conducta. | Guardar solo crea una candidata. Activarla exige un examen sin casos rotos y la confirmación del owner, que ve la diferencia de texto. |
 | Ya no basta la versión del agente para saber qué texto vio una respuesta. | El snapshot de contexto guarda la versión y el hash de cada skill cargada. |
 
 ## Preguntas abiertas
