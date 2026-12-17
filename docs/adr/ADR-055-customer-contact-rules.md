@@ -132,7 +132,8 @@ En la consola, sección «Operar el día»:
    - El cliente inició la conversación y pidió la cotización, pero esta línea deja explícito su permiso y le muestra
      cómo darse de baja.
 4. Quién crea la plantilla `seguimiento_cotizacion_v2` en WhatsApp Manager. Meta la aprueba y le asigna la categoría.
-5. Los feriados: hoy no están modelados, y el horario los trata como días hábiles.
+5. ~~Los feriados: hoy no están modelados, y el horario los trata como días hábiles.~~ **Decidido el 2026-12-17:** se
+   leen del calendario laboral de la empresa, sede de la tienda (`LC`). Ver la Revisión 2.
 
 ## Revisión 1 — Diseño de C1 y C2: seguimiento de cotizaciones por WhatsApp
 
@@ -249,6 +250,35 @@ Se entrega junto con el código:
 - pruebas de la normalización de las bajas, incluidos los casos que no son baja;
 - prueba del cuerpo de la plantilla en el adaptador de WhatsApp;
 - prueba de que en `observe` no se encola nada.
+
+## Revisión 2 — El calendario laboral (2026-12-17)
+
+**Decisión del owner:** los feriados y los días inhábiles salen del calendario laboral de la empresa, el de la sede de
+la tienda (`LC`). En un día que el calendario cierra no sale ningún mensaje por iniciativa propia. En un día que
+cierra temprano, no sale ninguno después de la hora de cierre.
+
+**En Core:** `ContactRules` gana un campo opcional, `closed(at)`. Cuando es verdadero, la compuerta espera con la
+regla `hours`, igual que fuera del horario semanal. Core no sabe qué es un feriado ni de dónde viene el calendario.
+
+**En Sales:**
+- `work-calendar.ts` lee el calendario en segundo plano, cada hora, para los próximos 14 días.
+- Pide una respuesta por día (`dia/{fecha}?sede=LC`) con una llave de solo lectura.
+- Lo configuran `R4_WORK_CALENDAR_URL` y `R4_WORK_CALENDAR_KEY`. Sin ellas, el calendario está apagado y rige solo
+  el horario semanal.
+- Si una lectura falla, se mantiene lo que se sabía de ese día. Si nunca se leyó, rige el horario semanal.
+- Las reglas pasan a `sales-contact@2`.
+- El horario del equipo (`service-hours.ts`) usa el mismo calendario. Un día cerrado no es día hábil, y un día que
+  cierra temprano termina a esa hora. Esto afecta el «te responderá el siguiente día hábil», el vencimiento de las
+  consultas al equipo y los avisos de que responderá una persona.
+
+**Fuera de esta revisión:** los plazos de despacho que Pesín calcula siguen contando días de lunes a viernes. Usar
+el calendario de la bodega (`CD`) exige una versión nueva del perfil.
+
+**Evaluación:** `tests/unit/sales/work-calendar.test.ts` cubre:
+- la lectura de cada respuesta;
+- una falla que conserva lo sabido;
+- el horario del equipo un día cerrado y un día que cierra temprano;
+- la compuerta esos mismos días.
 
 ## Fuera de alcance
 

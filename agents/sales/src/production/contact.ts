@@ -1,10 +1,14 @@
 import type pg from 'pg';
 import { WHATSAPP_CHANNEL_ID } from '@r4-adapters/whatsapp-cloud';
 import type { ContactCandidate, ContactMode, ContactOptOut, ContactRules, ContactSource } from '@r4/live-ops';
+import { salesCalendarClosed } from './work-calendar.js';
 
-/** (ADR-055, owner decisions of 2026-11-25) The rules every message on Sales' own initiative obeys. */
+/**
+ * (ADR-055, owner decisions of 2026-11-25) The rules every message on Sales' own initiative obeys. @2 (owner 2026-12-17,
+ * ADR-055 rev. 2): nothing goes out on a day the work calendar closes, nor after an early closing.
+ */
 export const SALES_CONTACT_RULES: ContactRules = Object.freeze({
-  version: 'sales-contact@1',
+  version: 'sales-contact@2',
   timeZone: 'America/Santiago',
   days: Object.freeze([1, 2, 3, 4, 5, 6]),
   fromMinute: 9 * 60,
@@ -13,6 +17,7 @@ export const SALES_CONTACT_RULES: ContactRules = Object.freeze({
   maxPerWindow: 4,
   windowMs: 30 * 86_400_000,
   freeTextWindowMs: 24 * 3_600_000,
+  closed: salesCalendarClosed,
 });
 
 /**

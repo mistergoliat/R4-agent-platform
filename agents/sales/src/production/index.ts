@@ -43,5 +43,6 @@ export * from './store-graph.js';
 export * from './product-facts.js';
 export * from './media-perception.js';
 export * from './service-hours.js';
+export * from './work-calendar.js';
 export * from './web-budget.js';
 export * from './retention.js';

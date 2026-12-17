@@ -111,7 +111,7 @@ describe('contact sweep', () => {
     expect(await h.sweep('observe').sweep()).toMatchObject({ observed: 1, sent: 0 });
     expect(await h.sweep('observe').sweep()).toMatchObject({ observed: 0 });
     expect(h.notices).toEqual([]);
-    expect(h.decisions).toEqual([expect.objectContaining({ mode: 'observe', outcome: 'send', rule: 'allowed', rulesVersion: 'sales-contact@1', outboundId: null })]);
+    expect(h.decisions).toEqual([expect.objectContaining({ mode: 'observe', outcome: 'send', rule: 'allowed', rulesVersion: 'sales-contact@2', outboundId: null })]);
   });
 
   it('active enqueues the free text as a platform notice and records its outbound; a template stays observed', async () => {
