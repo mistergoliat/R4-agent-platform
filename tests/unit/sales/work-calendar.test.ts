@@ -19,7 +19,7 @@ const at = (local: string) => new Date(`${local}-03:00`);
 /** The calendar of December 2026 in a fake API: the 24th until 14:00, the 25th off; every other day a working day. */
 function fakeApi(over: Record<string, { status: number; body?: unknown }> = {}) {
   const asked: string[] = [];
-  const fetchImpl = async (url: string, init: { readonly headers: Record<string, string> }) => {
+  const fetchImpl = (url: string, init: { readonly headers: Record<string, string> }) => {
     asked.push(url);
     expect(init.headers.authorization).toBe('Bearer k');
     const day = /\/dia\/(\d{4}-\d{2}-\d{2})\?sede=LC$/.exec(url)?.[1] ?? '';
@@ -29,7 +29,7 @@ function fakeApi(over: Record<string, { status: number; body?: unknown }> = {}) 
         : day === '2026-12-25' ? { fecha: day, habil: false, jornada: 'completo', hora_cierre: null }
         : { fecha: day, habil: true, jornada: null, hora_cierre: null },
     };
-    return { ok: answer.status === 200, status: answer.status, json: async () => answer.body };
+    return Promise.resolve({ ok: answer.status === 200, status: answer.status, json: () => Promise.resolve(answer.body) });
   };
   return { asked, fetchImpl };
 }
@@ -58,7 +58,7 @@ describe('work calendar', () => {
     const api = fakeApi({ '2026-12-25': { status: 503 }, '2026-12-24': { status: 200, body: '<html>' } });
     expect(await readSalesWorkCalendar(CONFIG, at('2026-12-20T10:00:00'), api.fetchImpl)).toEqual({ read: 12, failure: 'http 503' });
     expect(salesClosings()).toEqual([['2026-12-25', 0]]);
-    const down = async () => { throw new Error('connect ECONNREFUSED'); };
+    const down = () => Promise.reject(new Error('connect ECONNREFUSED'));
     expect(await readSalesWorkCalendar(CONFIG, at('2026-12-20T10:00:00'), down)).toEqual({ read: 0, failure: 'connect ECONNREFUSED' });
     expect(salesClosings()).toEqual([['2026-12-25', 0]]);
   });
