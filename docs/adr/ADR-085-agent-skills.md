@@ -2,10 +2,13 @@
 
 - **Identificador:** `R4-SKILLS-01`
 - **Estado:** **Propuesto.** Solo diseño. Implementarlo necesita autorización explícita del owner, y activar una versión
-  necesita además su autorización por SHA exacto.
+  necesita además su autorización por SHA exacto. Activar la versión de una skill lo hace el owner en la consola
+  (Decisión 2).
 - **Fecha:** 2026-12-17
 - **Mandato:** owner, 2026-12-17. Primero planteó: «creo que debemos agregar una sección de skills que ya debería estar
-  diseñada». Después pidió: «dale, escribe el ADR de skills».
+  diseñada». Después pidió: «dale, escribe el ADR de skills». Luego cerró el alcance: «no implementes, queda
+  diseñado». Y agregó un requisito: «en el futuro, si encontramos falencias en algo, no sea necesariamente una versión
+  nueva como lo estábamos haciendo antes. Podrían a veces ser mejoras de skills como hotfixes».
 - **Autoridad superior:**
   - Constitución. Un agente tiene goal, contexto limitado, skills y capabilities. La pregunta abierta 21 es «¿Qué es un
     skill, cómo se versiona y cómo se relaciona con capabilities?». Además: «la salida del modelo no es confiable» y
@@ -14,8 +17,8 @@
   - ADR-005: el pack de Sales trae sus propias skills.
   - ADR-076: cómo entra a la llamada el texto de la plataforma y cómo se conserva el caché.
   - ADR-079: el tiempo de una respuesta depende sobre todo del número de llamadas al modelo.
-- **Adelanta:** una parte de R4-L («skills registry»). Las skills quedan **dentro de la definición del agente**. Un
-  registro compartido en ejecución sigue en R4-L.
+- **Adelanta:** una parte de R4-L («skills registry»): un registro de skills **por agente**, con versiones propias que
+  se activan sin una versión nueva del agente. Compartir una misma skill entre agentes en ejecución sigue en R4-L.
 - **Responde:** la pregunta 21 de la Constitución, para este alcance.
 
 ## Contexto
@@ -52,41 +55,70 @@ tamaño del tope.
 ## Decisión 1 — Qué es una skill
 
 - Es un bloque de instrucciones con nombre para una tarea: cotizar, despachar, armar un gimnasio, atender una
-  postventa. La definición del agente la trae y la plataforma la pone en la llamada solo cuando la conversación la
-  necesita.
+  postventa. El agente declara qué skills puede usar, y la plataforma pone cada una en la llamada solo cuando la
+  conversación la necesita.
 - Tiene cuatro partes:
 
 | Parte | Qué es |
 |---|---|
-| `id` | Un slug, único en la definición. |
+| `id` | Un slug, único por agente. |
 | `when` | Una línea, de hasta 200 caracteres, que dice cuándo hace falta. |
 | `instructions` | El texto de la skill, de hasta 8.000 caracteres. |
-| `gates` (opcional) | Capabilities de la definición que exigen la skill cargada (ver Decisión 3). |
+| `gates` (opcional) | Capabilities del agente que exigen la skill cargada (ver Decisión 3). |
 
-- **Es instrucción, no dato.** Entra con autoridad `AUTHORITATIVE`, igual que la definición, porque es parte de ella.
-  Nunca viene del modelo, de un cliente ni de una capability.
+- **Es instrucción, no dato.** Entra con autoridad `AUTHORITATIVE`, igual que la definición. Su texto se revisa en el
+  repositorio y el owner lo activa. Nunca viene del modelo, de un cliente ni de una capability.
 - **No es una capability.** No ejecuta nada ni da permisos. Las capabilities siguen gobernadas por `capabilityScopes`,
   las policies y la ejecución gobernada.
 
-## Decisión 2 — Dónde vive y cómo se versiona
+## Decisión 2 — Dónde vive y cómo se versiona: arreglar una skill no exige una versión nueva del agente
 
-- **Dentro de la `AgentDefinition`.** El campo `skills` deja de ser una lista de slugs y pasa a ser una lista de
-  objetos (Decisión 1). La definición sigue siendo inmutable: cambiar una skill es una versión nueva del agente, como
-  hoy.
-- **Sin tabla ni registro nuevo.** El snapshot de contexto ya dice qué definición y qué versión vio cada llamada.
-  Además de eso, dirá qué skills estaban cargadas.
-- **Skills compartidas entre canales.** Para usar la misma skill en web, WhatsApp, Instagram y Facebook, el pack de
-  Sales arma cada definición desde un archivo fuente por skill. En ejecución, cada definición lleva su propia copia.
-  Compartirlas en ejecución sigue en R4-L.
-- **Cambio de contrato.** Hoy todas las definiciones registradas tienen `skills: []`. Antes de cambiar el esquema se
-  comprueba esto con una consulta. Si alguna tiene slugs, el cambio no sigue adelante (falla cerrado).
-- **Compatibilidad hacia atrás.** Una definición sin skills se comporta como hoy: no ve el índice, el campo
-  `loadSkills` ni la decisión `load_skill`. Funciona igual que las banderas del protocolo de decisión de ADR-079.
+- **La definición declara qué skills usa; no las contiene.** El campo `skills` de la `AgentDefinition` sigue siendo
+  una lista de slugs (el contrato de ese campo no cambia): son las skills que ese agente puede usar. El texto de cada
+  skill vive aparte.
+- **Cada skill tiene sus propias versiones.**
+  - Hay un registro por versión, con `agentId`, `skillId`, `version`, `when`, `instructions`, `gates` y el hash del
+    contenido.
+  - Cada versión es inmutable, como una definición. Solo cambia su estado: `candidate`, `active` o `retired`.
+  - Por agente y skill hay una sola versión activa.
+- **Arreglar una skill funciona como un hotfix.** No cambia la versión del agente, no toca las listas de perfiles, no
+  migra conversaciones y no reinicia procesos. Los pasos son:
+  1. Se cambia el texto de la skill en el pack de Sales, en un PR con sus pruebas (topes y `gates` válidas).
+  2. Se registra como `candidate`. Nunca queda activa sola.
+  3. Se pasa el examen fijo completo con el candidato y se compara con la versión activa (unos 25 minutos y menos de
+     US$1). No puede romperse ningún caso que hoy pasa.
+  4. El owner la activa en la consola, con el resultado del examen a la vista. La consola no activa un candidato sin
+     examen.
+  5. Los procesos leen las versiones activas al arrancar y después cada 5 minutos, igual que el conocimiento firmado
+     (ADR-076, Decisión 3). A los 5 minutos, cada conversación usa la versión nueva desde su siguiente llamada.
+- **Volver atrás es igual de rápido.** Se reactiva la versión anterior en la consola y rige a los 5 minutos.
+- **Lo que sigue necesitando una versión nueva del agente:**
+  - la base (`instructions`);
+  - las capabilities y los permisos;
+  - agregar o quitar una skill de la lista del agente;
+  - cambiar de modelo.
+- **Gobierno.** Activar y retirar son escrituras gobernadas, con un ámbito propio (`skill.activate`). Solo el owner
+  las hace, y quedan auditadas: quién, cuándo y de qué versión a cuál.
+- **Trazabilidad.** El snapshot de contexto de cada llamada guarda:
+  - la definición y su versión, como hoy;
+  - la versión y el hash de cada skill cargada.
+
+  El resultado de un examen vale para esa combinación exacta.
+- **Lectura fallida.** Si la lectura de las skills activas falla, se conserva el último conjunto bueno y se registra
+  una advertencia. Un agente no se activa si alguna skill de su lista no tiene una versión activa (falla cerrado).
+- **Canales.** Cada agente (web, WhatsApp, Instagram, Facebook) activa su propia versión de cada skill, aunque el texto
+  salga del mismo archivo fuente del pack de Sales. Un arreglo para la web no cambia WhatsApp sin el examen de
+  WhatsApp.
+- **Compatibilidad hacia atrás.**
+  - Hoy todas las definiciones registradas tienen `skills: []`. Se comprueba con una consulta antes de activar el
+    primer agente con skills.
+  - Una definición sin skills se comporta como hoy: no ve el índice, el campo `loadSkills` ni la decisión
+    `load_skill`. Funciona igual que las banderas del protocolo de decisión de ADR-079.
 
 ## Decisión 3 — Cómo se carga
 
-- **Índice.** Cada llamada lista las skills de la definición, cada una con su `id` y su `when`, y marca las que ya
-  están cargadas. Lo genera la plataforma: no se escribe a mano en `instructions`.
+- **Índice.** Cada llamada lista las skills del agente, cada una con su `id` y el `when` de su versión activa, y
+  marca las que ya están cargadas. Lo genera la plataforma: no se escribe a mano en `instructions`.
 - **El modelo la pide.** Hay dos formas:
   - El campo opcional `loadSkills` en `read_capability`, con hasta 3 ids. Es la forma normal: la skill se pide en el
     mismo paso en que el agente lee el catálogo y no suma llamadas. Entra desde el paso siguiente: la respuesta de ese
@@ -116,8 +148,9 @@ tamaño del tope.
   de ADR-076). Una skill fuera de ese mensaje nunca se cachearía.
 - **Caché.** El prefijo común sigue en caché entre conversaciones. Dentro de una conversación, la parte de las skills
   queda en caché desde la segunda llamada con el mismo conjunto. Cargar una skill invalida el caché solo desde ese
-  punto.
-- **Procedencia.** Cada ítem de skill lleva la definición, la versión y el `id` de la skill.
+  punto. Activar una versión nueva de una skill invalida esa parte una sola vez, en cada conversación que la tenga
+  cargada.
+- **Procedencia.** Cada ítem de skill lleva el agente, el `id` de la skill, su versión y su hash.
 
 ## Decisión 5 — Topes
 
@@ -126,14 +159,19 @@ tamaño del tope.
 | `instructions`, la base, en el contrato | Sigue en 50.000 caracteres. |
 | `instructions`, la base, en el pack de Sales | 20.000 caracteres, vigilado por una prueba. |
 | Cada skill | 8.000 caracteres. |
-| Skills por definición | Hasta 16, con ids únicos. |
+| Skills por agente | Hasta 16, con ids únicos. |
 
 Una regla nueva se agrega a su skill y deja de competir con todas las demás.
 
 ## Decisión 6 — Primera versión: el mismo texto, repartido
 
-- La primera versión con skills es la `@45` del chat web **sin cambiar una palabra**, solo repartida. Su número es la
-  siguiente versión libre cuando se implemente. Así el examen mide el efecto del reparto y nada más.
+- La primera versión con skills es una versión nueva del agente web: la `@45` **sin cambiar una palabra**, solo
+  repartida.
+  - Su base son las líneas de la `@45` que no van a ninguna skill.
+  - Cada skill parte en su versión 1, con sus líneas de la `@45`.
+  - Su número es la siguiente versión libre cuando se implemente.
+
+  Así el examen mide el efecto del reparto y nada más. Desde ahí, los arreglos de cada skill son hotfixes (Decisión 2).
 - Reparto propuesto, con caracteres de la `@45` (líneas de `instructions` contadas desde 1):
 
 | Skill | Cuándo se carga | Líneas de la `@45` | Caracteres |
@@ -154,8 +192,8 @@ Una regla nueva se agrega a su skill y deja de competir con todas las demás.
 
   En los dos casos hay pasos antes (leer productos, preguntar por el despacho o el presupuesto) donde la skill se carga
   sin llamada extra.
-- **La base queda en 27.031 caracteres,** sobre el tope de 20.000 de la Decisión 5. Bajarla es un segundo paso, en
-  otra versión con su propio examen:
+- **La base queda en 27.031 caracteres,** sobre el tope de 20.000 de la Decisión 5. Bajarla es un segundo paso: una
+  versión nueva del agente con su propio examen, junto con versiones nuevas de las skills que reciben reglas.
   - pasar a cada skill los momentos del registro interno que le pertenecen (cotización, postventa);
   - quitar lo que siga repetido.
 
@@ -196,8 +234,15 @@ Una regla nueva se agrega a su skill y deja de competir con todas las demás.
   antes de `quote.preview`);
 - `skill_not_loaded` se cuenta como métrica. Es aceptable si el agente se recupera en el mismo turno.
 
+**Cada hotfix de una skill.** El candidato pasa el examen fijo completo, comparado con la versión activa. No puede
+romper ningún caso y no puede empeorar las llamadas por turno ni el caché más allá de los mismos márgenes.
+
 **Pruebas de contrato:**
-- el esquema: topes, ids únicos, y `gates` solo sobre capabilities de la misma definición;
+- el esquema: topes, ids únicos, y `gates` solo sobre capabilities del mismo agente;
+- el registro de versiones: cada versión es inmutable, hay una sola activa por agente y skill, y activar exige el
+  ámbito `skill.activate` y queda auditado;
+- el refresco cada 5 minutos, la conservación del último conjunto bueno, y que un agente no se active sin todas sus
+  skills activas;
 - la compuerta;
 - el disparador;
 - el orden del contexto;
@@ -209,13 +254,15 @@ Una regla nueva se agrega a su skill y deja de competir con todas las demás.
 ## Alcance
 
 - **Dentro:**
-  - el contrato de la definición;
+  - el registro de versiones de skills por agente, en la base de datos que ya existe;
+  - activar y retirar desde la consola, solo el owner;
   - el campo `loadSkills` y la decisión `load_skill`;
-  - la fuente de contexto de skills;
+  - la fuente de contexto de skills, con el refresco;
   - la compuerta y los disparadores;
   - la versión web del pack de Sales.
 - **Fuera:**
-  - un registro compartido en ejecución;
+  - editar el texto de una skill en la consola: el texto se cambia en el repositorio, con revisión y pruebas;
+  - compartir una misma skill entre agentes en ejecución;
   - descargar skills;
   - skills que cambian capabilities o permisos;
   - otros canales: van después de la web, cada uno con su versión y su examen;
@@ -223,8 +270,10 @@ Una regla nueva se agrega a su skill y deja de competir con todas las demás.
 
 ## Rollback
 
-Se vuelve a la versión anterior del agente y se migran las conversaciones abiertas, como en cualquier cambio de
-versión. El contrato sigue aceptando `skills: []`, así que las definiciones anteriores no cambian.
+- **Un hotfix de una skill.** Se reactiva la versión anterior de la skill en la consola. Rige a los 5 minutos, sin
+  reiniciar procesos.
+- **El cambio completo.** Se vuelve a la versión anterior del agente, sin skills, y se migran las conversaciones
+  abiertas, como en cualquier cambio de versión. Las definiciones con `skills: []` no cambian.
 
 ## Riesgos
 
@@ -233,6 +282,9 @@ versión. El contrato sigue aceptando `skills: []`, así que las definiciones an
 | El agente no carga una skill que necesitaba y responde solo con la base. | Un `when` claro en el índice, la compuerta en las capabilities que escriben y el examen por área. |
 | Una llamada extra cuando la primera necesidad de una skill aparece en un turno sin lectura. | Lo vigila el límite de llamadas por turno del examen. |
 | Cargar una skill invalida el caché desde ese punto, en esa conversación. | Lo vigila el límite de caché del examen. |
+| Un hotfix rompe una conducta que estaba bien. | El examen fijo completo antes de activar; la consola no activa sin examen; volver atrás toma 5 minutos. |
+| Un hotfix cambia las reglas a mitad de una conversación en curso. | Rige desde el siguiente mensaje de esa conversación. Se acepta, porque es lo que hace útil un hotfix. |
+| Ya no basta la versión del agente para saber qué texto vio una respuesta. | El snapshot de contexto guarda la versión y el hash de cada skill cargada. |
 
 ## Preguntas abiertas
 
