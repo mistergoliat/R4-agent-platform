@@ -112,7 +112,7 @@ describe('sales-web@46: sales-web@45 that says itself, outside service hours, wh
     expect(teamHoursContent(NOON)).toBeNull();
     expect(teamHoursContent(NIGHT)?.answers).toBe('el siguiente día hábil, entre las 10:00 y las 19:00');
     expect(teamHoursContent(EARLY)?.answers).toBe('hoy, entre las 10:00 y las 19:00');
-    expect(teamHoursContent(NIGHT)?.about).toMatch(/training 💪/);
+    expect(teamHoursContent(NIGHT)?.about).toMatch(/«nuestro equipo está entrenando 💪 y te responderá»/);
     const source = new SalesTeamHoursContextSource();
     const request = (now: Date, taskType = 'sales.conversation') => ({ now, scope: {}, execution: { task: { taskId: 't-1', taskType } } }) as never;
     expect(await source.load(request(NOON))).toEqual([]);

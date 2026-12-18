@@ -9,7 +9,7 @@ import { SALES_SERVICE_HOURS, salesServiceWindow } from '../production/service-h
  * it consults the team. Inside service hours: no item (the call is unchanged). Platform data, never model output.
  */
 export const TEAM_HOURS_ABOUT =
-  'Team hours: our team is not answering now (outside service hours). If you consult the team, tell the customer in your own words, in that same reply, that our team is training 💪 and will answer `answers`, by this same chat.';
+  'Team hours: our team is not answering now (outside service hours). If you consult the team, say it in that same reply with these words: «nuestro equipo está entrenando 💪 y te responderá» plus `answers`, by this same chat («por este mismo chat»).';
 
 const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
 
