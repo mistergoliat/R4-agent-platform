@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyOperations, emptyWorkspace, factKeySchema, introducedProducts, workspaceUpdateInputSchema, type Workspace, type WorkspaceUpdateInput } from '@r4-sales/agent';
+import { applyOperations, emptyWorkspace, factKeySchema, introducedProducts, workspaceUpdateInputSchema, workspaceUpdateV2InputSchema, type Workspace, type WorkspaceUpdateInput, type WorkspaceUpdateV2Input } from '@r4-sales/agent';
 
 const NOW = '2026-09-23T12:00:00.000Z';
 const TASK = '0190a0a0-0000-7000-8000-0000000000aa';
@@ -16,6 +16,34 @@ function next(workspace: Workspace, input: WorkspaceUpdateInput): Workspace {
 }
 
 const selection = (w: Workspace) => w.state.items.map((i) => [i.productId, i.quantity]);
+
+function nextV2(workspace: Workspace, input: WorkspaceUpdateV2Input): Workspace {
+  const out = applyOperations(workspace, workspaceUpdateV2InputSchema.parse(input), NOW);
+  if (out.kind !== 'applied') throw new Error(`expected applied, got ${out.code}`);
+  return { ...workspace, version: workspace.version + 1, state: out.state };
+}
+
+describe('(2026-12-18) «no delivery» survives item changes; a priced shipping choice does not', () => {
+  it('pickup first, products after: the exclusion stays, the quote request is cleared', () => {
+    let w = emptyWorkspace(TASK);
+    w = nextV2(w, { operations: [{ op: 'exclude_shipping' }] });
+    w = nextV2(w, { operations: [{ op: 'add_item', productId: 'P225', quantity: 1 }, { op: 'add_item', productId: 'P226', quantity: 1 }] });
+    expect(w.state.shipping).toMatchObject({ kind: 'excluded' });
+    w = nextV2(w, { operations: [{ op: 'set_item_quantity', productId: 'P225', quantity: 2 }, { op: 'remove_item', productId: 'P226' }] });
+    expect(w.state.shipping).toMatchObject({ kind: 'excluded' });
+  });
+
+  it('a delivery destination clears the exclusion; a selected offer is cleared by item changes', () => {
+    let w = nextV2(emptyWorkspace(TASK), { operations: [{ op: 'exclude_shipping' }] });
+    w = nextV2(w, { operations: [{ op: 'set_delivery_destination', commune: 'Ñuñoa' }] });
+    expect(w.state.shipping).toBeNull();
+    w = nextV2(w, { operations: [{ op: 'add_item', productId: 'P225', quantity: 1 }] });
+    w = nextV2(w, { operations: [{ op: 'select_shipping_offer', carrierName: 'Starken', serviceType: 'Normal', ownerNetClp: 5000 }] });
+    expect(w.state.shipping).toMatchObject({ kind: 'selected' });
+    w = nextV2(w, { operations: [{ op: 'add_item', productId: 'P226', quantity: 1 }] });
+    expect(w.state.shipping).toBeNull();
+  });
+});
 
 describe('SalesWorkspace operations (unambiguous selection semantics)', () => {
   it('add A, add B, remove A, change B quantity: a coherent selection, never an accidental replacement', () => {

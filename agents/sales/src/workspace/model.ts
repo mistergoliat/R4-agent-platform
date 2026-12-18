@@ -71,7 +71,8 @@ const ownerLabel = z.string().trim().min(1).max(120);
  *   (basis=order) returned for the CURRENT selection and destination. The
  *   capability re-quotes the Shipping owner and refuses an offer it does not
  *   make now. It is cleared by any later change of items, quantities or destination.
- * - exclude_shipping: the customer explicitly wants no delivery (no destination recorded).
+ * - exclude_shipping: the customer explicitly wants no delivery (no destination recorded). Changes of items or
+ *   quantities keep it (no delivery does not depend on what is bought); a delivery destination clears it.
  * - record_quote_request: the customer asked for the quote shown by quote.preview,
  *   in their own words. It binds the request to that exact commercial snapshot.
  */
@@ -91,6 +92,8 @@ export type WorkspaceUpdateV2Input = z.infer<typeof workspaceUpdateV2InputSchema
 
 /** Operations that change what would be quoted: they invalidate a shipping choice and a quote request. */
 const COMMERCIAL_OPS: ReadonlySet<string> = new Set(['set_delivery_destination', 'clear_delivery_destination', 'add_item', 'remove_item', 'set_item_quantity', 'replace_item']);
+/** (2026-12-18) Of those, the ones that change only the items: they keep a «no delivery» choice (exclude_shipping). */
+const ITEM_OPS: ReadonlySet<string> = new Set(['add_item', 'remove_item', 'set_item_quantity', 'replace_item']);
 export function changesCommercialSelection(input: WorkspaceUpdateV2Input): boolean {
   return input.operations.some((op) => COMMERCIAL_OPS.has(op.op));
 }
@@ -224,7 +227,8 @@ export function applyOperations(workspace: Workspace, input: WorkspaceUpdateInpu
   };
 
   for (const [index, op] of operations.entries()) {
-    if (COMMERCIAL_OPS.has(op.op)) invalidate({ shipping: true });
+    // A priced choice is for one exact selection and destination; «no delivery» stays while only the items change.
+    if (COMMERCIAL_OPS.has(op.op)) invalidate({ shipping: !(ITEM_OPS.has(op.op) && shipping?.kind === 'excluded') });
     switch (op.op) {
       case 'select_shipping_offer': {
         // A choice is made for one exact selection and destination: never in the same batch that changes them.
