@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FakeModelStep } from '@r4/model-gateway';
-import { SALES_HUMAN_REQUEST_NOTICE_PROFILES, SALES_HUMAN_REQUEST_NOTICE_TEXT, SALES_RUN_FAILURE_FALLBACK_TEXT } from '@r4-sales/agent/production';
+import { SALES_HUMAN_REQUEST_NOTICE_PROFILES, SALES_HUMAN_REQUEST_NOTICE_TEXT, SALES_RUN_FAILURE_FALLBACK_TEXT, salesHumanRequestNotice } from '@r4-sales/agent/production';
 import { LiveOpsTestbed, say, waitInput } from '../support/live-ops.js';
 
 /**
@@ -22,7 +22,9 @@ const CONSULT: FakeModelStep = { type: 'structured', data: { type: 'request_cons
 const CONSULT_WITHOUT_PAUSE: FakeModelStep = { type: 'structured', data: { type: 'request_consultation', question: '¿Se puede despachar a Isla de Pascua?', contextRefs: [], blocking: false } };
 const TWO_DOCUMENTS: FakeModelStep = { type: 'text', content: '{"type":"respond","content":"a"}{"type":"respond","content":"b"}' };
 
-const start = async (profiles: readonly string[] | undefined) => (bed = await LiveOpsTestbed.start({ allowlist: [CUSTOMER], autonomy: true, ...(profiles ? { humanRequestNoticeProfiles: profiles } : {}) }));
+const start = async (profiles: readonly string[] | undefined, gatewayNow?: Date) => (bed = await LiveOpsTestbed.start({ allowlist: [CUSTOMER], autonomy: true, ...(profiles ? { humanRequestNoticeProfiles: profiles } : {}), ...(gatewayNow ? { gatewayNow } : {}) }));
+/** A Wednesday, 20:30 in Chile: the team answers on the next business day. */
+const AFTER_HOURS = new Date('2026-01-07T23:30:00.000Z');
 const settle = async (b: LiveOpsTestbed) => {
   await b.runAgent();
   await b.deliver();
@@ -64,6 +66,38 @@ describe('an agent-opened human request never leaves the contact in silence (F-A
     expect(await requests(b)).toEqual([{ kind: 'consultation', status: 'requested' }]);
     await b.deliver();
     expect(await b.rows(`select origin from outbound_messages`)).toEqual([{ origin: 'agent' }]);
+  });
+
+  it('(owner 2026-12-17) after hours, a new consultation without pause gets the notice even though the agent replied: the reply, then the notice, once', async () => {
+    const b = await start([BED_PROFILE], AFTER_HOURS);
+    b.next(CONSULT_WITHOUT_PAUSE, say('Lo confirmo con el equipo y te aviso.'));
+    await b.customer(CUSTOMER, 'wamid.1', '¿Despachan a Isla de Pascua?');
+    await settle(b);
+    const notice = salesHumanRequestNotice(AFTER_HOURS);
+    expect(notice).toMatch(/entrenando .* siguiente día hábil/);
+    expect(sentTexts(b)).toEqual(['Lo confirmo con el equipo y te aviso.', notice]);
+    await b.deliver();
+    expect(sentTexts(b)).toEqual(['Lo confirmo con el equipo y te aviso.', notice]);
+    expect(await requests(b)).toEqual([{ kind: 'consultation', status: 'requested' }]);
+  });
+
+  it('after hours, a consultation older than a few minutes stays as before (no late notice, e.g. one opened before closing)', async () => {
+    const b = await start([BED_PROFILE], AFTER_HOURS);
+    b.next(CONSULT_WITHOUT_PAUSE, say('Lo confirmo con el equipo y te aviso.'));
+    await b.customer(CUSTOMER, 'wamid.1', '¿Despachan a Isla de Pascua?');
+    await b.runAgent();
+    // The request is append-only (guard trigger): this one transaction disables triggers locally to age it.
+    const client = await b.pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('set local session_replication_role = replica');
+      await client.query(`update human_requests set created_at = created_at - interval '10 minutes'`);
+      await client.query('commit');
+    } finally {
+      client.release();
+    }
+    await b.deliver();
+    expect(sentTexts(b)).toEqual(['Lo confirmo con el equipo y te aviso.']);
   });
 
   it('(prod 2026-11-24) a consultation without pause whose run ends WITHOUT a reply (turn guard only observing) gets the notice, once', async () => {

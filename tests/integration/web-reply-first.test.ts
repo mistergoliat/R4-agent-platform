@@ -11,7 +11,7 @@ import { FixtureCatalog, FixtureQuoteV2Service, FixtureShipping, type CatalogPor
 import type { CatalogDiscoverPort } from '@r4-adapters/catalog-http';
 import { signWebBody } from '@r4-adapters/web';
 import { migrateSales } from '@r4-sales/agent';
-import { SALES_F1_CANARY_LIMITS, composeSalesProductionWorker, composeSalesWebGateway, runProductionBootstrap } from '@r4-sales/agent/production';
+import { SALES_F1_CANARY_LIMITS, SALES_IN_HOURS_REFERENCE, composeSalesProductionWorker, composeSalesWebGateway, runProductionBootstrap } from '@r4-sales/agent/production';
 import { createMigratedTestDatabase, openPool, type TestDatabase } from '../support/database.js';
 import { contextOf } from '../support/decisions.js';
 import { observationsOf } from '../support/worker.js';
@@ -100,7 +100,8 @@ beforeAll(async () => {
   const production = loadProductionConfig(env);
   gateway = await createGatewayPlatform(
     { databaseUrl: db.url, host: '127.0.0.1', port: 0, logLevel: 'silent', dbPoolMax: 4, gatewayId: 'web-gateway-079', dispatch: false, resumeAfterMs: 1000, workingSignal: false },
-    composeSalesWebGateway({ pool, production, env }).bindings,
+    // In service hours (a business-day noon): platform notices after hours have their own tests (human-request-notice).
+    composeSalesWebGateway({ pool, production, env, now: () => SALES_IN_HOURS_REFERENCE }).bindings,
     { logger: createSilentLogger() },
   );
   await new PostgresProductionStore(pool).setControl({ scope: 'global', autonomyEnabled: true, reason: 'test', changedBy: 'test', correlationId: 'test' });

@@ -57,6 +57,8 @@ export interface TestbedOptions {
   readonly laneProfile?: string;
   /** (F-ADV-2) Profiles whose agent-opened human requests get the pack notice (default: the composition's own scope). */
   readonly humanRequestNoticeProfiles?: readonly string[];
+  /** The gateway's clock (default: a business-day noon, SALES_IN_HOURS_REFERENCE), e.g. to word notices after hours. */
+  readonly gatewayNow?: Date;
 }
 
 /** (ADR-045) The gateway environment of a lane (or its absence). */
@@ -136,7 +138,7 @@ export class LiveOpsTestbed {
     const api = await createPlatform({ databaseUrl: db.url, host: '127.0.0.1', port: 0, logLevel: 'silent', agentDefinitionsDir: options.agentDefinitionsDir ?? SALES_AGENT_DIR, dbPoolMax: 4 }, { logger, humanContext: () => OPERATOR });
     // (ADR-045) As a deployment: the lane definition is registered before a gateway with a lane starts.
     if (options.lane) await registerLaneDefinition({ ...env, R4_DATABASE_URL: db.url }, options.laneProfile);
-    const gateway = await startGateway(db.url, pool, production, env, options.identityVerification, options.gatewayLogger, options.humanRequestNoticeProfiles);
+    const gateway = await startGateway(db.url, pool, production, env, options.identityVerification, options.gatewayLogger, options.humanRequestNoticeProfiles, options.gatewayNow);
     const queue: QueuedStep[] = [];
     const model = new FakeModelProvider((request, index) => {
       const next = queue.shift();
@@ -320,9 +322,9 @@ export class LiveOpsTestbed {
   }
 }
 
-function startGateway(databaseUrl: string, pool: Pool, production: { config: ProductionConfig; secrets: ProductionSecrets }, env: Readonly<Record<string, string | undefined>>, identityVerification?: IdentityVerificationInspectionOptions, logger?: Logger, noticeProfiles?: readonly string[]): Promise<GatewayPlatform> {
-  // Platform messages are worded by service hours: the bed pins a business-day noon (after-hours wording has its own tests).
-  const composed = composeSalesGateway({ pool, production, env, now: () => SALES_IN_HOURS_REFERENCE }).bindings;
+function startGateway(databaseUrl: string, pool: Pool, production: { config: ProductionConfig; secrets: ProductionSecrets }, env: Readonly<Record<string, string | undefined>>, identityVerification?: IdentityVerificationInspectionOptions, logger?: Logger, noticeProfiles?: readonly string[], now: Date = SALES_IN_HOURS_REFERENCE): Promise<GatewayPlatform> {
+  // Platform messages are worded by service hours: the bed pins a business-day noon unless the test sets the clock.
+  const composed = composeSalesGateway({ pool, production, env, now: () => now }).bindings;
   const bindings = noticeProfiles && composed.humanRequestNotice ? { ...composed, humanRequestNotice: { ...composed.humanRequestNotice, profiles: noticeProfiles } } : composed;
   // (SEC-OTP) The synthetic composition plugs the inspector in, as a deployment would; absent: exactly R4-I.
   const inspected = identityVerification ? { ...bindings, inspection: identityVerificationInspection(identityVerification) } : bindings;

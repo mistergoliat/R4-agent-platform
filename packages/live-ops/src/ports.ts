@@ -442,10 +442,11 @@ export interface ProductionStore {
    * request the AGENT opened (a consultation, or a handoff with initiatedBy=agent) in a conversation bound to one of
    * `profiles` (a run that replies ends its turn, so such a request never had a reply in its run; a consultation without
    * pause, ADR-056 D1, is the exception: its run goes on to the reply, so it gets no notice — unless that run ended
-   * without replying after it). The request itself is
+   * without replying after it; or, with `afterReply`, once that run ended and the request is a few minutes old at most,
+   * whatever the run said: the pack's way to tell the contact that nobody can answer now). The request itself is
    * untouched. At most one per request, by the same unique constraint as the run-failure fallback.
    */
-  materializeHumanRequestNotices(command: { readonly text: string; readonly profiles: readonly string[]; readonly limit: number }): Promise<OutboundRecord[]>;
+  materializeHumanRequestNotices(command: { readonly text: string; readonly profiles: readonly string[]; readonly limit: number; readonly afterReply?: boolean }): Promise<OutboundRecord[]>;
   createOperatorOutbound(command: NewOperatorOutbound): Promise<{ readonly record: OutboundRecord; readonly replayed: boolean }>;
   /** (R-4) Queues one platform notice for a channel-bound task; see NewPlatformNotice. */
   createPlatformNotice(command: NewPlatformNotice): Promise<{ readonly record: OutboundRecord; readonly replayed: boolean }>;

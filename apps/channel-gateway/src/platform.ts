@@ -52,7 +52,7 @@ export interface GatewayBindings {
   /** ADR-041: the agent pack's fallback notice for a run-failure handoff (absent: none is sent). */
   readonly runFailureFallback?: { readonly text: NoticeText };
   /** (ADR-041 extension, F-ADV-2) The pack's notice for a human request the agent opened without replying (absent: none). */
-  readonly humanRequestNotice?: { readonly text: NoticeText; readonly profiles: readonly string[] };
+  readonly humanRequestNotice?: { readonly text: NoticeText; readonly profiles: readonly string[]; readonly afterReply?: () => boolean };
   /** ADR-045: one extra profile for an explicit, closed set of allowlisted conversations (absent: exactly R4-I). */
   readonly lane?: ConversationLane;
   /** (Inbound multimodal v1) Image and voice-note perception (absent: media is held as unsupported, exactly as before). */

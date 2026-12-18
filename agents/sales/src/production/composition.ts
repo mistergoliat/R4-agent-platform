@@ -62,7 +62,7 @@ import { SALES_PRODUCTION_PROFILES, isCustomerIdentityProfile, salesActionPolicy
 import { composeSyntheticCustomerCapabilities, composeSyntheticIdentityVerificationCapabilities } from '../capabilities/customer-synthetic.js';
 import { GATEWAY_ONLY_ENV, salesGatewayInspection } from './gateway-identity.js';
 import { SALES_IMAGE_PERCEPTION_INSTRUCTIONS, SALES_TRANSCRIPTION_PROMPT, SalesMediaPerceiver } from './media-perception.js';
-import { salesHumanRequestNotice, salesRunFailureNotice } from './service-hours.js';
+import { salesHumanRequestNotice, salesRunFailureNotice, salesServiceWindow } from './service-hours.js';
 import { configuredMediaPerception } from '../model.js';
 import { catalogCapabilities, catalogProductsContextCapability } from '../capabilities/catalog.js';
 import { withWebProgress, type WebProgressReporter } from './web-progress.js';
@@ -575,7 +575,9 @@ export function composeSalesGateway(options: SalesGatewayOptions): { bindings: G
       taskFactory: salesConversationTaskFactory(options.pool, salesProductionAgentVersion(profile)),
       // (Owner decision 2026-11-12) Worded by the team's service hours at the moment each notice is created.
       runFailureFallback: { text: () => salesRunFailureNotice(now()) },
-      humanRequestNotice: { text: () => salesHumanRequestNotice(now()), profiles: SALES_HUMAN_REQUEST_NOTICE_PROFILES },
+      // (Owner 2026-12-17) Outside service hours a new consultation gets the notice even when the agent replied: nobody
+      // answers it before the next opening, and the agent's reply may not say so.
+      humanRequestNotice: { text: () => salesHumanRequestNotice(now()), profiles: SALES_HUMAN_REQUEST_NOTICE_PROFILES, afterReply: () => !salesServiceWindow(now()).open },
       ...laneOf(lane),
       ...(media.perception ? { media: media.perception } : {}),
       // (ADR-055) Opt-out words and quote follow-ups; used only while R4_PROD_CONTACT_MODE is observe or active.
@@ -639,8 +641,10 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
       // (ADR-081 D3) «Someone replied» by email to a contact who left, with a link back to the conversation.
       ...(notice ? { replyNotice: { notifier: new BrevoReplyNotifier(notice) } } : {}),
       // (ADR-056 K4) A web profile that consults the team says so (no restart), worded by service hours like WhatsApp;
-      // earlier ones keep «nobody can attend».
-      humanRequestNotice: { text: SALES_NON_PAUSING_CONSULTATION_PROFILES.has(profileLabel(profile)) ? () => salesHumanRequestNotice(now()) : SALES_WEB_HUMAN_REQUEST_NOTICE_TEXT, profiles: [profileLabel(profile)] },
+      // earlier ones keep «nobody can attend». (Owner 2026-12-17) Outside service hours, after the agent's reply too.
+      humanRequestNotice: SALES_NON_PAUSING_CONSULTATION_PROFILES.has(profileLabel(profile))
+        ? { text: () => salesHumanRequestNotice(now()), profiles: [profileLabel(profile)], afterReply: () => !salesServiceWindow(now()).open }
+        : { text: SALES_WEB_HUMAN_REQUEST_NOTICE_TEXT, profiles: [profileLabel(profile)] },
     },
   };
 }
@@ -669,7 +673,7 @@ export function composeSalesMetaGateway(options: Omit<SalesGatewayOptions, 'fetc
       outbound: [new MetaOutboundAdapter(meta, surface, options.fetch ? { fetch: options.fetch } : {})],
       taskFactory: salesConversationTaskFactory(options.pool, agent.version, agent.agentId),
       runFailureFallback: { text: () => salesRunFailureNotice(now()) },
-      humanRequestNotice: { text: () => salesHumanRequestNotice(now()), profiles: [profileLabel(profile)] },
+      humanRequestNotice: { text: () => salesHumanRequestNotice(now()), profiles: [profileLabel(profile)], afterReply: () => !salesServiceWindow(now()).open },
       // (ADR-077 T4) With R4_PROD_INTEREST_FOLLOWUP_MODE=active and R4_PROD_CONTACT_MODE: the follow-up without a quote is
       // this channel's contact source, with the opt-out words its message tells the contact about. Otherwise (T3)
       // observed only: nothing is sent.

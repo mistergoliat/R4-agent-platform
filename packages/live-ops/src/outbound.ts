@@ -21,9 +21,10 @@ export interface OutboundDeliveryOptions {
   /**
    * (ADR-041 extension, F-ADV-2) The agent pack's notice for a human request the agent opened (consultation or
    * handoff) without replying in that run, for conversations of `profiles` only. Absent: such a request sends
-   * nothing (the contact waits in silence, as before).
+   * nothing (the contact waits in silence, as before). `afterReply`, asked at each pass: true sends the notice for a
+   * new consultation without pause even though the agent replied in its run (e.g. nobody can answer now).
    */
-  readonly humanRequestNotice?: { readonly text: NoticeText; readonly profiles: readonly string[] };
+  readonly humanRequestNotice?: { readonly text: NoticeText; readonly profiles: readonly string[]; readonly afterReply?: () => boolean };
 }
 
 /** A pack notice: fixed text, or text resolved when the notice is materialized (e.g. by the team's service hours). */
@@ -107,7 +108,7 @@ export class OutboundDeliveryRuntime {
     if (fallbackText !== null) created.push(...(await this.#o.store.materializeRunFailureFallbacks({ text: fallbackText, channels: [...this.#adapters.keys()], limit })));
     const notice = this.#o.humanRequestNotice;
     const noticeValue = notice ? safe(notice.text, 'humanRequestNotice.text') : null;
-    if (notice && noticeValue !== null) created.push(...(await this.#o.store.materializeHumanRequestNotices({ text: noticeValue, profiles: notice.profiles, limit })));
+    if (notice && noticeValue !== null) created.push(...(await this.#o.store.materializeHumanRequestNotices({ text: noticeValue, profiles: notice.profiles, limit, afterReply: notice.afterReply?.() ?? false })));
     for (const o of created) {
       emitTelemetry(this.#o.logger, 'outbound.created', { outboundId: o.outboundId, taskId: o.taskId, runId: o.runId, responseStepId: o.responseStepId, channel: o.channel, origin: o.origin, status: o.status, correlationId: o.correlationId });
       if (o.status === 'cancelled') emitTelemetry(this.#o.logger, 'outbound.cancelled', { outboundId: o.outboundId, taskId: o.taskId, reason: o.cancelReason, duplicateOf: o.duplicateOf });
