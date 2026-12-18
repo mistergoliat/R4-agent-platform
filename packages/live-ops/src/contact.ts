@@ -26,6 +26,8 @@ export interface ContactRules {
   readonly windowMs: number;
   /** The channel's free-text window after the contact's last message (e.g. 24 h). */
   readonly freeTextWindowMs: number;
+  /** (ADR-055 rev. 2) The pack's work calendar, when it has one: true while a day off or a day closed early stops service. */
+  readonly closed?: (at: Date) => boolean;
 }
 
 export interface ContactTemplate {
@@ -157,7 +159,7 @@ export function decideContact(
   if (facts.sent.some((t) => now - t.getTime() < rules.minGapMs)) return { outcome: 'wait', rule: 'gap' };
   if (facts.sent.filter((t) => now - t.getTime() < rules.windowMs).length >= rules.maxPerWindow) return { outcome: 'wait', rule: 'monthly_cap' };
   const local = localClock(facts.now, rules.timeZone);
-  if (!rules.days.includes(local.weekday) || local.minute < rules.fromMinute || local.minute >= rules.toMinute) return { outcome: 'wait', rule: 'hours' };
+  if (!rules.days.includes(local.weekday) || local.minute < rules.fromMinute || local.minute >= rules.toMinute || rules.closed?.(facts.now) === true) return { outcome: 'wait', rule: 'hours' };
   if (!facts.template && now - facts.lastInboundAt.getTime() >= rules.freeTextWindowMs) return { outcome: 'stopped', rule: 'channel' };
   return { outcome: 'send', rule: 'allowed' };
 }

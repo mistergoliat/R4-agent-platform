@@ -31,6 +31,7 @@ import { SALES_NEXT_VERSION_PROFILES, readsStoreGraph } from '../production/prof
 import { isSalesMetaProfile } from '../production/profile-meta.js';
 import { checkMetaConnection, loadMetaChannelConfig, META_CONNECTION_PARAMETERS } from '@r4-adapters/meta';
 import { STORE_GRAPH_KIND, SignedStoreGraph, type SignedRead } from '../production/store-graph.js';
+import { startSalesWorkCalendar } from '../production/work-calendar.js';
 import { ProductFactsSource, type ProductFactsRead } from '../production/product-facts.js';
 import { QUOTE_RECOVERY_SOURCE_ID, STORE_KNOWLEDGE_SOURCE_ID } from '../ids.js';
 import type { StoreKnowledgeRead } from '../workspace/store-knowledge-source.js';
@@ -327,6 +328,7 @@ async function plan(production: ReturnType<typeof loadProductionConfig>): Promis
 async function gateway(production: ReturnType<typeof loadProductionConfig>): Promise<void> {
   const config = loadGatewayConfig(process.env);
   const logger = createLogger({ service: 'r4-channel-gateway', level: config.logLevel });
+  startSalesWorkCalendar(process.env, logger);
   const pool = createPool({ connectionString: config.databaseUrl, logger, applicationName: 'r4-gateway-bindings', max: 2 });
   await assertSalesProductionPrerequisites(selectedSalesProductionProfile(production.config), pool);
   const { bindings, describe } = composeSalesGateway({ pool, production, env: process.env });
@@ -339,6 +341,7 @@ async function gateway(production: ReturnType<typeof loadProductionConfig>): Pro
 async function webGateway(production: ReturnType<typeof loadProductionConfig>): Promise<void> {
   const config = loadGatewayConfig(process.env);
   const logger = createLogger({ service: 'r4-web-gateway', level: config.logLevel });
+  startSalesWorkCalendar(process.env, logger);
   const pool = createPool({ connectionString: config.databaseUrl, logger, applicationName: 'r4-web-gateway-bindings', max: 2 });
   const { bindings, describe, startBudget } = composeSalesWebGateway({ pool, production, env: process.env });
   logger.info({ event: 'service.composed', profile: profileLabel(bindings.profile), web: describe }, 'web gateway composed');
@@ -356,6 +359,7 @@ async function metaGateway(production: ReturnType<typeof loadProductionConfig>):
   const config = loadGatewayConfig(process.env);
   const channel = selectedSalesProductionProfile(production.config, { web: true }).channel.id;
   const logger = createLogger({ service: `r4-${channel}-gateway`, level: config.logLevel });
+  startSalesWorkCalendar(process.env, logger);
   const pool = createPool({ connectionString: config.databaseUrl, logger, applicationName: `r4-${channel}-gateway-bindings`, max: 2 });
   const { bindings, describe } = composeSalesMetaGateway({ pool, production, env: process.env });
   logger.info({ event: 'service.composed', profile: profileLabel(bindings.profile), meta: describe }, 'meta gateway composed');
@@ -414,6 +418,7 @@ async function worker(production: ReturnType<typeof loadProductionConfig>): Prom
   // (ADR-062 O1) A profile that records opportunities needs at least one write action per run (a Meta worker without writes runs 0, which would hide the capability).
   if (capabilityAvailability(workerProfile(production), DESK_OPPORTUNITY_CAPABILITY_ID).available && config.execution.maxWriteActions < 1) throw new Error(`refusing the worker: ${profileLabel(workerProfile(production))} records opportunities in the sales desk and needs R4_EXEC_MAX_WRITE_ACTIONS of at least 1`);
   const logger = createLogger({ service: 'r4-worker', level: config.logLevel });
+  startSalesWorkCalendar(process.env, logger);
   const pool = createPool({ connectionString: config.databaseUrl, logger, applicationName: 'r4-worker-bindings', max: 2 });
   const catalog = productionCatalog(production, logger);
   const shipping = productionShipping(production, logger);
