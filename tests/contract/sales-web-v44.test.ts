@@ -74,7 +74,7 @@ describe('sales-web@44: sales-web@42 with the short offer and a quote in fewer s
   it('inherits every label-keyed control of @42; only @44 (and its successor @45) has the short offer; not a canary profile', () => {
     const sets = [SALES_DESK_SIGNALS_PROFILES, SALES_AUTONOMOUS_QUOTE_PROFILES, SALES_CONFIRMED_INTENT_PROFILES, SALES_DETERMINISTIC_OFFER_PROFILES, SALES_VARIANT_AVAILABILITY_PROFILES, SALES_QUOTE_DOCUMENT_PROFILES, SALES_INTENT_ACCEPTANCE_PROFILES, SALES_F1_SHIPPING_PROFILES, SALES_QUOTE_RECOVERY_PROFILES, SALES_NON_PAUSING_CONSULTATION_PROFILES, SALES_STORE_KNOWLEDGE_PROFILES, SALES_NEXT_VERSION_PROFILES, SALES_STOCK_COUNT_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_QUOTE_PROFILES, SALES_WEB_BAD_RATING_PROFILES, SALES_WEB_REPLY_FIRST_PROFILES];
     for (const set of sets) expect(set.has('sales-web@44'), [...set].join(',')).toBe(set.has('sales-web@42'));
-    expect([...SALES_SHORT_OFFER_PROFILES]).toEqual(['sales-web@44', 'sales-web@45', 'sales-web@46']);
+    expect([...SALES_SHORT_OFFER_PROFILES]).toEqual(['sales-web@44', 'sales-web@45', 'sales-web@46', 'sales-web@47']);
     expect(SALES_WEB_PROFILES.map(profileLabel)).toContain('sales-web@44');
     expect(CANARY_PROFILES.map(profileLabel)).not.toContain('sales-web@44');
   });
