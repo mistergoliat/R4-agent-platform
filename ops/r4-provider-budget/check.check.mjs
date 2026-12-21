@@ -204,21 +204,32 @@ server.close();
   r = await openai('no usage key', { OPENAI_USAGE_KEY_FILE: join(dir, 'missing.env') });
   assert.equal(r.code, 1);
   assert.match(r.stdout, /WARN: OpenAI spend is not checked: no usage-read key/);
-  // A transient 429 or 5xx is retried and ends OK; a persistent 429 warns after 3 tries; a 403 is not retried.
+  // A transient 429 or 5xx is retried and ends OK; a persistent 429 gives up after 3 tries; a 403 is not retried.
+  // One unreadable run is only noted (info, exit 0); the second in a row warns; a readable run clears it.
   transient = [429, 503];
   r = await openai('costs 429 then 503, then fine');
   assert.equal(r.code, 0);
   assert.match(r.stdout, /provider-budget OK \|.*today 2\.39/);
+  const kept = { STATE_FILE: join(dir, 'openai-state-kept.json') };
   status = 429; seen.length = 0;
-  r = await openai('costs 429 persistent');
+  r = await openai('costs 429 persistent, first run', kept);
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /provider-budget OK .*\(info: OpenAI costs unreadable \(HTTP 429\)\)/);
+  assert.equal(seen.length, 3);
+  r = await openai('costs 429 persistent, second run', kept);
   assert.equal(r.code, 1);
   assert.match(r.stdout, /WARN: OpenAI costs unreadable \(HTTP 429\)/);
-  assert.equal(seen.length, 3);
+  status = 200;
+  r = await openai('costs readable again', kept);
+  assert.equal(r.code, 0);
   status = 403; seen.length = 0;
-  r = await openai('costs refused');
+  r = await openai('costs refused, after a readable run', kept);
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /\(info: OpenAI costs unreadable \(HTTP 403\)\)/);
+  assert.equal(seen.length, 1);
+  r = await openai('costs refused again', kept);
   assert.equal(r.code, 1);
   assert.match(r.stdout, /WARN: OpenAI costs unreadable \(HTTP 403\)/);
-  assert.equal(seen.length, 1);
   costs.close();
 }
 process.stdout.write('check.mjs self-check: OK\n');
