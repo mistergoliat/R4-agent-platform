@@ -6,6 +6,7 @@ import {
   createTaskRequestSchema,
   idempotencyKeySchema,
   uuidSchema,
+  AGENT_INSTRUCTIONS_MAX_CHARS,
   handoffTakeoverSchema,
   inputSubmissionSchema,
   humanResponseSchema,
@@ -661,7 +662,7 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
       const edits = {
         displayName: z.string().trim().min(1).max(120),
         description: z.string().trim().min(1).max(2000),
-        instructions: z.string().trim().min(1).max(50_000),
+        instructions: z.string().trim().min(1).max(AGENT_INSTRUCTIONS_MAX_CHARS),
         capabilityScopes: z.array(z.string().min(1).max(128)).max(64),
         budgets: z.record(z.string().min(1).max(64), z.number().int().nonnegative()),
         note: z.string().trim().min(1).max(500).optional(),

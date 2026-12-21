@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { agentDefinitionSchema } from '@r4/contracts';
+import { AGENT_INSTRUCTIONS_MAX_CHARS, agentDefinitionSchema } from '@r4/contracts';
 
 const probe = JSON.parse(
   readFileSync(fileURLToPath(new URL('../../../agents/platform-probe/platform-probe.agent.json', import.meta.url)), 'utf8'),
@@ -21,6 +21,12 @@ describe('AgentDefinition contract', () => {
     expect(parsed.contextPolicy).toEqual({});
     expect(parsed.delegationPolicy).toEqual({ mode: 'none', allowedAgentIds: [] });
     expect(parsed.evaluationProfile).toBeNull();
+  });
+
+  it('accepts instructions up to 52,000 characters and refuses longer ones', () => {
+    expect(AGENT_INSTRUCTIONS_MAX_CHARS).toBe(52_000);
+    expect(agentDefinitionSchema.safeParse({ ...probe, instructions: 'x'.repeat(52_000) }).success).toBe(true);
+    expect(agentDefinitionSchema.safeParse({ ...probe, instructions: 'x'.repeat(52_001) }).success).toBe(false);
   });
 
   it('rejects unknown fields (no silent configuration drift)', () => {
