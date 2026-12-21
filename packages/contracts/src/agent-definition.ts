@@ -20,6 +20,12 @@ const level = z.enum(['low', 'medium', 'high']);
  * contains no provider or model names: selecting a concrete model is the Model
  * Gateway's concern (routing is deferred), never the agent definition's.
  */
+/**
+ * Most characters an agent's instructions may have. (Owner decision 2026-12-21) raised from 50,000 to 52,000 while
+ * agent knowledge moves out of the instructions into skills (ADR-085): the sales web instructions reached 49,932.
+ */
+export const AGENT_INSTRUCTIONS_MAX_CHARS = 52_000;
+
 export const modelRequirementsSchema = z.strictObject({
   reasoningLevel: level,
   latencySensitivity: level,
@@ -122,7 +128,7 @@ export const agentDefinitionSchema = z.strictObject({
   version: positiveIntSchema,
   displayName: z.string().min(1).max(120),
   description: z.string().min(1).max(2000),
-  instructions: z.string().min(1).max(50_000),
+  instructions: z.string().min(1).max(AGENT_INSTRUCTIONS_MAX_CHARS),
   /** Task types this agent accepts. The platform refuses other assignments. */
   taskTypes: uniqueArray(taskTypeSchema).min(1),
   /** Scopes granted to this agent; capabilities are discoverable only within them. */
