@@ -83,7 +83,7 @@ describe('sales-web@46: sales-web@45 that says itself, outside service hours, wh
   it('inherits every label-keyed control of @45; only @46 carries the team hours; not a canary profile', () => {
     const sets = [SALES_SHORT_OFFER_PROFILES, SALES_DESK_SIGNALS_PROFILES, SALES_AUTONOMOUS_QUOTE_PROFILES, SALES_CONFIRMED_INTENT_PROFILES, SALES_DETERMINISTIC_OFFER_PROFILES, SALES_VARIANT_AVAILABILITY_PROFILES, SALES_QUOTE_DOCUMENT_PROFILES, SALES_INTENT_ACCEPTANCE_PROFILES, SALES_F1_SHIPPING_PROFILES, SALES_QUOTE_RECOVERY_PROFILES, SALES_NON_PAUSING_CONSULTATION_PROFILES, SALES_STORE_KNOWLEDGE_PROFILES, SALES_NEXT_VERSION_PROFILES, SALES_STOCK_COUNT_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_QUOTE_PROFILES, SALES_WEB_BAD_RATING_PROFILES, SALES_WEB_REPLY_FIRST_PROFILES];
     for (const set of sets) expect(set.has('sales-web@46'), [...set].join(',')).toBe(set.has('sales-web@45'));
-    expect([...SALES_TEAM_HOURS_PROFILES]).toEqual(['sales-web@46', 'sales-web@47']);
+    expect([...SALES_TEAM_HOURS_PROFILES]).toEqual(['sales-web@46', 'sales-web@47', 'sales-web@48']);
     expect(SALES_WEB_PROFILES.map(profileLabel)).toContain('sales-web@46');
     expect(CANARY_PROFILES.map(profileLabel)).not.toContain('sales-web@46');
   });
