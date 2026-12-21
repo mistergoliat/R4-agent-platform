@@ -101,8 +101,13 @@ async function openAiSpend() {
       page = body.next_page;
     }
   } catch (error) {
-    return flag('WARN', `OpenAI costs unreadable (${error.name === 'Error' ? error.message : error.name})`); // never a body: it could echo the key
+    // (2026-12-20, 12-21) The Costs API timed out at the UTC day rollover and answered 10 minutes later: one
+    // unreadable read is only noted; it warns when the previous run could not read it either. Its spend lags hours anyway.
+    const repeated = state.costsUnreadable === true;
+    state.costsUnreadable = true;
+    return flag(repeated ? 'WARN' : 'INFO', `OpenAI costs unreadable (${error.name === 'Error' ? error.message : error.name})`); // never a body: it could echo the key
   }
+  delete state.costsUnreadable;
   const spend = (since, until = Infinity) => buckets.filter((b) => b.start_time * 1000 >= since && b.start_time * 1000 < until).reduce((s, b) => s + (b.results ?? []).reduce((x, r) => x + Number(r.amount?.value ?? 0), 0), 0);
   const byModel = {};
   for (const b of buckets.filter((x) => x.start_time * 1000 >= today)) for (const r of b.results ?? []) { const model = String(r.line_item ?? 'other').split(',')[0].trim(); byModel[model] = Math.round(((byModel[model] ?? 0) + Number(r.amount?.value ?? 0)) * 1e4) / 1e4; }
