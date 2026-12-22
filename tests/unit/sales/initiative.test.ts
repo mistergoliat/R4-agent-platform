@@ -35,6 +35,10 @@ describe('initiative: what opens a turn', () => {
     expect(kinds([row({ observations: [read, note('2026-12-22')] })])).toEqual(['dia']);
     expect(planInitiative([row({ observations: [read, note('2026-12-22')] })], config(), 0)[0]!.agent!.frame).toContain('mostrar el reemplazo');
     expect(kinds([{ ...later, presence: { state: 'present', at: ago(0.1) } }])).toEqual(['vuelta']);
+    // It already wrote on its own and got no answer: the frame says so, and only then.
+    const frame = (r: InitiativeRow) => planInitiative([r], config(), 0)[0]!.agent!.frame;
+    expect(frame(row())).not.toContain('nunca para repetir la pregunta');
+    expect(frame(row({ lastInboundAt: ago(100), contactLastInboundAt: ago(100), lastContactAt: ago(80) }))).toContain('nunca para repetir la pregunta');
     expect(kinds([{ ...later, presence: { state: 'present', at: ago(2) } }])).toEqual([]);
     expect(kinds([{ ...later, teamAnsweredAt: ago(1) }])).toEqual(['equipo']);
   });
@@ -81,8 +85,13 @@ describe('initiative: what may leave a turn', () => {
 
   it('the note: calendar days in Chile; the switch refuses wrong values', async () => {
     expect(chileDateIn(new Date('2026-12-23T02:00:00.000Z'), 1)).toBe('2026-12-23');
-    const done = await nextStepCapability({ now: () => NOW }).execute({ step: 'volver con el reemplazo', inDays: 2, waitsFor: 'stock' }, { execution: { taskId: 'T1' } } as never);
-    expect(done).toMatchObject({ status: 'applied', result: { dueOn: '2026-12-24' } });
+    const capability = nextStepCapability({ now: () => NOW });
+    const set = (runId: string, executionKey: string) => capability.execute({ step: 'volver con el reemplazo', inDays: 2, waitsFor: 'stock' }, { executionKey, execution: { taskId: 'T1', runId } } as never);
+    expect(await set('R1', 'a')).toMatchObject({ status: 'applied', result: { dueOn: '2026-12-24' } });
+    // Once per turn; the same command again (a retry) is not a second note.
+    expect(await set('R1', 'b')).toMatchObject({ status: 'rejected', code: 'already_noted' });
+    expect(await set('R1', 'a')).toMatchObject({ status: 'applied' });
+    expect(await set('R2', 'c')).toMatchObject({ status: 'applied' });
     expect(loadInitiative({})).toBeNull();
     expect(() => loadInitiative({ R4_WEB_INITIATIVE: 'on' })).toThrow();
     expect(() => loadInitiative({ R4_WEB_INITIATIVE: 'active', R4_WEB_INITIATIVE_PARTS: 'todo' })).toThrow();

@@ -33,6 +33,9 @@ export function chileDateIn(at: Date, days: number): string {
 
 export function nextStepCapability(deps: { readonly now?: () => Date } = {}): WriteCapabilityRegistration<NextStepInput, NextStepOutput> {
   const now = deps.now ?? (() => new Date());
+  // One note per turn: with a second one the model only rewords the first, a call each. Per process, for its last turns:
+  // forgetting costs one more note, never a wrong one.
+  const noted = new Map<string, string>();
   return {
     definition: {
       capabilityId: NEXT_STEP_CAPABILITY_ID,
@@ -55,6 +58,12 @@ export function nextStepCapability(deps: { readonly now?: () => Date } = {}): Wr
     input: nextStepInput,
     output: nextStepOutput,
     // The note lives in the action's own durable receipt and observation: there is no other effect to repeat.
-    execute: (input, context) => Promise.resolve({ status: 'applied', result: { step: input.step, dueOn: chileDateIn(now(), input.inDays), waitsFor: input.waitsFor }, resourceRef: `next-step:${context.execution.taskId}`, replayed: false }),
+    execute: (input, context) => {
+      const { runId } = context.execution;
+      if ((noted.get(runId) ?? context.executionKey) !== context.executionKey) return Promise.resolve({ status: 'rejected', code: 'already_noted', message: 'The next step of this turn is already noted. Do not note it again: end the turn.' });
+      noted.set(runId, context.executionKey);
+      if (noted.size > 100) noted.delete(noted.keys().next().value!);
+      return Promise.resolve({ status: 'applied', result: { step: input.step, dueOn: chileDateIn(now(), input.inDays), waitsFor: input.waitsFor }, resourceRef: `next-step:${context.execution.taskId}`, replayed: false });
+    },
   };
 }

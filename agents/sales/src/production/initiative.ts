@@ -78,13 +78,16 @@ const WHY: Readonly<Record<Exclude<InitiativeKind, 'prepara'>, string>> = {
   dia: 'Es tu revisión del día de esta conversación. Antes de decidir, vuelve a leer en el catálogo lo que le interesaba: puede haber llegado, agotado o cambiado.',
 };
 
-export function initiativeFrame(kind: Exclude<InitiativeKind, 'prepara'>, product: string | null, step: NextStepOutput | null, guide = INITIATIVE_GUIDE): string {
+/** A second message with nothing new is pressure: the same question again, days later. */
+const UNANSWERED = ' Ya le escribiste por tu cuenta después de su último mensaje y no contestó: escríbele solo si hay algo nuevo que contarle, nunca para repetir la pregunta.';
+
+export function initiativeFrame(kind: Exclude<InitiativeKind, 'prepara'>, product: string | null, step: NextStepOutput | null, guide = INITIATIVE_GUIDE, unanswered = false): string {
   const noted = step ? ` Tu próximo paso anotado: «${step.step}».` : '';
-  return `[r4:iniciativa] ${WHY[kind]} Le interesaba ${product ?? SEVERAL_PRODUCTS}.${noted} Decide si le escribes. Vuelve a leer en el catálogo lo que vayas a afirmar. ${guide} Si escribes, es UN solo mensaje corto, sin precios, montos, descuentos ni plazos, y sin tarjetas ni botones. Si no hay nada útil que decir, no respondas: termina el turno con wait y di por qué en reason.`;
+  return `[r4:iniciativa] ${WHY[kind]} Le interesaba ${product ?? SEVERAL_PRODUCTS}.${noted}${unanswered ? UNANSWERED : ''} Decide si le escribes. Vuelve a leer en el catálogo lo que vayas a afirmar. ${guide} Si escribes, es UN solo mensaje corto, sin precios, montos, descuentos ni plazos, y sin tarjetas ni botones. Si no hay nada útil que decir, no respondas: termina el turno con wait y di por qué en reason.`;
 }
 
 export function prepareFrame(product: string | null): string {
-  return `[r4:prepara] El cliente dejó de escribir después de ver ${product ?? 'varios productos'}. No le respondas: en este turno nada le llega. Haz ahora el trabajo que le falta para decidir. Si lo que quería está agotado y no encontraste reemplazo, busca con catalog.discover otras opciones disponibles que sirvan para lo mismo. Si dio su comuna y no calculaste el despacho, calcúlalo. Si quedó una duda suya que no pudiste resolver (una talla, una medida, una compatibilidad), consúltala al equipo en este turno: anotarla no le avisa a nadie. No repitas lecturas que ya hiciste. Al final anota el próximo paso con ${NEXT_STEP_CAPABILITY_ID}, incluyendo lo que encontraste, y termina el turno con wait, sin responder.`;
+  return `[r4:prepara] El cliente dejó de escribir después de ver ${product ?? 'varios productos'}. No le respondas: en este turno nada le llega. Haz ahora el trabajo que le falta para decidir. Si lo que quería está agotado y no encontraste reemplazo, busca con catalog.discover otras opciones disponibles que sirvan para lo mismo. Si dio su comuna y no calculaste el despacho, calcúlalo. Si quedó una duda suya que no pudiste resolver (una talla, una medida, una compatibilidad), consúltala al equipo en este turno: anotarla no le avisa a nadie. No repitas lecturas que ya hiciste. Al final anota una sola vez el próximo paso con ${NEXT_STEP_CAPABILITY_ID}, incluyendo lo que encontraste, y termina el turno con wait, sin responder.`;
 }
 
 /** Model output is untrusted: one short message, no amounts; availability only when this very turn read the catalog. */
@@ -113,7 +116,7 @@ export function planInitiative(rows: readonly InitiativeRow[], config: Initiativ
       sourceRef: ref, noticeKey: ref, purpose: kind === 'prepara' ? 'preparacion' : 'seguimiento', channel: r.channel, conversationKey: r.conversationKey, taskId: r.taskId,
       lastInboundAt: r.lastInboundAt!, deadline, template: null, text: `Turno de iniciativa (${kind}) sin mensaje.`,
       agent: {
-        frame: kind === 'prepara' ? prepareFrame(product) : initiativeFrame(kind, product, step, guide),
+        frame: kind === 'prepara' ? prepareFrame(product) : initiativeFrame(kind, product, step, guide, (r.lastContactAt?.getTime() ?? 0) > last),
         delivery: kind === 'prepara' || config.mode === 'draft' ? 'never' : 'optional',
         accept: (reply) => acceptInitiativeReply(reply, readCatalog),
       },
