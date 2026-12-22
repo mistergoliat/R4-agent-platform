@@ -17,7 +17,7 @@ export const SALES_PRODUCTION_PROFILE_V23: ProductionProfile = Object.freeze({
 export const SALES_QUOTE_LANE_V23_PROFILE_LABEL = 'sales-production@23';
 
 /** Profiles whose product context carries capped units in stock and whose preview hides the uncapped quantity (sales-web@41: owner 2026-12-14). */
-export const SALES_STOCK_COUNT_PROFILES: ReadonlySet<string> = new Set([SALES_QUOTE_LANE_V23_PROFILE_LABEL, 'sales-production@24', 'sales-production@25', 'sales-production@26', 'sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31', 'sales-production@32', 'sales-web@41', 'sales-web@42', 'sales-web@44', 'sales-web@45', 'sales-web@46', 'sales-web@47', 'sales-web@48']);
+export const SALES_STOCK_COUNT_PROFILES: ReadonlySet<string> = new Set([SALES_QUOTE_LANE_V23_PROFILE_LABEL, 'sales-production@24', 'sales-production@25', 'sales-production@26', 'sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31', 'sales-production@32', 'sales-web@41', 'sales-web@42', 'sales-web@44', 'sales-web@45', 'sales-web@46', 'sales-web@47', 'sales-web@48', 'sales-web@49']);
 
 /** What must be true before @23 is activated on the lane: what @22 requires, plus the units-in-stock cases with the real model. */
 export const SALES_PRODUCTION_PROFILE_V23_GATE = Object.freeze([

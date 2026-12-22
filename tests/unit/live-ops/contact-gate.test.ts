@@ -156,11 +156,12 @@ describe('(ADR-077 T4) contact turns: the agent writes, the platform holds and c
       open: (c, frame) => {
         log.push(`open:${c.sourceRef}:${frame}`);
         if (options.opens === false) return Promise.resolve(false);
-        turn = { openedAt: options.now ?? NOON, ended: false, replies: [], superseded: false, humanOwned: false, failure: null };
+        turn = { openedAt: options.now ?? NOON, ended: false, replies: [], closing: null, superseded: false, humanOwned: false, failure: null };
         return Promise.resolve(true);
       },
       state: () => Promise.resolve(turn),
       deliverReply: (stepId, text) => (log.push(`reply:${stepId}:${text}`), Promise.resolve('o-reply')),
+      retry: (c, failure) => (log.push(`retry:${c.sourceRef}:${failure.requestId}`), Promise.resolve()),
       deliverOnFailure: (requestId, text) => (log.push(`failure:${requestId}:${text}`), Promise.resolve('o-failure')),
     };
     const sweep = (mode: 'observe' | 'active', at: Date = options.now ?? NOON, withTurns = true) => new ContactSweep({
@@ -173,7 +174,7 @@ describe('(ADR-077 T4) contact turns: the agent writes, the platform holds and c
     });
     return { decisions, log, sweep, setTurn: (t: Partial<Turn>) => (turn = { ...turn!, ...t }) };
   }
-  const ended = (replies: string[], over: Partial<Turn> = {}): Turn => ({ openedAt: NOON, ended: true, replies: replies.map((text, i) => ({ stepId: `s${i}`, text })), superseded: false, humanOwned: false, failure: null, ...over });
+  const ended = (replies: string[], over: Partial<Turn> = {}): Turn => ({ openedAt: NOON, ended: true, replies: replies.map((text, i) => ({ stepId: `s${i}`, text })), closing: null, superseded: false, humanOwned: false, failure: null, ...over });
 
   it('the gate lets it out: the turn opens with the frame and nothing is decided yet; one accepted reply goes with the platform line, once', async () => {
     const h = harness();
@@ -202,7 +203,7 @@ describe('(ADR-077 T4) contact turns: the agent writes, the platform holds and c
     await none.sweep('active').sweep();
     expect(none.decisions[0]).toMatchObject({ rule: 'reference' });
     // The model failed: its platform hold carries the reference text (sent while no person took it), at once.
-    const failed = harness({ turn: ended([], { failure: { requestId: 'h1' } }) });
+    const failed = harness({ turn: ended([], { failure: { requestId: 'h1', reason: 'model_failure', attempt: 2 } }) });
     await failed.sweep('active').sweep();
     expect(failed.log).toEqual(['failure:h1:Referencia\n[baja]']);
     expect(failed.decisions[0]).toMatchObject({ outcome: 'send', rule: 'reference', outboundId: 'o-failure' });
@@ -256,5 +257,48 @@ describe('(ADR-077 T4) contact turns: the agent writes, the platform holds and c
     expect(off.decisions).toEqual([]);
     await off.sweep('active', new Date(NOON.getTime() + 3.5 * H2)).sweep();
     expect(off.decisions[0]).toMatchObject({ outcome: 'dropped', rule: 'deadline' });
+  });
+
+  it('(ADR-086) optional: an accepted reply goes; silence, a refused reply, a failed run or no answer send nothing and say why', async () => {
+    const c = candidate({ agent: { frame: 'marco', delivery: 'optional', accept } });
+    const cases: [Turn, string, string, string][] = [
+      [ended(['Volvió el stock, ¿lo vemos?']), 'send', 'allowed', 'Volvió el stock, ¿lo vemos?\n[baja]'],
+      [ended([], { closing: 'nada nuevo que decir' }), 'dropped', 'declined', 'nada nuevo que decir'],
+      [ended(['cuesta 9']), 'dropped', 'refused', 'cuesta 9'],
+      [ended([], { failure: { requestId: 'h1', reason: 'model_failure', attempt: 2 } }), 'dropped', 'turn_failed', 'Referencia\n[baja]'],
+      [ended([], { ended: false, openedAt: new Date(NOON.getTime() - CONTACT_TURN_WAIT_MS) }), 'dropped', 'turn_timeout', 'Referencia\n[baja]'],
+    ];
+    for (const [turn, outcome, rule, text] of cases) {
+      const h = harness({ turn, c });
+      await h.sweep('active').sweep();
+      expect(h.decisions).toEqual([expect.objectContaining({ outcome, rule, text, outboundId: outcome === 'send' ? 'o-reply' : null })]);
+      expect(h.log.length).toBe(outcome === 'send' ? 1 : 0);
+    }
+  });
+
+  it('(ADR-086) the first failure of a turn nobody waits for is retried, not decided; a required one keeps its reference text', async () => {
+    const failure = { requestId: 'h1', reason: 'model_failure', attempt: 1 };
+    const h = harness({ turn: ended([], { failure }), c: candidate({ agent: { frame: 'marco', delivery: 'optional', accept } }) });
+    await h.sweep('active').sweep();
+    expect(h.log).toEqual(['retry:sales.interest-followup:t1:h1']);
+    expect(h.decisions).toEqual([]);
+    const required = harness({ turn: ended([], { failure }) });
+    await required.sweep('active').sweep();
+    expect(required.log).toEqual(['failure:h1:Referencia\n[baja]']);
+  });
+
+  it('(ADR-086) never: it works outside hours and frequency, nothing goes; a withheld candidate opens no turn', async () => {
+    const c = candidate({ agent: { frame: 'marco', delivery: 'never', accept } });
+    const night = harness({ c: { ...c, deadline: new Date('2026-11-30T00:00:00.000Z') }, now: new Date('2026-11-29T06:00:00.000Z'), sent: [NOON] });
+    await night.sweep('active').sweep();
+    expect(night.log).toEqual(['open:sales.interest-followup:t1:marco']);
+    const done = harness({ c, turn: ended(['Hola']) });
+    await done.sweep('active').sweep();
+    expect(done.log).toEqual([]);
+    expect(done.decisions).toEqual([expect.objectContaining({ outcome: 'dropped', rule: 'held', outboundId: null })]);
+    const control = harness({ c: candidate({ withheld: 'control' }) });
+    await control.sweep('active').sweep();
+    expect(control.log).toEqual([]);
+    expect(control.decisions).toEqual([expect.objectContaining({ outcome: 'dropped', rule: 'control' })]);
   });
 });

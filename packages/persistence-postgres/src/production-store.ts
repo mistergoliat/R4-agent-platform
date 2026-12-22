@@ -543,8 +543,14 @@ export class PostgresProductionStore implements ProductionStore {
                           from agent_run_steps s
                          where s.task_id = i.task_id and s.decision_type = 'respond' and s.outcome = 'recorded'
                            and exists (select 1 from context_snapshot_items hs where hs.snapshot_id = s.context_snapshot_id and hs.item_id = 'memory:' || i.memory_entry_id::text)), '[]'::jsonb) as replies,
+              (select s.decision->>'reason' from agent_run_steps s
+                where s.task_id = i.task_id and s.decision_type = 'wait' and s.created_at >= i.received_at and s.decision->>'reason' is not null
+                order by s.created_at desc, s.step_id desc limit 1) as closing,
               exists (select 1 from task_inputs j where j.task_id = i.task_id and (j.received_at, j.input_id) > (i.received_at, i.input_id)) as superseded,
-              (select h.request_id from human_requests h
+              (select jsonb_build_object('requestId', h.request_id, 'reason', h.payload->>'reason',
+                                         'attempt', (select count(*)::int from human_requests a where a.task_id = i.task_id and a.kind = 'handoff' and a.payload->>'initiatedBy' = 'platform'
+                                                        and a.payload->>'reason' = any($3::text[]) and a.created_at >= i.received_at))
+                 from human_requests h
                 where h.task_id = i.task_id and h.kind = 'handoff' and h.status = 'requested' and h.payload->>'initiatedBy' = 'platform'
                   and h.payload->>'reason' = any($3::text[]) and h.created_at >= i.received_at
                 order by h.created_at desc limit 1) as failure,
@@ -557,8 +563,8 @@ export class PostgresProductionStore implements ProductionStore {
     )).rows[0];
     if (!row) return null;
     return {
-      openedAt: new Date(iso(row.received_at)), ended: row.ended === true, replies: row.replies as { stepId: string; text: string }[], superseded: row.superseded === true,
-      humanOwned: row.human_owned === true, failure: row.failure ? { requestId: row.failure as string } : null,
+      openedAt: new Date(iso(row.received_at)), ended: row.ended === true, replies: row.replies as { stepId: string; text: string }[], closing: (row.closing as string | null) ?? null, superseded: row.superseded === true,
+      humanOwned: row.human_owned === true, failure: (row.failure as ContactTurnState['failure']) ?? null,
     };
   }
 

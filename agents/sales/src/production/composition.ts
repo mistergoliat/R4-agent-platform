@@ -1,4 +1,8 @@
+import { NEXT_STEP_CAPABILITY_ID, nextStepCapability } from '../capabilities/next-step.js';
 import { NOTICE_ADDRESS_CAPABILITY_ID, noticeAddressCapability } from '../capabilities/notice-address.js';
+import { loadInitiative, SALES_WEB_CONTACT_RULES, salesInitiativeSource } from './initiative.js';
+import { initiativeGuide } from './initiative-learning.js';
+import { artifactReadMode, startInvitationsPublisher, type ArtifactReader } from './invitations.js';
 import { QUOTE_EMAIL_CAPABILITY_ID, quoteEmailCapability } from '../capabilities/quote-email.js';
 import { DESK_DOMAIN, DESK_OPPORTUNITY_CAPABILITY_ID, deskOpportunityCapability, deskOpportunityV2Capability, deskOpportunityV3Capability, type DeskIngestConfig, type TaskObservationReader } from '../capabilities/desk-opportunity.js';
 import type pg from 'pg';
@@ -379,6 +383,8 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
   }
   // (ADR-081 N2) The contact's notice address, accepted only when they wrote it in this conversation.
   if (capabilityAvailability(profile, NOTICE_ADDRESS_CAPABILITY_ID).available) capabilities.registerWrite(noticeAddressCapability({ conversation: options.store, notices: options.replyNotices ?? null }));
+  // (ADR-086) The conversation's next step: a note the initiative source reads.
+  if (capabilityAvailability(profile, NEXT_STEP_CAPABILITY_ID).available) capabilities.registerWrite(nextStepCapability());
   const storeOrders = composeStoreOrders(profile, options, capabilities);
   const incoming = composeIncoming(profile, options, capabilities);
   // (R4-J4-R4) v8: the Customer reads and the identity verification; every other profile leaves Customer UNAVAILABLE.
@@ -601,11 +607,13 @@ export function composeSalesGateway(options: SalesGatewayOptions): { bindings: G
  * (ADR-046) Gateway bindings of the store website chat: the web edge adapters, a web profile and its own task factory
  * (sales-web). A separate process from the WhatsApp gateway (one channel per profile); no lane, no inspector.
  */
-export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch'> & { readonly fetch?: WebFetch }): {
+export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch'> & { readonly fetch?: WebFetch; /** (ADR-086) The signed artifacts: invitations and the initiative guide. */ readonly artifacts?: ArtifactReader }): {
   bindings: GatewayBindings;
   describe: Record<string, string>;
   /** (Daily spend cap) Present only with R4_WEB_DAILY_SPEND_CAP_USD: starts the minute-by-minute report to the edge; returns stop(). */
   startBudget?: (log: (event: string, fields: Record<string, unknown>) => void) => () => void;
+  /** (ADR-086 part 4) Present only with R4_WEB_INVITATIONS: keeps the edge's product invitations up to date; returns stop(). */
+  startInvitations?: (log: (event: string, fields: Record<string, unknown>) => void) => () => void;
 } {
   const config = assertProductionMode(options.production.config);
   const profile = salesWebProfile(config.policyProfile);
@@ -616,6 +624,14 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
   const agent = salesAgentOf(profile);
   const now = options.now ?? (() => new Date());
   const budget = loadWebBudget(options.env);
+  // (ADR-086) Off by default. It needs a profile that reads its turns, and the contact gate active: turning the gate off
+  // (R4_PROD_CONTACT_MODE) is also its emergency off.
+  const initiative = loadInitiative(options.env);
+  if (initiative && !capabilityAvailability(profile, NEXT_STEP_CAPABILITY_ID).available) throw new Error(`refusing the web gateway: R4_WEB_INITIATIVE needs a profile with ${NEXT_STEP_CAPABILITY_ID}, not ${profileLabel(profile)}`);
+  const initiativeOn = initiative !== null && config.contactMode === 'active';
+  const guideMode = artifactReadMode(options.env, 'R4_WEB_INITIATIVE_GUIDE');
+  const invitationsMode = artifactReadMode(options.env, 'R4_WEB_INVITATIONS');
+  if ((guideMode !== 'off' || invitationsMode !== 'off') && !options.artifacts) throw new Error('refusing the web gateway: R4_WEB_INITIATIVE_GUIDE and R4_WEB_INVITATIONS need the artifact registry');
   const fetchOption = options.fetch ? { fetch: options.fetch } : {};
   const notify = budget ? ntfyBudgetNotifier(options.env) : null;
   return {
@@ -623,7 +639,11 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
       startBudget: (log: (event: string, fields: Record<string, unknown>) => void) =>
         startWebBudgetReporter({ pool: options.pool, adapter: new WebOutboundAdapter(web, fetchOption), accountRef: web.accountRef, agentId: agent.agentId, config: budget, log, now, ...(notify ? { notify } : {}) }),
     } : {}),
-    describe: { ...describeWebChannelConfig(web), ...describeWebReplyNoticeConfig(notice), dailySpendCapUsd: budget ? String(budget.capUsd) : 'off', dailySpendCapAlerts: notify ? 'ntfy' : 'off' },
+    ...(invitationsMode !== 'off' ? {
+      startInvitations: (log: (event: string, fields: Record<string, unknown>) => void) =>
+        startInvitationsPublisher({ artifacts: options.artifacts!, mode: invitationsMode, adapter: new WebOutboundAdapter(web, fetchOption), accountRef: web.accountRef, log, now }).stop,
+    } : {}),
+    describe: { ...describeWebChannelConfig(web), invitations: invitationsMode, initiativeGuide: guideMode, ...describeWebReplyNoticeConfig(notice), dailySpendCapUsd: budget ? String(budget.capUsd) : 'off', dailySpendCapAlerts: notify ? 'ntfy' : 'off', initiative: !initiative ? 'off' : initiativeOn ? `${initiative.mode} (${[...initiative.parts].join(',')}; control ${initiative.holdoutPercent} %; ${initiative.dailyTurns} turns/day)` : 'off: R4_PROD_CONTACT_MODE is not active' },
     bindings: {
       production: options.production,
       profile,
@@ -633,6 +653,8 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
       runFailureFallback: { text: SALES_WEB_RUN_FAILURE_FALLBACK_TEXT },
       // (ADR-077 T3) Observed only: how many follow-ups would be due on the website chat. Nothing is sent.
       contactObserved: salesObservedContact(options.pool, profile.channel.id),
+      // (ADR-086) The agent's own turns and what may leave them, with the opt-out words of ADR-055.
+      ...(initiativeOn ? { contact: { rules: SALES_WEB_CONTACT_RULES, optOut: SALES_OPT_OUT, source: salesInitiativeSource(options.pool, profile.channel.id, initiative, options.artifacts ? initiativeGuide(options.artifacts, guideMode) : undefined) } } : {}),
       // (ADR-053 F2) The edge's bridge codes are recorded here; they are redeemed on WhatsApp.
       bridge: {},
       // (ADR-082 D1) A «mal» of the conversation wakes the agent, only for a web profile whose definition reads it.

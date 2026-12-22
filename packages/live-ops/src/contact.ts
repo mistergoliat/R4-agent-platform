@@ -63,8 +63,17 @@ export interface ContactCandidate {
    * it fails, when the turn fails or ends without exactly one reply, or when it takes longer than CONTACT_TURN_WAIT_MS.
    * Observed, or without `ContactTurns`: exactly a candidate without it (`text`).
    */
-  readonly agent?: { readonly frame: string; accept(reply: string): string | null };
+  readonly agent?: { readonly frame: string; readonly delivery?: ContactTurnDelivery; accept(reply: string): string | null };
+  /** (ADR-086) Present: the source keeps this message even when the gate lets it out (e.g. a control group); recorded as `dropped` with this rule. */
+  readonly withheld?: string;
 }
+
+/**
+ * (ADR-086) What may leave a contact turn. `required` (default, ADR-077 T4): one message always goes, the source's text
+ * when the agent's reply cannot. `optional`: only an accepted reply goes; no reply is a valid answer. `never`: the turn
+ * works and nothing goes (so only the contact's permission and a person on the case can stop it).
+ */
+export type ContactTurnDelivery = 'required' | 'optional' | 'never';
 
 /** (ADR-077 T4) The source reference of the input that opens a contact turn: what answers it is held from delivery. */
 export const CONTACT_TURN_INPUT_SOURCE = 'r4:contact-turn';
@@ -78,12 +87,14 @@ export interface ContactTurnState {
   readonly ended: boolean;
   /** The agent's responses to the turn, in order (held: none was delivered). */
   readonly replies: readonly { readonly stepId: string; readonly text: string }[];
+  /** (ADR-086) Why the agent ended its turn, in its own words; null when it gave no reason. */
+  readonly closing: string | null;
   /** The contact wrote after the turn was opened. */
   readonly superseded: boolean;
   /** A handoff is requested or active that is not the platform hold of a failed run of the turn. */
   readonly humanOwned: boolean;
   /** The platform hold a failed run of the turn left, still `requested`; null when none. */
-  readonly failure: { readonly requestId: string } | null;
+  readonly failure: { readonly requestId: string; readonly reason: string; /** Failed runs of this turn so far, this one included. */ readonly attempt: number } | null;
 }
 
 /** (ADR-077 T4) The agent turns the gate opens for candidates with `agent`. */
@@ -94,6 +105,8 @@ export interface ContactTurns {
   state(taskId: string, sourceRef: string): Promise<ContactTurnState | null>;
   /** Delivers the held response as `text` (idempotent per response); its outbound id. */
   deliverReply(stepId: string, text: string): Promise<string>;
+  /** (ADR-086) Releases the hold a failed run of a silent or optional turn left: the turn runs again, and nobody is called for it. */
+  retry(candidate: ContactCandidate, failure: NonNullable<ContactTurnState['failure']>): Promise<void>;
   /** Sends `text` as the notice of the platform hold a failed run left (sent while no person took it); its outbound id. */
   deliverOnFailure(requestId: string, text: string): Promise<string>;
 }
@@ -150,11 +163,12 @@ export function localClock(at: Date, timeZone: string): { readonly weekday: numb
  * the subject) arrive as pauses of the owning services (C3): until then they never apply.
  */
 export function decideContact(
-  facts: { readonly now: Date; readonly optedOut: boolean; readonly humanOwned: boolean; readonly sent: readonly Date[]; readonly lastInboundAt: Date; readonly template: boolean },
+  facts: { readonly now: Date; readonly optedOut: boolean; readonly humanOwned: boolean; readonly sent: readonly Date[]; readonly lastInboundAt: Date; readonly template: boolean; readonly silent?: boolean },
   rules: ContactRules,
 ): GateResult {
   if (facts.optedOut) return { outcome: 'stopped', rule: 'opt_out' };
   if (facts.humanOwned) return { outcome: 'wait', rule: 'human' };
+  if (facts.silent) return { outcome: 'send', rule: 'allowed' };
   const now = facts.now.getTime();
   if (facts.sent.some((t) => now - t.getTime() < rules.minGapMs)) return { outcome: 'wait', rule: 'gap' };
   if (facts.sent.filter((t) => now - t.getTime() < rules.windowMs).length >= rules.maxPerWindow) return { outcome: 'wait', rule: 'monthly_cap' };
@@ -248,11 +262,12 @@ export class ContactSweep {
           sent: await contacts.sentSince(c.channel, c.conversationKey, mode, new Date(now.getTime() - rules.windowMs)),
           lastInboundAt: c.lastInboundAt,
           template: c.template !== null,
+          silent: c.agent?.delivery === 'never',
         }, rules);
         const late = now.getTime() > c.deadline.getTime();
-        const outcome: ContactOutcome = gate.outcome === 'stopped' ? 'stopped' : gate.outcome === 'wait' || late ? 'dropped' : 'send';
+        const outcome: ContactOutcome = gate.outcome === 'stopped' ? 'stopped' : gate.outcome === 'wait' || late || c.withheld ? 'dropped' : 'send';
         if (gate.outcome === 'wait' && !late) continue;
-        const rule = gate.outcome === 'send' && late ? 'deadline' : gate.rule;
+        const rule = gate.outcome !== 'send' ? gate.rule : late ? 'deadline' : (c.withheld ?? gate.rule);
         if (outcome === 'send' && turns) {
           // The agent writes it: the decision is recorded once its turn is resolved (a later sweep).
           if (await turns.open(c, c.agent!.frame, now)) emitTelemetry(logger, 'contact.turn_opened', { channel: c.channel, taskId: c.taskId, purpose: c.purpose, sourceRef: c.sourceRef });
@@ -282,18 +297,26 @@ export class ContactSweep {
    */
   async #resolveTurn(c: ContactCandidate, turn: ContactTurnState, turns: ContactTurns, now: Date, tally: { sent: number; dropped: number }): Promise<void> {
     const { store, contacts, rules, logger } = this.#o;
-    const dropped = turn.superseded ? 'contact_wrote' : turn.humanOwned ? 'human' : now.getTime() > c.deadline.getTime() ? 'deadline' : null;
+    const delivery = c.agent!.delivery ?? 'required';
+    let dropped: string | null = turn.superseded ? 'contact_wrote' : turn.humanOwned ? 'human' : now.getTime() > c.deadline.getTime() ? 'deadline' : null;
     let text = c.text;
     let rule = dropped ?? 'reference';
     let outboundId: string | null = null;
     if (!dropped) {
       if (!turn.ended && !turn.failure && now.getTime() - turn.openedAt.getTime() < CONTACT_TURN_WAIT_MS) return;
+      // (ADR-086) Nobody is waiting for this turn: its first failure is retried instead of handing the case to a person.
+      if (delivery !== 'required' && turn.failure?.attempt === 1) return turns.retry(c, turn.failure);
       const reply = turn.ended && turn.replies.length === 1 ? turn.replies[0]! : null;
       const accepted = reply ? c.agent!.accept(reply.text) : null;
       if (reply && accepted !== null) {
         text = accepted;
         rule = 'allowed';
-        outboundId = await turns.deliverReply(reply.stepId, accepted);
+        if (delivery === 'never') dropped = rule = 'held';
+        else outboundId = await turns.deliverReply(reply.stepId, accepted);
+      } else if (delivery !== 'required') {
+        // (ADR-086) Nothing goes: the record keeps why (the agent's words, or the reply that was not accepted).
+        dropped = rule = turn.failure ? 'turn_failed' : !turn.ended ? 'turn_timeout' : delivery === 'never' ? 'held' : turn.replies.length === 0 ? 'declined' : 'refused';
+        text = (turn.replies.at(-1)?.text || turn.closing || c.text).slice(0, 4096);
       } else if (turn.failure) {
         outboundId = await turns.deliverOnFailure(turn.failure.requestId, text);
       } else {

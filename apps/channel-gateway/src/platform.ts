@@ -209,6 +209,9 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
       state: (taskId, sourceRef) => store.contactTurn(taskId, sourceRef),
       deliverReply: (stepId, text) => store.deliverHeldResponse(stepId, text),
       deliverOnFailure: (requestId, text) => store.deliverOnRunFailure(requestId, text),
+      retry: async (c, failure) => {
+        await temporal.releasePlatformHold(c.taskId, { reason: failure.reason, note: 'a turn of the platform\'s own initiative failed: retried once', actorRef: 'platform:contact-turn', correlationId: `contact:${c.sourceRef}` });
+      },
     };
     const contact = contacts
       ? new ContactSweep({

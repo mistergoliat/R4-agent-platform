@@ -343,14 +343,17 @@ async function webGateway(production: ReturnType<typeof loadProductionConfig>): 
   const logger = createLogger({ service: 'r4-web-gateway', level: config.logLevel });
   startSalesWorkCalendar(process.env, logger);
   const pool = createPool({ connectionString: config.databaseUrl, logger, applicationName: 'r4-web-gateway-bindings', max: 2 });
-  const { bindings, describe, startBudget } = composeSalesWebGateway({ pool, production, env: process.env });
+  const { bindings, describe, startBudget, startInvitations } = composeSalesWebGateway({ pool, production, env: process.env, artifacts: new PostgresArtifacts(pool) });
   logger.info({ event: 'service.composed', profile: profileLabel(bindings.profile), web: describe }, 'web gateway composed');
   // (Daily spend cap) Reports the day's state to the edge every minute; only with R4_WEB_DAILY_SPEND_CAP_USD.
   const stopBudget = startBudget?.((event, fields) => logger.info({ ...fields, event }, event));
+  // (ADR-086 part 4) The product invitations, only with R4_WEB_INVITATIONS.
+  const stopInvitations = startInvitations?.((event, fields) => logger.info({ ...fields, event }, event));
   try {
     await runGatewayProcess(config, bindings, { logger });
   } finally {
     stopBudget?.();
+    stopInvitations?.();
   }
 }
 
