@@ -9,7 +9,7 @@ const ago = (h: number) => new Date(NOW.getTime() - h * H);
 const read = { source: { kind: 'capability', capabilityId: 'catalog.get_product_context' }, outcome: 'succeeded', payload: { facts: { name: 'Rack X' } } };
 const note = (dueOn: string) => ({ source: { kind: 'action', capabilityId: 'sales.next_step.set' }, outcome: 'succeeded', payload: { result: { step: 'mostrar el reemplazo', dueOn, waitsFor: 'stock' } } });
 const row = (over: Partial<Omit<InitiativeRow, 'observations'>> & { observations?: unknown[] } = {}): InitiativeRow => ({
-  now: NOW, taskId: 'T1', channel: 'web', conversationKey: 'a'.repeat(64), lastInboundAt: ago(20), contactLastInboundAt: ago(20), idleWaiting: true, presence: null, personInvolved: false,
+  now: NOW, taskId: 'T1', channel: 'web', conversationKey: 'a'.repeat(64), lastInboundAt: ago(20), contactLastInboundAt: ago(20), idleWaiting: true, presence: null, searched: false, personInvolved: false,
   teamAnsweredAt: null, lastContactAt: null, openTurn: null, decidedRefs: [], observations: [read], ...over,
 } as unknown as InitiativeRow);
 const config = (over: Partial<InitiativeConfig> = {}): InitiativeConfig => ({ mode: 'active', parts: new Set(['prepare', 'return', 'step', 'review']), holdoutPercent: 0, waits: INITIATIVE_WAITS, dailyTurns: 20, ...over });
@@ -24,6 +24,9 @@ describe('initiative: what opens a turn', () => {
     expect(kinds([row({ lastInboundAt: ago(0.5), contactLastInboundAt: ago(0.5) })])).toEqual([]);
     expect(kinds([row()])).toEqual(['dia']);
     expect(planInitiative([row()], config(), 0)[0]!.agent!.delivery).toBe('optional');
+    // «quiero cotizar una barra»: a search is interest, even with no product sheet read; a greeting is not.
+    expect(kinds([row({ observations: [], searched: true })])).toEqual(['dia']);
+    expect(kinds([row({ observations: [] })])).toEqual([]);
   });
 
   it('a noted step owns its date; the visitor coming back comes first', () => {

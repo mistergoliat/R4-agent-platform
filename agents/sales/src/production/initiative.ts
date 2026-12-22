@@ -48,6 +48,8 @@ const kindOf = (ref: string): InitiativeKind | null => (['prepara', 'equipo', 'v
 
 export interface InitiativeRow extends Pick<InterestFollowUpRow, 'now' | 'taskId' | 'channel' | 'conversationKey' | 'lastInboundAt' | 'contactLastInboundAt' | 'idleWaiting' | 'observations'> {
   readonly presence: { readonly state: 'present' | 'away'; readonly at: Date } | null;
+  /** The agent searched products for this contact: interest enough, even when it read no product sheet. */
+  readonly searched: boolean;
   /** A person wrote from the desk, a handoff ever happened, or a consultation is still open. */
   readonly personInvolved: boolean;
   /** The team answered a consultation the agent made in a turn of its own, and nothing has gone out since. */
@@ -82,7 +84,7 @@ export function initiativeFrame(kind: Exclude<InitiativeKind, 'prepara'>, produc
 }
 
 export function prepareFrame(product: string | null): string {
-  return `[r4:prepara] El cliente dejó de escribir después de ver ${product ?? 'varios productos'}. No le respondas: en este turno nada le llega. Adelanta lo que le falta para decidir: si el producto está agotado, busca su reemplazo o su llegada; si dio su comuna, calcula el despacho; si falta un dato que solo el equipo sabe, consúltalo. No repitas lecturas que ya hiciste. Luego anota el próximo paso con ${NEXT_STEP_CAPABILITY_ID} y termina el turno con wait, sin responder.`;
+  return `[r4:prepara] El cliente dejó de escribir después de ver ${product ?? 'varios productos'}. No le respondas: en este turno nada le llega. Adelanta lo que le falta para decidir: si el producto está agotado, busca su reemplazo o su llegada; si dio su comuna, calcula el despacho; si falta un dato que solo el equipo sabe, consúltalo ahora (anotarlo no le avisa a nadie). No repitas lecturas que ya hiciste. Luego anota el próximo paso con ${NEXT_STEP_CAPABILITY_ID} y termina el turno con wait, sin responder.`;
 }
 
 /** Model output is untrusted: one short message, no amounts; availability only when this very turn read the catalog. */
@@ -125,7 +127,7 @@ export function planInitiative(rows: readonly InitiativeRow[], config: Initiativ
     if (!r.idleWaiting || r.personInvolved || (r.contactLastInboundAt?.getTime() ?? last) > last || now >= last + 7 * DAY) continue;
     if (r.observations.some((o) => AFTER_SALES_CAPABILITIES.includes(o.source.capabilityId ?? ''))) continue;
     const signals = deskSignalsOf(r.observations, 'conversacion');
-    const heat = leadTemperature(signals);
+    const heat = leadTemperature(signals) ?? (r.searched ? 'frio' : null);
     if (!heat) continue;
     const today = chileDate(r.now);
     const local = localClock(r.now, SALES_WEB_CONTACT_RULES.timeZone);
@@ -157,7 +159,7 @@ export function salesInitiativeSource(pool: pg.Pool, channel: string, config: In
     async due(limit) {
       const r = await pool.query<{
         now: Date; opened_today: number; task_id: string | null; channel: string; conversation_key: string; last_inbound_at: Date | null; contact_last_inbound_at: Date | null; idle_waiting: boolean;
-        presence: 'present' | 'away' | null; presence_at: Date | null; person_involved: boolean; team_answered_at: Date | null; last_contact_at: Date | null;
+        presence: 'present' | 'away' | null; presence_at: Date | null; searched: boolean; person_involved: boolean; team_answered_at: Date | null; last_contact_at: Date | null;
         open_ref: string | null; opened_at: Date | null; read_catalog: boolean; decided_refs: string[]; observations: { kind: string; capabilityId: string; outcome: string; payload: unknown }[];
       }>(
         // ponytail: reads every open conversation of the week on each sweep (hundreds); add a cursor if the channel grows to thousands.
@@ -174,6 +176,7 @@ export function salesInitiativeSource(pool: pg.Pool, channel: string, config: In
                   and exists (select 1 from task_waits w where w.task_id = t.task_id and w.status = 'waiting' and w.kind = 'WAIT_FOR_INPUT')
                   and not exists (select 1 from outbound_messages o where o.task_id = t.task_id and o.status in ('pending', 'dispatching', 'unknown'))
                   and not exists (select 1 from action_executions e where e.task_id = t.task_id and e.status not in ('succeeded', 'rejected', 'failed'))) as idle_waiting,
+                exists (select 1 from observations o where o.task_id = t.task_id and o.capability_id in ('catalog.search', 'catalog.discover') and o.outcome = 'succeeded') as searched,
                 (exists (select 1 from human_requests h where h.task_id = t.task_id and (h.kind = 'handoff' or h.status = 'requested'))
                   or exists (select 1 from outbound_messages o where o.task_id = t.task_id and o.origin = 'operator')) as person_involved,
                 (select max(h.updated_at) from human_requests h
@@ -195,7 +198,7 @@ export function salesInitiativeSource(pool: pg.Pool, channel: string, config: In
       const first = r.rows[0]!;
       const rows: InitiativeRow[] = r.rows.filter((x) => x.task_id !== null).map((x) => ({
         now: x.now, taskId: x.task_id!, channel: x.channel, conversationKey: x.conversation_key, lastInboundAt: x.last_inbound_at, contactLastInboundAt: x.contact_last_inbound_at, idleWaiting: x.idle_waiting,
-        presence: x.presence && x.presence_at ? { state: x.presence, at: x.presence_at } : null, personInvolved: x.person_involved, teamAnsweredAt: x.team_answered_at, lastContactAt: x.last_contact_at,
+        presence: x.presence && x.presence_at ? { state: x.presence, at: x.presence_at } : null, searched: x.searched, personInvolved: x.person_involved, teamAnsweredAt: x.team_answered_at, lastContactAt: x.last_contact_at,
         openTurn: x.open_ref && x.opened_at ? { ref: x.open_ref, openedAt: x.opened_at, readCatalog: x.read_catalog } : null, decidedRefs: x.decided_refs,
         observations: x.observations.map((o) => ({ source: { kind: o.kind, capabilityId: o.capabilityId }, outcome: o.outcome, payload: o.payload })) as unknown as InitiativeRow['observations'],
       }));
