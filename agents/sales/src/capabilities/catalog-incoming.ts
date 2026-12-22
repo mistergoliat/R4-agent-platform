@@ -234,7 +234,7 @@ export function loadIncomingConfig(env: Readonly<Record<string, string | undefin
 /** The subset of `fetch` the reads use (injected). `redirect: 'manual'`: a 3xx is never followed. */
 export type IncomingFetch = (url: string, init: { method: 'GET'; headers: Record<string, string>; signal: AbortSignal; redirect: 'manual' }) => Promise<{ status: number; text(): Promise<string> }>;
 
-async function readJson(fetcher: IncomingFetch, url: string, headers: Record<string, string>, timeoutMs: number, maxChars: number): Promise<unknown> {
+export async function readJson(fetcher: IncomingFetch, url: string, headers: Record<string, string>, timeoutMs: number, maxChars: number): Promise<unknown> {
   const signal = AbortSignal.timeout(timeoutMs);
   let raw: string;
   try {

@@ -31,6 +31,7 @@ export * from './capabilities/notice-address.js';
 export * from './capabilities/customer-store-orders.js';
 export * from './capabilities/catalog-incoming.js';
 export * from './capabilities/desk-opportunity.js';
+export * from './capabilities/store-stock.js';
 export * from './capabilities/quote-document.js';
 export * from './capabilities/confirmation-grammar.js';
 export * from './capabilities/media-text.js';
