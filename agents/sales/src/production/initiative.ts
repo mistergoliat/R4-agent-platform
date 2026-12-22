@@ -75,7 +75,7 @@ export const INITIATIVE_GUIDE =
 const WHY: Readonly<Record<Exclude<InitiativeKind, 'prepara'>, string>> = {
   equipo: 'El equipo respondió la consulta que hiciste por este cliente.',
   vuelta: 'El cliente volvió a la tienda y está mirando ahora.',
-  dia: 'Es tu revisión del día de esta conversación.',
+  dia: 'Es tu revisión del día de esta conversación. Antes de decidir, vuelve a leer en el catálogo lo que le interesaba: puede haber llegado, agotado o cambiado.',
 };
 
 export function initiativeFrame(kind: Exclude<InitiativeKind, 'prepara'>, product: string | null, step: NextStepOutput | null, guide = INITIATIVE_GUIDE): string {
@@ -84,7 +84,7 @@ export function initiativeFrame(kind: Exclude<InitiativeKind, 'prepara'>, produc
 }
 
 export function prepareFrame(product: string | null): string {
-  return `[r4:prepara] El cliente dejó de escribir después de ver ${product ?? 'varios productos'}. No le respondas: en este turno nada le llega. Adelanta lo que le falta para decidir: si el producto está agotado, busca su reemplazo o su llegada; si dio su comuna, calcula el despacho; si falta un dato que solo el equipo sabe, consúltalo ahora (anotarlo no le avisa a nadie). No repitas lecturas que ya hiciste. Luego anota el próximo paso con ${NEXT_STEP_CAPABILITY_ID} y termina el turno con wait, sin responder.`;
+  return `[r4:prepara] El cliente dejó de escribir después de ver ${product ?? 'varios productos'}. No le respondas: en este turno nada le llega. Haz ahora el trabajo que le falta para decidir. Si lo que quería está agotado y no encontraste reemplazo, busca con catalog.discover otras opciones disponibles que sirvan para lo mismo. Si dio su comuna y no calculaste el despacho, calcúlalo. Si quedó una duda suya que no pudiste resolver (una talla, una medida, una compatibilidad), consúltala al equipo en este turno: anotarla no le avisa a nadie. No repitas lecturas que ya hiciste. Al final anota el próximo paso con ${NEXT_STEP_CAPABILITY_ID}, incluyendo lo que encontraste, y termina el turno con wait, sin responder.`;
 }
 
 /** Model output is untrusted: one short message, no amounts; availability only when this very turn read the catalog. */
