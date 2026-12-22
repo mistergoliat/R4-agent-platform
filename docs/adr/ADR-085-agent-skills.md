@@ -154,8 +154,8 @@ Reparto del primer conjunto, en caracteres:
 - **Firmar** muestra la diferencia de texto por skill contra la vigente y pide escribir el resultado del examen, que
   queda en la nota de la firma. Necesita `artifact.sign`: solo el owner.
 - **Volver a una anterior** está en la misma sección.
-- R4 agrega una sola ruta: crear una versión de un artefacto `skills.*` desde la consola. Listar, leer y firmar ya
-  existen (ADR-058).
+- R4 agrega tres rutas: crear una versión de un artefacto `skills.*`, leer una versión con su texto y contar en cuántas
+  conversaciones se cargó cada skill. Listar, leer la vigente y firmar ya existen (ADR-058).
 - **Fuente de verdad:** el registro de R4. El repositorio guarda la versión con que parte el agente. El texto que se
   edita en la consola no queda en el repositorio público.
 - El lienzo va primero, como en cualquier pantalla nueva.
