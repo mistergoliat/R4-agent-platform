@@ -406,6 +406,13 @@ export class WebOutboundAdapter implements OutboundChannelAdapter {
     return sent !== null && !('error' in sent) && sent.status >= 200 && sent.status < 300;
   }
 
+  /** (ADR-086 part 4) The store's product invitations, for the edge to serve to the product pages. Best effort: never throws. */
+  async publishInvitations(set: { readonly accountRef: string; readonly version: number; readonly items: readonly { readonly productId: number; readonly text: string }[] }, options: { readonly timeoutMs: number }): Promise<boolean> {
+    if (set.accountRef !== this.#config.accountRef) return false;
+    const sent = await this.#post('/r4/v1/invitations', { accountRef: set.accountRef, version: set.version, items: set.items.map((i) => ({ productId: i.productId, text: i.text })) }, options.timeoutMs).catch(() => null);
+    return sent !== null && !('error' in sent) && sent.status >= 200 && sent.status < 300;
+  }
+
   async #post(path: string, payload: Json, timeoutMs: number): Promise<{ status: number; json: unknown } | { error: Omit<SubmissionResult, 'latencyMs'> }> {
     const raw = JSON.stringify(payload);
     const timestamp = String(Date.now());

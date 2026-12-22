@@ -37,11 +37,26 @@ Core gana solo dos cosas genéricas:
 | 1. Próximo paso | Al terminar, el agente anota qué falta y cuándo volver (`sales.next_step.set@1`). A esa fecha se abre un turno | `step` y la versión del agente que tiene la capacidad |
 | 2. Revisión diaria | Una vez al día, las conversaciones abiertas con interés, ordenadas por cercanía a comprar, con un tope de turnos | `review` |
 | 3. Preparación | Cuando la conversación queda en pausa, el agente adelanta trabajo: reemplazo, despacho, consulta al equipo. Nada sale | `prepare` |
-| 4. Invitaciones | Una invitación por producto, escrita de antemano y revisada con reglas fijas. El módulo la muestra; sin ella usa la de siempre | Versión del artefacto `sales-invitations` |
-| 5. Aprendizaje | Un informe compara contactados con el grupo de control y propone cambios a la guía de iniciativa. Una persona los firma | Artefacto `sales-initiative-guide` |
+| 4. Invitaciones | Una invitación por producto, escrita de antemano y revisada con reglas fijas. El módulo la muestra; sin ella usa la de siempre | `R4_WEB_INVITATIONS` |
+| 5. Aprendizaje | Un informe compara contactados con el grupo de control y propone cambios a la guía de iniciativa. Una persona los firma | `R4_WEB_INITIATIVE_GUIDE` |
 
 Además, `return` abre un turno cuando el visitante vuelve a la tienda, y una respuesta del equipo a una consulta hecha
 durante la preparación también lo abre.
+
+Las invitaciones (`sales-invitations`) y la guía (`sales-initiative-guide`) son Artefactos versionados (ADR-058). Sus
+interruptores aceptan `off` (por defecto), `signed` (la última versión firmada) y `latest` (la más nueva, aunque no esté
+firmada: solo para un ambiente de prueba). El gateway web entrega las invitaciones al borde del chat por
+`POST /r4/v1/invitations`, firmado igual que el aviso de presupuesto: cuando cambian y una vez por hora.
+
+El comando `npm run initiative` tiene tres usos, y ninguno activa nada:
+
+- `invitations`: escribe las invitaciones que faltan, desde los nombres del grafo de productos firmado.
+- `report`: contactados, grupo de control y los que el agente prefirió no contactar: cuántos respondieron, cotizaron o
+  pidieron la baja. Las compras no están en R4: se cruzan con el módulo de la tienda.
+- `learn`: propone una guía nueva desde esos resultados. Con menos de 30 conversaciones contactadas no propone nada.
+
+**Turno que falla.** El primer fallo de un turno `optional` o `never` se reintenta una vez y no llama a una persona. El
+segundo queda como cualquier corrida fallida.
 
 ## Decisión 3 — Qué no puede hacer
 

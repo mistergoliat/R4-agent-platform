@@ -37,6 +37,8 @@ export * from './profile-web.js';
 export * from './contact.js';
 export * from './interest-follow-up.js';
 export * from './initiative.js';
+export * from './initiative-learning.js';
+export * from './invitations.js';
 export * from './satisfaction.js';
 export * from './profile-meta.js';
 export * from './web-progress.js';

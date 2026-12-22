@@ -90,7 +90,8 @@ export function interestFollowUpFrame(temperature: LeadTemperature, product: str
 export const FOLLOW_UP_MAX_CHARS = 320;
 export type FollowUpMessageProblem = 'empty' | 'too_long' | 'several_messages' | 'price' | 'stock';
 const MONEY = /\$\s?\d|\b\d{1,3}(?:[.\s]\d{3})+\b|\b\d{4,}\b|\b\d+\s?(?:mil|lucas|pesos|clp)\b|%|\bdescuento|\boferta|\bgratis\b/i;
-const STOCK = /\ben stock\b|\bquedan?\b|\bunidades\b|\bdisponible[s]?\b|\bagotad/i;
+// «te queda» is about a size that fits, not about units left.
+const STOCK = /\ben stock\b|(?<!\bte )\bquedan?\b|\bunidades\b|\bdisponible[s]?\b|\bagotad/i;
 
 /**
  * (ADR-077 Decision 3, «la salida del modelo no es confiable») Why a follow-up the agent wrote must not go out as it

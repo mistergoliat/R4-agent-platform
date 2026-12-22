@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ModelRequest } from '@r4/model-gateway';
+import { initiativeResults, initiativeTotals } from '../../agents/sales/src/production/initiative-learning.js';
 import { LiveOpsTestbed, say, waitInput } from '../support/live-ops.js';
 import { freezeTemporalClock } from '../support/temporal.js';
 
@@ -61,9 +62,14 @@ describe('ADR-086: the agent takes the initiative', () => {
     expect(await sweepAt(b, 18.52)).toMatchObject({ sent: 1, failed: 0 });
     await b.deliver();
     expect(b.provider.sends.slice(sends).map((s) => s.text)).toEqual(['Hola de nuevo. ¿Te ayudo a comparar el Rack Uno con otro?']);
+    // Part 5: what came of it. The silent preparation is no contact; a later message counts as an answer.
+    const channel = (await b.rows<{ channel: string }>('select channel from channel_conversation_bindings'))[0]!.channel;
+    expect(initiativeTotals(await initiativeResults(b.pool, channel, 14))).toEqual({ contactado: { conversations: 1, replied: 0, quoted: 0, optedOut: 0 } });
     // The frequency rule: nothing the next day, not even a model call.
     await sweepAt(b, 43);
     expect(await turns(b)).toEqual(['prepara', 'vuelta']);
+    await b.pool.query('update channel_conversation_bindings set last_inbound_at = $1', [at(43.1)]);
+    expect(initiativeTotals(await initiativeResults(b.pool, channel, 14)).contactado).toMatchObject({ replied: 1 });
   });
 
   it('silence is a valid answer: nothing goes out and the reason stays', async () => {

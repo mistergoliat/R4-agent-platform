@@ -73,7 +73,8 @@ describe('check of a message the agent wrote', () => {
     expect(followUpMessageProblem('a'.repeat(FOLLOW_UP_MAX_CHARS + 1))).toBe('too_long');
     expect(followUpMessageProblem('Hola, ¿cómo estás?\n\n¿Seguiste viendo el rack?')).toBe('several_messages');
     for (const priced of ['El rack está a $399.990.', 'Sale 399.990 con despacho.', 'Te lo dejo en 400 mil.', 'Hoy tiene 10% de descuento.', 'Está en oferta esta semana.', 'El despacho es gratis.']) expect(followUpMessageProblem(priced)).toBe('price');
-    for (const stocked of ['Todavía quedan pocas.', 'Lo tenemos en stock.', 'Hay 3 unidades.', 'Sigue disponible.']) expect(followUpMessageProblem(stocked)).toBe('stock');
+    expect(followUpMessageProblem('¿Viste qué talla te queda?')).toBeNull();
+    for (const stocked of ['Todavía quedan pocas.', 'Queda uno.', 'Lo tenemos en stock.', 'Hay 3 unidades.', 'Sigue disponible.']) expect(followUpMessageProblem(stocked)).toBe('stock');
   });
 });
 
