@@ -80,11 +80,12 @@ describe('sales-web@51: sales-web@49 that knows what the physical store has', ()
     expect([...SALES_STORE_STOCK_PROFILES]).toEqual(['sales-web@51']);
   });
 
-  it('composes the capabilities of @49 with catalog.get_product_context@4, and the same context sources', () => {
-    expect(ids('sales-web@51')).toEqual(ids('sales-web@49').map((id) => (id === 'catalog.get_product_context@3' ? 'catalog.get_product_context@4' : id)).sort());
-    expect(ids('sales-web@49')).toContain('catalog.get_product_context@3');
+  it('composes the capabilities of @49 with catalog.get_product_context@4 and catalog.incoming@2, and the same context sources', () => {
+    const next: Record<string, string> = { 'catalog.get_product_context@3': 'catalog.get_product_context@4', 'catalog.incoming@1': 'catalog.incoming@2' };
+    expect(ids('sales-web@51')).toEqual(ids('sales-web@49').map((id) => next[id] ?? id).sort());
+    expect(ids('sales-web@49')).toEqual(expect.arrayContaining(Object.keys(next)));
     expect(sources('sales-web@51')).toEqual(sources('sales-web@49'));
-    for (const id of ['catalog.get_product_context', 'catalog.get_products_context']) {
+    for (const id of ['catalog.get_product_context', 'catalog.get_products_context', 'catalog.incoming']) {
       expect(definitions('sales-web@51').find((c) => c.capabilityId === id)!.description).toContain('storeStock');
       expect(definitions('sales-web@49').find((c) => c.capabilityId === id)!.description).not.toContain('storeStock');
     }

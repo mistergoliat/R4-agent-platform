@@ -50,7 +50,9 @@ export const STORE_LEVELS = ['available', 'few', 'none'] as const;
 export type StoreLevel = (typeof STORE_LEVELS)[number];
 /** The store's levels by SKU (upper case), or null when there is no recent answer (capabilities/store-stock.ts). */
 export type StoreStockRead = () => Promise<ReadonlyMap<string, StoreLevel> | null>;
-const storeStockView = z.enum([...STORE_LEVELS, 'unknown']);
+export const storeStockView = z.enum([...STORE_LEVELS, 'unknown']);
+/** The level of a SKU: whatever the store's list does not say is unknown. */
+export const storeLevelOf = (levels: ReadonlyMap<string, StoreLevel> | null, sku: string | null) => (sku === null ? undefined : levels?.get(sku.trim().toUpperCase())) ?? ('unknown' as const);
 export const STORE_STOCK_NOTE = ' storeStock (on the product, or on each variant option when it has variants) is what the physical store has, from its stock this morning: available, few (one or two left, they may be gone), none, or unknown (it cannot be told; never the same as none). It is separate from sellability and unitsInStock, which are the online store\'s: something sold out online may be at the store.';
 
 /**
@@ -292,10 +294,9 @@ export async function withPromotionQuotability(view: ProductContextView, catalog
 /** (ADR-087) The store's level on a product read: per variant when it has variants, on the product otherwise. */
 export function withStoreStock(view: ProductContextView, levels: ReadonlyMap<string, StoreLevel> | null): ProductContextView {
   if (view.status !== 'found') return view;
-  const levelOf = (sku: string | null) => (sku === null ? undefined : levels?.get(sku.trim().toUpperCase())) ?? ('unknown' as const);
   return view.facts.variantOptions.length > 0
-    ? { ...view, facts: { ...view.facts, variantOptions: view.facts.variantOptions.map((o) => ({ ...o, storeStock: levelOf(o.sku) })) } }
-    : { ...view, derived: { ...view.derived, storeStock: levelOf(view.facts.sku) } };
+    ? { ...view, facts: { ...view.facts, variantOptions: view.facts.variantOptions.map((o) => ({ ...o, storeStock: storeLevelOf(levels, o.sku) })) } }
+    : { ...view, derived: { ...view.derived, storeStock: storeLevelOf(levels, view.facts.sku) } };
 }
 
 export interface CatalogPromotionAnnotation {

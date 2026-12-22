@@ -57,6 +57,10 @@ El nivel lo calcula la mesa. La cantidad no sale de ahí, así que el agente no 
 `catalog.get_products_context` lo trae igual. No hay una capacidad nueva: el agente ya lee el producto cuando le preguntan
 por él, y así no gasta otra llamada al modelo.
 
+`catalog.incoming@2` (cuándo llega algo agotado, ADR-066) también lo trae. En la primera prueba, a «¿cuándo les llega?» el
+agente respondió una de dos veces solo con la fecha, sin decir que el producto estaba en la tienda: no había leído el
+producto.
+
 El campo solo existe en los perfiles que lo declaran. El primero es sales-web@51 (= @49 más esto).
 
 ## Decisión 5 — Qué dice el agente
@@ -68,6 +72,8 @@ El campo solo existe en los perfiles que lo declaran. El primero es sales-web@51
 - Agotado en línea y presente en la tienda: lo dice primero, antes de hablar de llegadas o reemplazos.
 
 Nunca dice cuántas unidades hay, nunca promete guardar una y nunca afirma que el precio en la tienda es el de la web.
+
+A «¿puedo ir a comprar directo?» responde que sí: la tienda le vende a cualquiera que llegue.
 
 La regla va en un bloque propio de las instrucciones, para poder pasarla a una skill (ADR-085) sin reescribirla.
 

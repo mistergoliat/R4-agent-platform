@@ -258,12 +258,14 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
   if (capabilityAvailability(profile, CAPABILITY_IDS.workspaceUpdate).available && !autonomousQuotes) {
     capabilities.registerWrite(workspaceCapability({ store: sales, catalog, clock }));
   }
+  // (ADR-087) One copy of the store's levels for the product reads and the arrivals read.
+  const storeStock = storeStockOf(profile, options);
   if (catalogReal) {
     // READ capabilities offered to the model; they execute through the CapabilityInvoker only.
     // (F1-COMMERCIAL-POLICY-v3) Under an F1 policy, a discounted product says whether its promotional price can be quoted.
     const commercial = salesCommercialEligibility(profile, options.promotionalQuotes === true);
     const signedGraph = nextVersion ? graphReader(options.storeGraph!) : null;
-    const productReads = { variantAvailability: SALES_VARIANT_AVAILABILITY_PROFILES.has(profileLabel(profile)) || isSalesWebProfile(profile) || isSalesMetaProfile(profile), stockCount: SALES_STOCK_COUNT_PROFILES.has(profileLabel(profile)), promotions: commercial ? { eligibility: commercial, now: () => clock.now() } : null, ...(signedGraph ? { upgrades: (key: string) => signedUpgradeOf(signedGraph(), key) } : {}), ...storeStockOf(profile, options) };
+    const productReads = { variantAvailability: SALES_VARIANT_AVAILABILITY_PROFILES.has(profileLabel(profile)) || isSalesWebProfile(profile) || isSalesMetaProfile(profile), stockCount: SALES_STOCK_COUNT_PROFILES.has(profileLabel(profile)), promotions: commercial ? { eligibility: commercial, now: () => clock.now() } : null, ...(signedGraph ? { upgrades: (key: string) => signedUpgradeOf(signedGraph(), key) } : {}), ...storeStock };
     const [catalogSearch, productContext] = catalogCapabilities(catalog, productReads);
     capabilities.register(progress(catalogSearch));
     capabilities.register(progress(productContext));
@@ -387,7 +389,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
   // (ADR-086) The conversation's next step: a note the initiative source reads.
   if (capabilityAvailability(profile, NEXT_STEP_CAPABILITY_ID).available) capabilities.registerWrite(nextStepCapability());
   const storeOrders = composeStoreOrders(profile, options, capabilities);
-  const incoming = composeIncoming(profile, options, capabilities);
+  const incoming = composeIncoming(profile, options, capabilities, storeStock);
   // (R4-J4-R4) v8: the Customer reads and the identity verification; every other profile leaves Customer UNAVAILABLE.
   const customerIdentity = isCustomerIdentityProfile(profile);
   if (customerIdentity) composeCustomerIdentity(profile, options, capabilities);
@@ -459,10 +461,10 @@ function storeStockOf(profile: ProductionProfile, options: Pick<SalesProductionW
  * (ADR-066) catalog.incoming@1, only where the profile grants it, and never without Master configured (fails closed).
  * True when composed (its domain is then bound REAL).
  */
-export function composeIncoming(profile: ProductionProfile, options: Pick<SalesProductionWorkerOptions, 'incoming' | 'logger'>, capabilities: CapabilityRegistry): boolean {
+export function composeIncoming(profile: ProductionProfile, options: Pick<SalesProductionWorkerOptions, 'incoming' | 'logger'>, capabilities: CapabilityRegistry, store: { storeStock?: StoreStockRead } = {}): boolean {
   if (!capabilityAvailability(profile, INCOMING_CAPABILITY_ID).available) return false;
   if (!options.incoming) throw new Error(`refusing production composition: ${profileLabel(profile)} reads incoming imports but Master is not configured (R4_MASTER_BASE_URL, R4_MASTER_API_TOKEN)`);
-  capabilities.register(incomingCapability({ sources: options.incoming, onOutcome: (event) => options.logger.info({ event: 'sales.incoming', ...event }, 'incoming imports read') }));
+  capabilities.register(incomingCapability({ sources: options.incoming, ...store, onOutcome: (event) => options.logger.info({ event: 'sales.incoming', ...event }, 'incoming imports read') }));
   return true;
 }
 
