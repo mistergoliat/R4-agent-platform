@@ -143,6 +143,9 @@ Ya se aplicó, sin cambiar código: los workers y la entrega revisan cada 0,25 s
     una llamada normal con las observaciones.
 - **El texto no puede adelantarse al resultado (invariante 5).**
   - Solo las capabilities que la definición declara en `replyOnSuccess` lo admiten, además del traspaso y la consulta.
+    En una secuencia manda la última acción, sin contar los registros de `afterReply` que la cierran: el modelo a veces
+    deja su registro al final en vez de en `then`. El texto sigue saliendo solo si todas resultaron. (Agregado el
+    2026-12-22: ese rechazo, repetido dos veces, dejaba al cliente con un error justo al aceptar su cotización.)
   - La regla para declararlas: el resultado se resume en «sí, se hizo» y la respuesta no necesita ningún dato que solo
     trae el resultado. Ejemplos: «te la envié a tu correo», «te paso con una persona».
   - La respuesta de una cotización recién creada necesita el número y los totales que trae el resultado, así que

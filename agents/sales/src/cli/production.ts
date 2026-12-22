@@ -3,6 +3,8 @@ import { runGatewayProcess, loadGatewayConfig } from '@r4/channel-gateway';
 import { stableJson } from '@r4/evaluation';
 import { gitState, secretsFromEnv, writeArtifacts } from '@r4/evaluator';
 import { createLogger } from '@r4/observability';
+import { LOAD_SKILL_CAPABILITY_ID, skillSetKind } from '@r4/contracts';
+import { cachedSkillSets, type SkillSetReader } from '@r4/context-compiler';
 import { PostgresArtifactFacts, PostgresArtifacts, PostgresKnowledge, PostgresObservationStore, PostgresProductionStore, PostgresReplyNotices, createPool } from '@r4/persistence-postgres';
 import {
   assertProductionComposition,
@@ -32,6 +34,7 @@ import { isSalesMetaProfile } from '../production/profile-meta.js';
 import { checkMetaConnection, loadMetaChannelConfig, META_CONNECTION_PARAMETERS } from '@r4-adapters/meta';
 import { STORE_GRAPH_KIND, SignedStoreGraph, type SignedRead } from '../production/store-graph.js';
 import { startSalesWorkCalendar } from '../production/work-calendar.js';
+import { artifactReadMode, readArtifact } from '../production/invitations.js';
 import { ProductFactsSource, type ProductFactsRead } from '../production/product-facts.js';
 import { QUOTE_RECOVERY_SOURCE_ID, STORE_KNOWLEDGE_SOURCE_ID } from '../ids.js';
 import type { StoreKnowledgeRead } from '../workspace/store-knowledge-source.js';
@@ -411,6 +414,14 @@ function storeKnowledgeRead(pool: ReturnType<typeof createPool>): StoreKnowledge
   return () => knowledge.signed();
 }
 
+/** (ADR-085) Which skill set a profile with skills.load reads: R4_SALES_SKILLS = off (its definition's own text), signed, or latest (the newest version, signed or not: QA only). */
+function skillSetsOf(production: ReturnType<typeof loadProductionConfig>, pool: ReturnType<typeof createPool>, logger: ReturnType<typeof createLogger>): { skillSets?: SkillSetReader } {
+  const mode = artifactReadMode(process.env, 'R4_SALES_SKILLS');
+  if (mode === 'off' || !capabilityAvailability(workerProfile(production), LOAD_SKILL_CAPABILITY_ID).available) return {};
+  const artifacts = new PostgresArtifacts(pool);
+  return { skillSets: cachedSkillSets((name) => readArtifact(artifacts, skillSetKind(name), mode), logger) };
+}
+
 async function worker(production: ReturnType<typeof loadProductionConfig>): Promise<void> {
   const model = configuredModelProvider(process.env);
   if (!model) throw new Error('refusing: no model provider configured (R4_MODEL_*)');
@@ -431,10 +442,10 @@ async function worker(production: ReturnType<typeof loadProductionConfig>): Prom
   const storeGraph = isSalesWebProfile(workerProfile(production)) || readsStoreGraph(workerProfile(production)) ? (await SignedStoreGraph.load(signedStoreGraphRead(pool), logger))?.start() ?? null : null;
   // (ADR-058 G5b) Facts answered in R4 for products: part of each product sheet Pesín reads (WhatsApp and web).
   const productFacts = catalog ? (await ProductFactsSource.load(productFactsRead(pool), logger)).start() : null;
-  const composed = composeSalesProductionWorker({ pool, store: new PostgresProductionStore(pool), production, modelProvider: model.provider, logger, ...(storeGraph ? { storeGraph } : {}), ...(productFacts ? { productFacts } : {}), storeKnowledge: storeKnowledgeRead(pool), ...replyNoticesOf(pool), ...webProgressOf(production, pool), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production, logger), ...deskOf(production), ...storeOrdersOf(production), ...incomingOf(production, (event) => logger.info({ event: 'sales.incoming.load', ...event }, 'incoming source loaded')), taskObservations: new PostgresObservationStore(pool), quoteRecovery: loadQuoteRecovery(process.env) , catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env) });
+  const composed = composeSalesProductionWorker({ pool, store: new PostgresProductionStore(pool), production, modelProvider: model.provider, logger, ...(storeGraph ? { storeGraph } : {}), ...(productFacts ? { productFacts } : {}), storeKnowledge: storeKnowledgeRead(pool), ...skillSetsOf(production, pool, logger), ...replyNoticesOf(pool), ...webProgressOf(production, pool), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production, logger), ...deskOf(production), ...storeOrdersOf(production), ...incomingOf(production, (event) => logger.info({ event: 'sales.incoming.load', ...event }, 'incoming source loaded')), taskObservations: new PostgresObservationStore(pool), quoteRecovery: loadQuoteRecovery(process.env) , catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env) });
   await assertSalesProductionPrerequisites(workerProfile(production), pool);
   // (M3) What the operator needs to see from the logs: whether the quote-recovery source was composed, and the promotional-quotes switch.
-  const features = { quoteRecovery: composed.bindings.contextSources?.some((s) => s.id === QUOTE_RECOVERY_SOURCE_ID) === true, storeKnowledge: composed.bindings.contextSources?.some((s) => s.id === STORE_KNOWLEDGE_SOURCE_ID) === true, promotionalQuotes: loadPromotionalQuotes(process.env), replyNotice: replyNoticesOf(pool).replyNotices !== undefined };
+  const features = { quoteRecovery: composed.bindings.contextSources?.some((s) => s.id === QUOTE_RECOVERY_SOURCE_ID) === true, storeKnowledge: composed.bindings.contextSources?.some((s) => s.id === STORE_KNOWLEDGE_SOURCE_ID) === true, promotionalQuotes: loadPromotionalQuotes(process.env), replyNotice: replyNoticesOf(pool).replyNotices !== undefined, skills: composed.bindings.skills ? process.env.R4_SALES_SKILLS : 'off' };
   logger.info({ event: 'service.composed', profile: composed.report.profile, profileFingerprint: composed.report.profileFingerprint, features }, 'production worker composed');
   await runWorkerProcess(config, composed.bindings, { logger });
 }

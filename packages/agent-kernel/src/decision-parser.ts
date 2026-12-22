@@ -140,8 +140,11 @@ function writeError(element: ActionElement, context: DecisionValidationContext, 
  * (ADR-079 D3) A sequence: every element a proposable write; a `$from`
  * argument names an EARLIER element and an output field that element's
  * capability declares referenceable; a reply only if the last element admits
- * one. Whether a resolved value fits is checked when the platform reaches
- * the element (before it executes).
+ * one, not counting the after-reply records that close the sequence: the
+ * agent often lists its record last instead of in `then`, the reply tells
+ * nothing of it and still goes out only if every action succeeded. Whether a
+ * resolved value fits is checked when the platform reaches the element
+ * (before it executes).
  */
 function sequenceError(decision: ProposeActionSequenceDecision, context: DecisionValidationContext): DecisionError | null {
   for (const [index, element] of decision.actions.entries()) {
@@ -159,12 +162,14 @@ function sequenceError(decision: ProposeActionSequenceDecision, context: Decisio
       }
     }
   }
-  return replyError(decision, decision.actions.at(-1)!.capabilityId, context) ?? thenError(decision.then, context);
+  const records = context.replyFirst?.afterReply ?? [];
+  const told = decision.actions.findLast((a) => !records.includes(a.capabilityId)) ?? decision.actions.at(-1)!;
+  return replyError(decision, told.capabilityId, context) ?? thenError(decision.then, context);
 }
 
 /**
  * (ADR-079 D4) A proposal's `replyOnSuccess` only for a capability the
- * definition declares as admitting it (for a sequence: its last action), and
+ * definition declares as admitting it (for a sequence: see sequenceError), and
  * a proposal's `then` only together with such a reply.
  */
 function replyError(decision: { readonly replyOnSuccess?: string | undefined; readonly then?: readonly ActionElement[] | undefined }, capabilityId: string, context: DecisionValidationContext): DecisionError | null {

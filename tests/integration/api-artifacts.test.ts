@@ -132,6 +132,49 @@ describe('ADR-058 artifact writes', () => {
   });
 });
 
+describe('ADR-085 skill sets', () => {
+  const KIND = 'skills.demo-web';
+  const set = (text: string) => ({ schemaVersion: 1, skills: [{ id: 'identidad', title: 'Identidad', load: 'always', text }] });
+
+  it('a correction is a new unsigned version, built on the signed one the person was editing', async () => {
+    const path = `/v1/artifacts/${KIND}/versions`;
+    const denied = await post(path, { content: set('uno'), baseVersion: null, note: 'primera' }, ['artifact.sign']);
+    expect([denied.statusCode, code(denied)]).toEqual([422, 'human_scope_denied']);
+    const first = await post(path, { content: set('uno'), baseVersion: null, note: 'primera' }, ['artifact.curate']);
+    expect(first.statusCode, first.body).toBe(201);
+    expect(first.json()).toMatchObject({ created: true, version: { version: 1, createdBy: 'oidc:owner', note: 'primera' } });
+    // Nothing is in force until the owner signs.
+    expect((await get(`/v1/artifacts/${KIND}/current`)).json()).toEqual({ artifact: null });
+    expect((await post(`/v1/artifacts/${KIND}/sign`, { version: 1, note: 'examen 64/64' }, ['artifact.sign'])).statusCode).toBe(200);
+
+    // Two people edit version 1: the second one to be signed would undo the first, so it is refused.
+    for (const text of ['dos', 'tres']) expect((await post(path, { content: set(text), baseVersion: 1, note: text }, ['artifact.curate'])).statusCode).toBe(201);
+    expect((await post(`/v1/artifacts/${KIND}/sign`, { version: 2 }, ['artifact.sign'])).statusCode).toBe(200);
+    const stale = await post(`/v1/artifacts/${KIND}/sign`, { version: 3 }, ['artifact.sign']);
+    expect([stale.statusCode, code(stale)]).toEqual([409, 'stale_base']);
+
+    const read = await get(`/v1/artifacts/${KIND}/versions/3`);
+    expect(read.json()).toMatchObject({ version: { version: 3, content: { skills: [{ id: 'identidad', text: 'tres' }] } } });
+    const missing = await get(`/v1/artifacts/${KIND}/versions/9`);
+    expect([missing.statusCode, code(missing)]).toEqual([404, 'artifact_version_not_found']);
+  });
+
+  it.each([
+    ['/v1/artifacts/test.graph/versions', { content: set('x'), baseVersion: null, note: 'otro tipo' }],
+    [`/v1/artifacts/${KIND}/versions`, { content: { schemaVersion: 1, skills: [] }, baseVersion: null, note: 'vacío' }],
+    [`/v1/artifacts/${KIND}/versions`, { content: set('x'), note: 'sin base' }],
+    [`/v1/artifacts/${KIND}/versions`, { content: set('x'), baseVersion: null, note: ' ' }],
+  ])('POST %s is a 400 when it is not a valid skill set', async (url, body) => {
+    const res = await post(url, body, ['artifact.curate']);
+    expect([res.statusCode, code(res)]).toEqual([400, 'validation_failed']);
+  });
+
+  it('the usage of a set nobody uses is zero; both reads need the service token', async () => {
+    expect((await get('/v1/skills/demo-web/usage?days=7')).json()).toMatchObject({ tasks: 0, skills: {} });
+    for (const url of ['/v1/skills/demo-web/usage', `/v1/artifacts/${KIND}/versions/1`]) expect(code(await get(url, {}))).toBe('trusted_human_required');
+  });
+});
+
 describe('ADR-058 D10 facts', () => {
   it('recording needs artifact.curate; the latest answer is the current fact', async () => {
     const body = { subject: 'P1', field: 'Perfiles', value: '50x50', note: 'medido en bodega' };

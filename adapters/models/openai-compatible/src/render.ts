@@ -42,13 +42,21 @@ export const STABLE_CONTEXT_SECTIONS: readonly ContextSection[] = Object.freeze(
 export const STABLE_CONTEXT_PREAMBLE =
   'Platform context for this agent (compiled by the platform, the same on every call of this task): the agent definition and the capabilities it may use. The structured context of this call follows in the next message.';
 
-/** 'cache' layout split in two: the stable sections (system) and the rest of the document (user), in RENDER_SECTION_ORDER. */
+/** (ADR-085) A skill of the agent loaded for this conversation. */
+const isSkill = (item: CompiledContextItem): boolean => item.provenance.recordType === 'skill';
+
+/**
+ * 'cache' layout split in two: the stable sections (system) and the rest of the document (user), in RENDER_SECTION_ORDER.
+ * The skills loaded for this conversation close the system message, after everything every conversation shares: they
+ * never shorten the prefix the provider caches for all of them.
+ */
 function splitStable(context: CompiledContext): { stable: string | null; rest: string } {
   const pick = (names: readonly ContextSection[], render: (item: CompiledContextItem) => Record<string, unknown> = renderItem) => Object.fromEntries(names.flatMap((name) => {
-    const items = context.sections[name] ?? [];
+    const items = (context.sections[name] ?? []).filter((item) => !isSkill(item));
     return items.length > 0 ? [[name, items.map(render)]] : [];
   }));
-  const stableSections = pick(STABLE_CONTEXT_SECTIONS, renderStableItem);
+  const skills = context.sections.agent.filter(isSkill);
+  const stableSections = { ...pick(STABLE_CONTEXT_SECTIONS, renderStableItem), ...(skills.length > 0 ? { skills: skills.map(renderStableItem) } : {}) };
   const stable = Object.keys(stableSections).length > 0 ? JSON.stringify({ schemaVersion: context.schemaVersion, sections: stableSections }) : null;
   const document = {
     schemaVersion: context.schemaVersion,

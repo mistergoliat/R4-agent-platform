@@ -4,6 +4,7 @@ export * from './errors.js';
 export * from './hashing.js';
 export * from './budget.js';
 export * from './agent-definition.js';
+export * from './skills.js';
 export * from './goal.js';
 export * from './task.js';
 export * from './run.js';

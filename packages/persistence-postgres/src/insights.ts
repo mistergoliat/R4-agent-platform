@@ -121,6 +121,26 @@ export class PostgresInsights {
     return { generatedAt: now.toISOString(), since: new Date(now.getTime() - days * 86_400_000).toISOString() };
   }
 
+  /** (ADR-085) Tasks of the window whose agent names this skill set, and in how many of them each on-demand skill was loaded. */
+  async skillUsage(set: string, days: number): Promise<{ readonly generatedAt: string; readonly since: string; readonly tasks: number; readonly skills: Readonly<Record<string, number>> }> {
+    const window = this.#window(days);
+    const prefix = `skill:${set}.`;
+    const r = await query<Row>(
+      this.#pool,
+      `with runs as (
+         select r.run_id, r.task_id from agent_runs r join agent_definitions d on d.agent_id = r.agent_id and d.version = r.agent_version
+          where r.started_at >= $1 and $2 = any(d.skills))
+       select null as item_id, count(distinct task_id)::int as tasks from runs
+       union all
+       select i.item_id, count(distinct runs.task_id)::int
+         from runs join context_snapshots s on s.run_id = runs.run_id join context_snapshot_items i on i.snapshot_id = s.snapshot_id
+        where i.decision = 'included' and starts_with(i.item_id, $3) group by 1`,
+      [window.since, set, prefix],
+    );
+    const skills = Object.fromEntries(r.rows.filter((row) => row.item_id !== null).map((row) => [(row.item_id as string).slice(prefix.length), row.tasks as number]));
+    return { ...window, tasks: (r.rows.find((row) => row.item_id === null)?.tasks as number | undefined) ?? 0, skills };
+  }
+
   /** Per agent version: activity, cost, handoffs, succeeded actions, reply latency and ADR-051 incidents. */
   async versions(days: number): Promise<VersionsView> {
     const { generatedAt, since } = this.#window(days);

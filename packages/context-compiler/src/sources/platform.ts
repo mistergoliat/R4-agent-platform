@@ -1,5 +1,7 @@
-import type { ContextContributionInput, JsonValue, Observation } from '@r4/contracts';
+import { skillInstructions, type ContextContributionInput, type JsonValue, type Observation } from '@r4/contracts';
 import type { ContextSource, ContextSourceRequest } from '../source.js';
+import type { MemoryReader } from './memory.js';
+import { loadedSkills, participantTexts, type SkillSetReader } from './skills.js';
 
 /**
  * Built-in sources over the platform's own durable records. They only map the
@@ -31,19 +33,51 @@ class MappingSource implements ContextSource {
   }
 }
 
-/** AgentDefinition essentials: identity and instructions (AUTHORITATIVE: the registry owns them). */
-export const agentDefinitionSource: ContextSource = new MappingSource(PLATFORM_SOURCE_IDS.agent, ({ execution: { agent, task } }) => [
-  {
-    itemId: `agent:${agent.agentId}.v${agent.version}`,
-    kind: 'agent_definition',
-    authority: 'AUTHORITATIVE',
-    temporality: 'live',
-    content: { agentId: agent.agentId, version: agent.version, displayName: agent.displayName, instructions: agent.instructions },
-    provenance: { recordType: 'agent_definition', recordId: agent.agentId, recordVersion: String(agent.version) },
+/** (ADR-085) What a composition provides so that its agents run with signed skill sets. */
+export interface AgentSkills {
+  readonly sets: SkillSetReader;
+  readonly memory: MemoryReader;
+}
+
+/**
+ * AgentDefinition essentials: identity and instructions (AUTHORITATIVE: the registry owns them).
+ *
+ * (ADR-085) When the definition names a skill set and one is in force, the instructions are the set's always-loaded text
+ * and each on_demand skill this conversation needs follows as its own item (record type `skill`). Without a set in force
+ * the definition's own instructions apply, so an agent is never left without rules.
+ */
+class AgentDefinitionSource implements ContextSource {
+  readonly id = PLATFORM_SOURCE_IDS.agent;
+  readonly #skills: AgentSkills | undefined;
+
+  constructor(skills?: AgentSkills) {
+    this.#skills = skills;
+  }
+
+  async load({ execution: { agent, task, observations }, now }: ContextSourceRequest): Promise<readonly ContextContributionInput[]> {
     // Definitions are immutable per version; the task pinned this one when it was created.
-    createdAt: task.createdAt,
-  },
-]);
+    const common = { kind: 'agent_definition', authority: 'AUTHORITATIVE', temporality: 'live', createdAt: task.createdAt } as const;
+    const [name] = agent.skills;
+    const inForce = name !== undefined && this.#skills ? await this.#skills.sets.current(name, now) : null;
+    const definition: ContextContributionInput = {
+      ...common,
+      itemId: `agent:${agent.agentId}.v${agent.version}`,
+      content: { agentId: agent.agentId, version: agent.version, displayName: agent.displayName, instructions: inForce ? skillInstructions(inForce.set) : agent.instructions },
+      provenance: { recordType: 'agent_definition', recordId: agent.agentId, recordVersion: inForce ? `${agent.version}+skills.v${inForce.version}` : String(agent.version) },
+    };
+    if (!inForce) return [definition];
+    const texts = inForce.set.skills.some((s) => s.load === 'on_demand') ? participantTexts(await this.#skills!.memory.listForTask(task.taskId)) : [];
+    return [
+      definition,
+      ...loadedSkills(inForce.set, { texts, observations }).map((skill): ContextContributionInput => ({
+        ...common,
+        itemId: `skill:${name}.${skill.id}`,
+        content: { skill: skill.id, instructions: skill.text },
+        provenance: { recordType: 'skill', recordId: `${name}.${skill.id}`, recordVersion: `v${inForce.version}` },
+      })),
+    ];
+  }
+}
 
 /** The task as requested (AUTHORITATIVE: the Task Runtime owns it). */
 export const taskSource: ContextSource = new MappingSource(PLATFORM_SOURCE_IDS.task, ({ execution: { task } }) => [
@@ -380,7 +414,7 @@ function latestOf(observations: readonly Observation[]): Observation | undefined
   return latest;
 }
 
-/** Every built-in platform source, in registration order. */
-export function platformContextSources(): ContextSource[] {
-  return [agentDefinitionSource, taskSource, runSource, goalSource, capabilitySource, observationSource, interactionSource];
+/** Every built-in platform source, in registration order. `skills`: only a composition whose agents name a skill set (ADR-085). */
+export function platformContextSources(skills?: AgentSkills): ContextSource[] {
+  return [new AgentDefinitionSource(skills), taskSource, runSource, goalSource, capabilitySource, observationSource, interactionSource];
 }

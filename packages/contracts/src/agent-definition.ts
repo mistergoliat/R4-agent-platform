@@ -22,7 +22,7 @@ const level = z.enum(['low', 'medium', 'high']);
  */
 /**
  * Most characters an agent's instructions may have. (Owner decision 2026-12-21) raised from 50,000 to 52,000 while
- * agent knowledge moves out of the instructions into skills (ADR-085): the sales web instructions reached 49,932.
+ * agent knowledge moves out of the instructions into skills (ADR-085): one agent reached 49,932.
  */
 export const AGENT_INSTRUCTIONS_MAX_CHARS = 52_000;
 
@@ -81,7 +81,8 @@ export type PreparedRead = z.infer<typeof preparedReadSchema>;
  *   — internal records whose result the reply never tells. Each runs through
  *   the governed path after the response is recorded, before the turn closes.
  * - replyOnSuccess (D4): the write capabilities whose proposal may carry
- *   `replyOnSuccess` (a single action, or the last one of a sequence): the
+ *   `replyOnSuccess` (a single action, or the last one of a sequence, not
+ *   counting the `afterReply` records that close it): the
  *   result is only «it was done», so the text needs nothing the result
  *   brings. Declaring it (even empty) also lets `request_handoff` and
  *   `request_consultation` carry one. A proposal with a reply may carry
