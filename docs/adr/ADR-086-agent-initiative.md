@@ -71,7 +71,8 @@ segundo queda como cualquier corrida fallida.
 `R4_WEB_INITIATIVE` = `off` (por defecto), `draft` (el agente escribe, se registra y nada sale) o `active`. Necesita
 además la compuerta activa (`R4_PROD_CONTACT_MODE`); apagarla apaga todo. Las partes se eligen en
 `R4_WEB_INITIATIVE_PARTS`, el grupo de control en `R4_WEB_INITIATIVE_HOLDOUT_PERCENT` y el tope diario de turnos en
-`R4_WEB_INITIATIVE_DAILY_TURNS`.
+`R4_WEB_INITIATIVE_DAILY_TURNS`. Los tiempos son 45 minutos para preparar, 3 horas para considerar que volvió y 18 horas
+para la revisión. `R4_WEB_INITIATIVE_WAITS_MINUTES` los cambia (sirve para probar sin esperar un día).
 
 ## Decisión 5 — Duración del caso web
 
@@ -88,4 +89,5 @@ el caso no se cierra antes (`R4_PROD_CASE_IDLE_CLOSE_HOURS` del gateway web).
 
 1. El tope en el chat web: se parte con el de WhatsApp (1 cada 3 días, 4 cada 30 días).
 2. Si el mensaje web lleva la línea de baja. Las palabras de baja funcionan igual.
-3. El correo para quien no vuelve a la tienda queda fuera de este ADR.
+3. El horario de la compuerta también vale cuando el visitante está en la tienda: si vuelve de noche, el agente no escribe.
+4. El correo para quien no vuelve a la tienda queda fuera de este ADR.

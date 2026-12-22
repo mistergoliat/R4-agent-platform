@@ -10,9 +10,11 @@ export const SALES_INVITATIONS_KIND = 'sales-invitations';
 export const INVITATION_MIN = 10;
 export const INVITATION_MAX = 90;
 export const INVITATIONS_MAX = 3000;
+/** The phone's button writes one line of this many characters; a longer invitation shows only on a computer. */
+export const INVITATION_PHONE_MAX = 30;
 
 const productKey = z.string().regex(/^P[1-9]\d{0,8}$/u);
-export const invitationsSchema = z.strictObject({ schemaVersion: z.literal(1), items: z.record(productKey, z.string().min(INVITATION_MIN).max(INVITATION_MAX)) });
+export const invitationsSchema = z.strictObject({ schemaVersion: z.literal(1), items: z.record(productKey, z.string().refine((t) => t === t.trim() && invitationProblem(t) === null, 'not a usable invitation')) });
 export type Invitations = z.infer<typeof invitationsSchema>;
 
 /** Model output is untrusted: one short question, no amount, stock, discount, link or markup. */
@@ -20,7 +22,7 @@ export function invitationProblem(text: string): string | null {
   const t = text.trim();
   if (t.length < INVITATION_MIN) return 'too_short';
   if (t.length > INVITATION_MAX) return 'too_long';
-  if (/[\n<>[\]{}]|https?:|www\./i.test(t)) return 'markup';
+  if (/[\p{Cc}<>[\]{}]|https?:|www\./iu.test(t)) return 'markup';
   if (!t.startsWith('¿') && !t.includes('¿')) return 'not_a_question';
   if (!t.endsWith('?')) return 'not_a_question';
   return followUpMessageProblem(t);
@@ -31,9 +33,9 @@ export interface InvitationProduct { readonly key: string; readonly name: string
 /** What the model is asked for one batch. Only public store data goes in. */
 export function invitationsPrompt(products: readonly InvitationProduct[]): string {
   return [
-    'Escribes invitaciones para el botón de chat de una tienda chilena de equipamiento de gimnasio. Para cada producto escribe UNA pregunta corta (máximo 70 caracteres) que alguien indeciso frente a ese producto se haría de verdad: talla, espacio, compatibilidad, para qué ejercicio sirve o cuál elegir.',
+    'Escribes invitaciones para el botón de chat de una tienda chilena de equipamiento de gimnasio. Para cada producto escribe UNA pregunta muy corta (máximo 5 palabras y 30 caracteres: así cabe en el teléfono) que alguien indeciso frente a ese producto se haría de verdad: talla, espacio, compatibilidad, para qué ejercicio sirve o cuál elegir.',
     'Reglas: español de Chile, trato de tú; termina en signo de pregunta; no repitas el nombre completo; no menciones precio, stock, descuentos, despacho ni plazos; no afirmes nada del producto; sin emojis.',
-    'Ejemplos: «¿No sabes qué talla de cinturón te queda?», «¿Te ayudo a ver si este rack cabe en tu espacio?».',
+    'Ejemplos: «¿Qué talla te queda?», «¿Cabe en tu espacio?», «¿Qué peso te conviene?», «¿Sirve para tu rack?».',
     'Responde solo JSON: {"items":[{"key":"P1","text":"¿…?"}]}, con las mismas key.',
     JSON.stringify(products.map((p) => ({ key: p.key, nombre: p.name, tipo: p.kind }))),
   ].join('\n');

@@ -27,14 +27,14 @@ export interface InitiativeConfig {
   readonly holdoutPercent: number;
   /** Turns opened per local day, all kinds: the cost ceiling of the agent's own initiative. */
   readonly dailyTurns: number;
+  readonly waits: InitiativeWaits;
 }
 
-/** A pause this long after the contact's last message is when the agent prepares (the case waits, nothing in flight). */
-export const PREPARE_AFTER_MS = 45 * MINUTE;
-/** A visitor is «back» when they were away and return this long after their last message; the sign is fresh for a while. */
-export const RETURN_AFTER_MS = 3 * HOUR;
+/** How long after the contact's last message each part acts: the pause it prepares in, the visit that counts as coming back, the daily review. */
+export interface InitiativeWaits { readonly prepareMs: number; readonly returnMs: number; readonly reviewMs: number }
+export const INITIATIVE_WAITS: InitiativeWaits = Object.freeze({ prepareMs: 45 * MINUTE, returnMs: 3 * HOUR, reviewMs: 18 * HOUR });
+/** The sign that the visitor is back is fresh for a while. */
 export const RETURN_FRESH_MS = 30 * MINUTE;
-export const REVIEW_AFTER_MS = 18 * HOUR;
 const REVIEW_FROM_MINUTE = 10 * 60;
 /** An open turn is resolved by the sweep long before this (CONTACT_TURN_WAIT_MS); past it, it is dropped. */
 const TURN_DEADLINE_MS = HOUR;
@@ -129,15 +129,15 @@ export function planInitiative(rows: readonly InitiativeRow[], config: Initiativ
     const local = localClock(r.now, SALES_WEB_CONTACT_RULES.timeZone);
     const inHours = SALES_WEB_CONTACT_RULES.days.includes(local.weekday) && local.minute >= SALES_WEB_CONTACT_RULES.fromMinute && local.minute < SALES_WEB_CONTACT_RULES.toMinute && !SALES_WEB_CONTACT_RULES.closed?.(r.now);
     const mayWrite = inHours && (r.lastContactAt === null || now - r.lastContactAt.getTime() >= SALES_WEB_CONTACT_RULES.minGapMs);
-    const back = r.presence?.state === 'present' && r.presence.at.getTime() >= last + RETURN_AFTER_MS && now - r.presence.at.getTime() < RETURN_FRESH_MS;
+    const back = r.presence?.state === 'present' && r.presence.at.getTime() >= last + config.waits.returnMs && now - r.presence.at.getTime() < RETURN_FRESH_MS;
     // A noted step owns its date: until then the daily review leaves the conversation alone.
     const stepDue = step !== null && step.dueOn <= today;
-    const reviewDue = step === null ? config.parts.has('review') && now >= last + REVIEW_AFTER_MS : stepDue && config.parts.has('step');
+    const reviewDue = step === null ? config.parts.has('review') && now >= last + config.waits.reviewMs : stepDue && config.parts.has('step');
     const wanted: readonly (readonly [InitiativeKind, boolean, string])[] = [
       ['equipo', mayWrite && config.parts.has('prepare') && r.teamAnsweredAt !== null, today],
       ['vuelta', mayWrite && config.parts.has('return') && back, today],
       ['dia', mayWrite && local.minute >= REVIEW_FROM_MINUTE && reviewDue, today],
-      ['prepara', config.parts.has('prepare') && !signals.includes('cotizacion') && now >= last + PREPARE_AFTER_MS && now < last + DAY, String(Math.floor(last / 1000))],
+      ['prepara', config.parts.has('prepare') && !signals.includes('cotizacion') && now >= last + config.waits.prepareMs && now < last + DAY, String(Math.floor(last / 1000))],
     ];
     const next = wanted.map(([kind, on, key]) => ({ kind, on, ref: initiativeSourceRef(r.taskId, kind, key) })).find((w) => w.on && !r.decidedRefs.includes(w.ref));
     if (next) due.push({ candidate: build(next.kind, next.ref, new Date(now + TURN_DEADLINE_MS), false), order: ORDER[next.kind], heat: HEAT[heat] });
@@ -202,7 +202,7 @@ export function salesInitiativeSource(pool: pg.Pool, channel: string, config: In
   };
 }
 
-export const INITIATIVE_ENV = ['R4_WEB_INITIATIVE', 'R4_WEB_INITIATIVE_PARTS', 'R4_WEB_INITIATIVE_HOLDOUT_PERCENT', 'R4_WEB_INITIATIVE_DAILY_TURNS'] as const;
+export const INITIATIVE_ENV = ['R4_WEB_INITIATIVE', 'R4_WEB_INITIATIVE_PARTS', 'R4_WEB_INITIATIVE_HOLDOUT_PERCENT', 'R4_WEB_INITIATIVE_DAILY_TURNS', 'R4_WEB_INITIATIVE_WAITS_MINUTES'] as const;
 
 /** Off unless R4_WEB_INITIATIVE is draft or active; every other value is checked and refuses to start when it is wrong. */
 export function loadInitiative(env: Readonly<Record<string, string | undefined>>): InitiativeConfig | null {
@@ -211,11 +211,14 @@ export function loadInitiative(env: Readonly<Record<string, string | undefined>>
   if (mode !== 'draft' && mode !== 'active') throw new Error('R4_WEB_INITIATIVE must be off, draft or active');
   const parts = (env.R4_WEB_INITIATIVE_PARTS ?? INITIATIVE_PARTS.join(',')).split(',').map((p) => p.trim()).filter(Boolean);
   if (parts.length === 0 || parts.some((p) => !(INITIATIVE_PARTS as readonly string[]).includes(p))) throw new Error(`R4_WEB_INITIATIVE_PARTS must list some of ${INITIATIVE_PARTS.join(', ')}`);
+  const waits = (env.R4_WEB_INITIATIVE_WAITS_MINUTES ?? '').trim() === '' ? [] : env.R4_WEB_INITIATIVE_WAITS_MINUTES!.split(',').map(Number);
+  if (waits.length !== 0 && (waits.length !== 3 || waits.some((n) => !Number.isInteger(n) || n < 1 || n > 7 * 24 * 60))) throw new Error('R4_WEB_INITIATIVE_WAITS_MINUTES must be three whole minutes: prepare,return,review');
   const int = (name: (typeof INITIATIVE_ENV)[number], fallback: number, max: number) => {
     const raw = (env[name] ?? '').trim();
     const n = raw === '' ? fallback : Number(raw);
     if (!Number.isInteger(n) || n < 0 || n > max) throw new Error(`${name} must be an integer from 0 to ${max}`);
     return n;
   };
-  return { mode, parts: new Set(parts as InitiativePart[]), holdoutPercent: int('R4_WEB_INITIATIVE_HOLDOUT_PERCENT', 0, 90), dailyTurns: int('R4_WEB_INITIATIVE_DAILY_TURNS', 20, 1000) };
+  return { mode, parts: new Set(parts as InitiativePart[]), holdoutPercent: int('R4_WEB_INITIATIVE_HOLDOUT_PERCENT', 0, 90), dailyTurns: int('R4_WEB_INITIATIVE_DAILY_TURNS', 20, 1000),
+    waits: waits.length === 3 ? { prepareMs: waits[0]! * MINUTE, returnMs: waits[1]! * MINUTE, reviewMs: waits[2]! * MINUTE } : INITIATIVE_WAITS };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { INITIATIVE_GUIDE } from '../../../agents/sales/src/production/initiative.js';
 import { initiativeGuide, initiativeTotals, learnPrompt, SALES_INITIATIVE_GUIDE_KIND, type InitiativeResultRow } from '../../../agents/sales/src/production/initiative-learning.js';
-import { artifactReadMode, invitationProblem, invitationsPrompt, readInvitations, SALES_INVITATIONS_KIND, startInvitationsPublisher, type ArtifactReader } from '../../../agents/sales/src/production/invitations.js';
+import { artifactReadMode, invitationProblem, invitationsPrompt, invitationsSchema, readInvitations, SALES_INVITATIONS_KIND, startInvitationsPublisher, type ArtifactReader } from '../../../agents/sales/src/production/invitations.js';
 
 /** ADR-086 parts 4 and 5: what a model wrote never reaches the store or the agent without the checks and a signature. */
 const registry = (kind: string, versions: { version: number; signed: boolean; content: unknown }[]): ArtifactReader => ({
@@ -21,6 +21,10 @@ describe('product invitations', () => {
     expect(invitationProblem('¿Lo vemos en <b>chat</b>?')).toBe('markup');
     expect(invitationProblem('¿Lo quieres con 20% de descuento?')).not.toBeNull();
     expect(invitationProblem('¿Lo llevas por $19.990 hoy mismo?')).not.toBeNull();
+  });
+  it('a stored set holds usable invitations only: the edge refuses a whole list for one bad text', () => {
+    const ok = (text: string) => invitationsSchema.safeParse({ schemaVersion: 1, items: { P1: text } }).success;
+    expect([ok('¿Qué talla te queda?'), ok(' ¿Qué talla te queda? '), ok('¿Qué talla te\u0007 queda?'), ok('Compra ahora mismo'), ok('¿Está a $19.990 todavía?')]).toEqual([true, false, false, false, false]);
   });
   it('an answer counts only for the products asked, once each', () => {
     const r = readInvitations({ items: [{ key: 'P1', text: ' ¿Qué  talla te queda? ' }, { key: 'P1', text: '¿Otra talla más grande?' }, { key: 'P9', text: '¿Un producto ajeno acá?' }, { key: 'P2', text: 'mal' }] }, products);

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { configuredModelProvider } from '../model.js';
 import { INITIATIVE_GUIDE } from '../production/initiative.js';
 import { initiativeGuideSchema, initiativeResults, initiativeTotals, LEARN_MIN_CONTACTED, learnAnswerSchema, learnPrompt, SALES_INITIATIVE_GUIDE_KIND } from '../production/initiative-learning.js';
-import { INVITATIONS_MAX, invitationsPrompt, invitationsSchema, readInvitations, SALES_INVITATIONS_KIND, type InvitationProduct } from '../production/invitations.js';
+import { INVITATION_PHONE_MAX, INVITATIONS_MAX, invitationsPrompt, invitationsSchema, readInvitations, SALES_INVITATIONS_KIND, type InvitationProduct } from '../production/invitations.js';
 
 /**
  * (ADR-086 parts 4 and 5) `npm run initiative -- <command>`:
@@ -94,7 +94,7 @@ try {
       }
     }
     const written = Object.keys(items).length - Object.keys(kept).length;
-    const summary = { active: active.length, kept: Object.keys(kept).length, written, refused, tokens };
+    const summary = { active: active.length, kept: Object.keys(kept).length, written, fitPhone: Object.values(items).filter((t) => t.length <= INVITATION_PHONE_MAX).length, refused, tokens };
     if (values['dry-run'] || written === 0) out({ ...summary, version: null, sample: Object.entries(items).slice(-15) });
     else {
       const { version } = await artifacts.createVersion({ kind: SALES_INVITATIONS_KIND, content: invitationsSchema.parse({ schemaVersion: 1, items }), createdBy: 'initiative:invitations', note: `${String(written)} invitaciones nuevas` });

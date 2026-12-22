@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { chileDateIn, nextStepCapability } from '../../../agents/sales/src/capabilities/next-step.js';
-import { acceptInitiativeReply, inHoldout, loadInitiative, planInitiative, type InitiativeConfig, type InitiativeRow } from '../../../agents/sales/src/production/initiative.js';
+import { acceptInitiativeReply, inHoldout, INITIATIVE_WAITS, loadInitiative, planInitiative, type InitiativeConfig, type InitiativeRow } from '../../../agents/sales/src/production/initiative.js';
 
 /** ADR-086: what opens a turn of the agent's own, and what may leave it. Tuesday 2026-12-22, 12:00 in Chile. */
 const NOW = new Date('2026-12-22T15:00:00.000Z');
@@ -12,7 +12,7 @@ const row = (over: Partial<Omit<InitiativeRow, 'observations'>> & { observations
   now: NOW, taskId: 'T1', channel: 'web', conversationKey: 'a'.repeat(64), lastInboundAt: ago(20), contactLastInboundAt: ago(20), idleWaiting: true, presence: null, personInvolved: false,
   teamAnsweredAt: null, lastContactAt: null, openTurn: null, decidedRefs: [], observations: [read], ...over,
 } as unknown as InitiativeRow);
-const config = (over: Partial<InitiativeConfig> = {}): InitiativeConfig => ({ mode: 'active', parts: new Set(['prepare', 'return', 'step', 'review']), holdoutPercent: 0, dailyTurns: 20, ...over });
+const config = (over: Partial<InitiativeConfig> = {}): InitiativeConfig => ({ mode: 'active', parts: new Set(['prepare', 'return', 'step', 'review']), holdoutPercent: 0, waits: INITIATIVE_WAITS, dailyTurns: 20, ...over });
 const kinds = (rows: InitiativeRow[], c = config(), opened = 0) => planInitiative(rows, c, opened).map((x) => x.sourceRef.split(':')[2]);
 const prepared = (h: number) => `sales.initiative:t1:prepara:${Math.floor(ago(h).getTime() / 1000)}`;
 
@@ -78,6 +78,8 @@ describe('initiative: what may leave a turn', () => {
     expect(loadInitiative({})).toBeNull();
     expect(() => loadInitiative({ R4_WEB_INITIATIVE: 'on' })).toThrow();
     expect(() => loadInitiative({ R4_WEB_INITIATIVE: 'active', R4_WEB_INITIATIVE_PARTS: 'todo' })).toThrow();
-    expect(loadInitiative({ R4_WEB_INITIATIVE: 'draft' })).toMatchObject({ mode: 'draft', dailyTurns: 20, holdoutPercent: 0 });
+    expect(loadInitiative({ R4_WEB_INITIATIVE: 'draft' })).toMatchObject({ mode: 'draft', dailyTurns: 20, holdoutPercent: 0, waits: INITIATIVE_WAITS });
+    expect(loadInitiative({ R4_WEB_INITIATIVE: 'draft', R4_WEB_INITIATIVE_WAITS_MINUTES: '2,5,10' })!.waits).toEqual({ prepareMs: 120_000, returnMs: 300_000, reviewMs: 600_000 });
+    for (const bad of ['2,5', '0,5,10', 'a,b,c', '1.5,2,3']) expect(() => loadInitiative({ R4_WEB_INITIATIVE: 'draft', R4_WEB_INITIATIVE_WAITS_MINUTES: bad })).toThrow(/prepare,return,review/);
   });
 });
