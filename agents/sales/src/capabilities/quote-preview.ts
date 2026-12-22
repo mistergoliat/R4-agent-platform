@@ -10,6 +10,8 @@ import { buildCommercialSnapshot, type CommercialEligibility } from './commercia
 import { STOCK_DISCLOSURE_CAP } from './catalog.js';
 import { domainRead, readDefinition } from './common.js';
 import type { QuoteParityGuard } from './parity-guard.js';
+import { locateConfirmation, type ConversationThreadReader } from './quote-v4.js';
+import { intentGuardJudge } from './quote-v5.js';
 
 export const quotePreviewInput = z.strictObject({});
 export type QuotePreviewInput = z.infer<typeof quotePreviewInput>;
@@ -283,10 +285,14 @@ export function quotePreviewV3Capability(deps: { readonly store: Pick<PostgresSa
   };
 }
 
+/** What the agent reads instead of `offerMessage` when the customer has just answered this same offer. */
+const OFFER_ALREADY_ANSWERED =
+  'The customer already has this exact offer and their last message answers it: never send it again. If they accept it, propose quote.create with this previewId now; otherwise answer what they wrote.';
+const replyFields = { offerMessage: z.string().optional(), offerAlreadyAnswered: z.string().optional() };
 /** (ADR-079 F2) quote.preview@5: the @4 output plus `offerMessage`, the offer message at the top level (only with a presentation). */
-export const quotePreviewV5Output = quotePreviewV4Output.extend({ offerMessage: z.string().optional() });
+export const quotePreviewV5Output = quotePreviewV4Output.extend(replyFields);
 /** (@44) quote.preview@6: the @5 output with the short offer template v3. */
-export const quotePreviewV6Output = quotePreviewShortOutput.extend({ offerMessage: z.string().optional() });
+export const quotePreviewV6Output = quotePreviewShortOutput.extend(replyFields);
 export type QuotePreviewV5Output = z.infer<typeof quotePreviewV5Output> | z.infer<typeof quotePreviewV6Output>;
 
 /**
@@ -294,8 +300,10 @@ export type QuotePreviewV5Output = z.infer<typeof quotePreviewV5Output> | z.infe
  * output field `offerMessage`, declared a message for the requester: a read may ask (`replyWith`) that it be sent, byte
  * for byte, as the reply. Nothing else changes: quote.create still issues only against the message the customer
  * answered, so a changed offer is still refused (offer_not_presented, preview_stale).
+ * An offer quote.create would already take as answered is not a message to send again (`replyWith` finds none): on «sí»
+ * the agent sometimes reads the preview once more, and the customer received the same offer instead of their quote.
  */
-export function quotePreviewV5Capability(deps: Parameters<typeof quotePreviewV3Capability>[0]): CapabilityRegistration<QuotePreviewInput, QuotePreviewV5Output> {
+export function quotePreviewV5Capability(deps: Parameters<typeof quotePreviewV3Capability>[0] & { readonly conversation: ConversationThreadReader }): CapabilityRegistration<QuotePreviewInput, QuotePreviewV5Output> {
   const v4 = quotePreviewV3Capability({ ...deps, naturalAcceptance: true });
   // (@44) quote.preview@6: the same capability whose offer message is the short template v3.
   const short = deps.shortOffer === true;
@@ -311,7 +319,12 @@ export function quotePreviewV5Capability(deps: Parameters<typeof quotePreviewV3C
     ownerValidUntil: (output) => output.evidence.validUntil,
     handler: async (input, context) => {
       const preview = (await v4.handler(input, context)) as z.infer<typeof quotePreviewV4Output> | z.infer<typeof quotePreviewShortOutput>;
-      return preview.presentation ? { ...preview, offerMessage: preview.presentation.offerMessage } : preview;
+      if (!preview.presentation || !preview.snapshot) return preview;
+      const { reference, grossClp, offerMessage } = preview.presentation;
+      const thread = await deps.conversation.thread(context.execution.taskId);
+      const judge = intentGuardJudge(preview.snapshot.shipping.kind === 'selected' ? 'selected' : 'excluded');
+      const answered = locateConfirmation(thread, reference, grossClp, deps.limits.confirmationWindowSeconds, judge).status === 'confirmed';
+      return answered ? { ...preview, offerAlreadyAnswered: OFFER_ALREADY_ANSWERED } : { ...preview, offerMessage };
     },
   };
 }

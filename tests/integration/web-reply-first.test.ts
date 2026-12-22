@@ -207,6 +207,33 @@ describe('ADR-079 F2 (2, 3): the offer with replyWith; quote.create + quote.emai
   });
 });
 
+describe('the offer the customer has just accepted is not sent again', () => {
+  const REF = 'rf-quote-0003';
+  const again = () => structured({ type: 'read_capability', capabilityId: 'quote.preview', arguments: {}, replyWith: 'offerMessage' });
+
+  it('a question may be followed by the same offer; on «sí» a new read with replyWith sends nothing, the model is asked and issues', async () => {
+    const first = await turn(REF, `Quiero cotizar una barra olímpica, sin despacho. Mi correo es ${EMAIL}`, [
+      () => structured({ type: 'propose_action', capabilityId: 'sales.workspace.update', arguments: { operations: [{ op: 'add_item', productId: 'BAR-OLY20', quantity: 1 }, { op: 'exclude_shipping' }] } }),
+      again,
+    ]);
+    const offer = first.replies[0]!;
+    expect((await turn(REF, '¿eso incluye IVA?', [again])).replies).toEqual([offer, offer]);
+    const issued = owner.quotes.length;
+    const { calls, replies } = await turn(REF, 'sí', [
+      again,
+      (request) => {
+        const reads = contextOf(request).observations.filter((o) => o.capabilityId === 'quote.preview').map((o) => o.payload as { offerMessage?: string; offerAlreadyAnswered?: string });
+        expect(reads.filter((p) => p.offerAlreadyAnswered !== undefined && p.offerMessage === undefined)).toHaveLength(1);
+        return structured({ type: 'propose_action', ...create(request) });
+      },
+      () => respond('Listo, tu cotización quedó emitida.'),
+    ]);
+    expect(calls).toHaveLength(3);
+    expect(replies).toEqual([offer, offer, 'Listo, tu cotización quedó emitida.']);
+    expect(owner.quotes).toHaveLength(issued + 1);
+  });
+});
+
 describe('ADR-079 F2 (2): a changed offer is still refused at issuance; the sequence stops there', () => {
   it('the visitor answered a text that is not the offer: quote.create offer_not_presented, quote.email skipped, nothing issued or sent', async () => {
     const REF = 'rf-quote-0002';

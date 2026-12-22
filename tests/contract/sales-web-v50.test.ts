@@ -111,6 +111,8 @@ describe("the pack's first skill set", () => {
     ['se me quebró el rodillo', ['postventa']],
     ['¿hacen descuento si llevo 20?', ['precios-especiales']],
     ['somos distribuidores', ['precios-especiales']],
+    ['necesito 30 discos bumper para un box', ['precios-especiales']],
+    ['estoy equipando mi garage para entrenar', ['gimnasio']],
     // The rating's rules send the agent to the after-sales ones, so both load.
     [`${SALES_BAD_RATING_HEADER} El cliente valoró esta conversación como «Mal»`, ['postventa', 'mala-valoracion']],
   ])('«%s» loads %j', (text, expected) => expect(loaded([text])).toEqual(expected));
@@ -142,6 +144,7 @@ describe('the advice and closing skills, to add to the set (sales-web-asesoria.s
     ['cómo sé mi talla de cinturón', ['tallas']],
     ['Ayúdame a elegir', ['guia-por-categoria']],
     ['quiero algo para regalarle a un amigo', ['guia-por-categoria']],
+    ['tengo una barra de 2,5 cm, ¿me sirven los discos olímpicos?', ['guia-por-categoria']],
     ['¿qué diferencia hay entre estos dos?', ['guia-por-categoria']],
     ['es muy caro el envío', ['objeciones']],
     ['ya, lo voy a pensar', ['objeciones']],

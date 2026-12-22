@@ -226,7 +226,7 @@
         "gym personal",
         "entrenar en casa",
         "entrenar en mi casa",
-        "sala de entrenamiento"
+        "sala de entrenamiento", "equipando"
       ],
       "capabilities": [
         "catalog.build_step"
@@ -381,7 +381,7 @@
         "tengo un local",
         "precio especial",
         "precios especiales",
-        "hacen precio"
+        "hacen precio", "para un box", "mi box"
       ],
       "capabilities": [],
       "text": [
