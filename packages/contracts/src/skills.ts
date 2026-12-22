@@ -44,8 +44,8 @@ export type SkillSet = z.output<typeof skillSetSchema>;
 
 const SKILL_INDEX = [
   'Skills',
-  '- Some of your rules load only in the conversations that need them. The skills section of the platform context holds the ones loaded now: follow them exactly like these instructions.',
-  `- When one listed here applies and is not in that section yet, read it with ${LOAD_SKILL_CAPABILITY_ID} before you reply about it or act on it, and never answer from memory. It takes one step: do not read one that does not apply. Never mention skills to the visitor.`,
+  '- Some of your rules load only in the conversations that need them, most of them by themselves as soon as the visitor mentions the topic. The ones loaded now are in "skills", at the end of the platform context: follow them exactly like these instructions.',
+  `- Look there first and never read again a skill that is already there. Only when one listed here applies and is not there, read it with ${LOAD_SKILL_CAPABILITY_ID} before you reply about it or act on it, and never answer from memory. It takes one step: do not read one that does not apply. Never mention skills to the visitor.`,
 ];
 
 /** The instruction text of every call: the always skills in order and, when there are others, the index of them. */
