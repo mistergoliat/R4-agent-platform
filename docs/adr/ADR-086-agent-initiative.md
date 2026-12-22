@@ -55,6 +55,9 @@ El comando `npm run initiative` tiene tres usos, y ninguno activa nada:
   pidieron la baja. Las compras no están en R4: se cruzan con el módulo de la tienda.
 - `learn`: propone una guía nueva desde esos resultados. Con menos de 30 conversaciones contactadas no propone nada.
 
+**El cliente que escribe va primero.** Nunca hay más de dos turnos de iniciativa a la vez, porque los atiende el mismo
+proceso que responde a los clientes.
+
 **Turno que falla.** El primer fallo de un turno `optional` o `never` se reintenta una vez y no llama a una persona. El
 segundo queda como cualquier corrida fallida.
 

@@ -54,6 +54,11 @@ describe('initiative: what opens a turn', () => {
     const openTurn = { ref: 'sales.initiative:t1:dia:2026-12-22', openedAt: ago(0.1), readCatalog: true };
     const [open] = planInitiative([row({ openTurn, idleWaiting: false })], config({ dailyTurns: 0 }), 9);
     expect(open!.sourceRef).toBe(openTurn.ref);
+    // Never more than two turns at once: the same worker answers the customers who are writing.
+    const many = Array.from({ length: 5 }, (_, i) => row({ taskId: `N${String(i)}` }));
+    expect(planInitiative(many, config(), 0)).toHaveLength(2);
+    expect(planInitiative([row({ openTurn }), ...many], config(), 0)).toHaveLength(2);
+    expect(planInitiative([row({ openTurn }), row({ openTurn }), ...many], config(), 0)).toHaveLength(2);
     expect(open!.agent!.accept('El Rack X sigue disponible. ¿Lo vemos?')).toBe('El Rack X sigue disponible. ¿Lo vemos?');
   });
 });

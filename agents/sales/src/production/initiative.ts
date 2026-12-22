@@ -36,6 +36,8 @@ export const INITIATIVE_WAITS: InitiativeWaits = Object.freeze({ prepareMs: 45 *
 /** The sign that the visitor is back is fresh for a while. */
 export const RETURN_FRESH_MS = 30 * MINUTE;
 const REVIEW_FROM_MINUTE = 10 * 60;
+/** New turns per sweep (one a minute), and none while this many are still open: the worker that runs them also answers the customers writing now. */
+const TURNS_AT_ONCE = 2;
 /** An open turn is resolved by the sweep long before this (CONTACT_TURN_WAIT_MS); past it, it is dropped. */
 const TURN_DEADLINE_MS = HOUR;
 
@@ -143,7 +145,7 @@ export function planInitiative(rows: readonly InitiativeRow[], config: Initiativ
     if (next) due.push({ candidate: build(next.kind, next.ref, new Date(now + TURN_DEADLINE_MS), false), order: ORDER[next.kind], heat: HEAT[heat] });
   }
   due.sort((a, b) => a.order - b.order || a.heat - b.heat || b.candidate.lastInboundAt.getTime() - a.candidate.lastInboundAt.getTime());
-  return [...open, ...due.slice(0, Math.max(0, config.dailyTurns - openedToday)).map((d) => d.candidate)];
+  return [...open, ...due.slice(0, Math.max(0, Math.min(TURNS_AT_ONCE - open.length, config.dailyTurns - openedToday))).map((d) => d.candidate)];
 }
 
 /** What the temperature, the product, the note and the after-sales exclusion are read from. */
