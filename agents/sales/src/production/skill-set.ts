@@ -1,21 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { skillSetSchema, type Skill, type SkillSet } from '@r4/contracts';
+import { skillSchema, skillSetSchema, type Skill, type SkillSet } from '@r4/contracts';
 
 /**
- * (ADR-085) Skill sets as files of the pack. A file is the set itself with each text as a list of lines, so a change reads
- * line by line in a review. It is only where a version starts: what an agent runs is the version in the artifact registry.
+ * (ADR-085) Skills as files of the pack: a whole set or some skills to add to one. Each text is a list of lines, so a change
+ * reads line by line in a review. It is only where a version starts: an agent runs the version in the artifact registry.
  */
 const fileSchema = z.looseObject({ skills: z.array(z.looseObject({ text: z.array(z.string()) })) });
 
-export function readSkillFile(json: unknown): SkillSet {
-  const file = fileSchema.parse(json);
-  return skillSetSchema.parse({ ...file, skills: file.skills.map((s) => ({ ...s, text: s.text.join('\n') })) });
-}
+export const readSkillFile = (json: unknown): Skill[] => fileSchema.parse(json).skills.map((s) => skillSchema.parse({ ...s, text: s.text.join('\n') }));
 
 /** The first set of the web agent: the instructions of sales-web@49, line by line, by topic. */
-export const loadSalesWebSkills = (): SkillSet => readSkillFile(JSON.parse(readFileSync(fileURLToPath(new URL('../../skills/sales-web.skills.json', import.meta.url)), 'utf8')));
+export const loadSalesWebSkills = (): SkillSet =>
+  skillSetSchema.parse({ schemaVersion: 1, skills: readSkillFile(JSON.parse(readFileSync(fileURLToPath(new URL('../../skills/sales-web.skills.json', import.meta.url)), 'utf8'))) });
 
 /** The set with these skills: one with the same id is replaced where it was, a new one goes at the end. */
 export function withSkills(set: SkillSet, changed: readonly z.input<typeof skillSetSchema>['skills'][number][]): SkillSet {

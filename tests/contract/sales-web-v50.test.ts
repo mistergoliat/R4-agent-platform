@@ -19,6 +19,7 @@ import {
   composeSalesProductionWorker,
   loadSalesWebAgentDefinition,
   loadSalesWebSkills,
+  readSkillFile,
   salesActionPolicyFor,
   salesAgentOf,
   skillChanges,
@@ -124,4 +125,31 @@ describe("the pack's first skill set", () => {
     expect(next.skills.map((s) => s.id)).toEqual([...set.skills.map((s) => s.id), 'tallas']);
     expect(skillChanges(set, next)).toEqual({ added: ['tallas'], removed: [], changed: ['disponibilidad'] });
   });
+});
+
+describe('the advice and closing skills, to add to the set (sales-web-asesoria.skills.json)', () => {
+  const added = readSkillFile(JSON.parse(readFileSync(new URL('../../agents/sales/skills/sales-web-asesoria.skills.json', import.meta.url), 'utf8')));
+  const next = withSkills(set, added);
+  const load = (text: string) => loadedSkills(next, { texts: [text], observations: [] }).map((s) => s.id);
+
+  it('four skills on demand: every call only grows by their line in the index', () => {
+    expect(skillChanges(set, next)).toEqual({ added: ['tallas', 'guia-por-categoria', 'objeciones', 'cierre'], removed: [], changed: [] });
+    expect(added.every((s) => s.load === 'on_demand')).toBe(true);
+    expect(skillInstructions(next).length - skillInstructions(set).length).toBe(added.reduce((n, s) => n + `\n- ${s.id}: ${s.when}`.length, 0));
+  });
+
+  it.each([
+    ['cómo sé mi talla de cinturón', ['tallas']],
+    ['Ayúdame a elegir', ['guia-por-categoria']],
+    ['quiero algo para regalarle a un amigo', ['guia-por-categoria']],
+    ['¿qué diferencia hay entre estos dos?', ['guia-por-categoria']],
+    ['es muy caro el envío', ['objeciones']],
+    ['ya, lo voy a pensar', ['objeciones']],
+    ['ok, la voy a comprar', ['cierre']],
+    ['no me deja pagar', ['cierre']],
+    // A lower price elsewhere: no discounts (special prices) and how to answer the doubt.
+    ['lo vi más barato en otra tienda', ['precios-especiales', 'objeciones']],
+    ['hola, ¿tienen bancos planos?', []],
+    ['soy Carolina, ¿a qué hora abren?', []],
+  ])('«%s» loads %j', (text, expected) => expect(load(text)).toEqual(expected));
 });

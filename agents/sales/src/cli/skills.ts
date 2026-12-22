@@ -39,7 +39,7 @@ try {
     const current = await artifacts.current(kind);
     const base = current ?? (newest ? await artifacts.version(kind, newest.version) : null);
     const from = base ? skillSetSchema.parse(base.content) : null;
-    let next = command === 'import' ? loadSalesWebSkills() : withSkills(from ?? loadSalesWebSkills(), readSkillFile({ schemaVersion: 1, ...(JSON.parse(readFileSync(values.file!, 'utf8')) as object) }).skills);
+    let next = command === 'import' ? loadSalesWebSkills() : withSkills(from ?? loadSalesWebSkills(), readSkillFile(JSON.parse(readFileSync(values.file!, 'utf8'))));
     if (values['all-loaded']) next = allLoaded(next);
     const { version, created } = await artifacts.createVersion({ kind, content: next, createdBy: 'skills-cli', note: values.note ?? null, ...(current ? { baseVersion: current.version } : {}) });
     out({ version: version.version, created, signed: false, everyCall: skillInstructions(next).length, ...(from ? skillChanges(from, next) : {}) });
