@@ -11,7 +11,7 @@ import { PostgresProductionStore, type Pool } from '@r4/persistence-postgres';
 import { conversationKey, loadProductionConfig, type ProductionConfig, type ProductionSecrets } from '@r4/live-ops';
 import { createWorkerPlatform, type WorkerAdmission, type WorkerCycle, type WorkerPlatform, type WorkerPresenceBinding } from '@r4/worker';
 import { SALES_AGENT_DIR, migrateSales } from '@r4-sales/agent';
-import { SALES_F1_CANARY_LIMITS, SALES_IN_HOURS_REFERENCE, composeSalesGateway, composeSalesProductionWorker, runProductionBootstrap } from '@r4-sales/agent/production';
+import { SALES_F1_CANARY_LIMITS, SALES_IN_HOURS_REFERENCE, SALES_OPT_OUT, SALES_WEB_CONTACT_RULES, composeSalesGateway, loadInitiative, salesInitiativeSource, composeSalesProductionWorker, runProductionBootstrap } from '@r4-sales/agent/production';
 import { identityVerificationInspection, migrateIdentityVerification, type IdentityVerificationInspectionOptions } from '@r4-adapters/identity-verification';
 import { FakeWhatsAppProvider, notification, signNotification, type NotificationMessage, type NotificationStatus } from '@r4-adapters/whatsapp-cloud/testing';
 import { createMigratedTestDatabase, openPool, type TestDatabase } from './database.js';
@@ -322,7 +322,10 @@ export class LiveOpsTestbed {
 
 function startGateway(databaseUrl: string, pool: Pool, production: { config: ProductionConfig; secrets: ProductionSecrets }, env: Readonly<Record<string, string | undefined>>, identityVerification?: IdentityVerificationInspectionOptions, logger?: Logger, noticeProfiles?: readonly string[]): Promise<GatewayPlatform> {
   // Platform messages are worded by service hours: the bed pins a business-day noon (after-hours wording has its own tests).
-  const composed = composeSalesGateway({ pool, production, env, now: () => SALES_IN_HOURS_REFERENCE }).bindings;
+  const whatsapp = composeSalesGateway({ pool, production, env, now: () => SALES_IN_HOURS_REFERENCE }).bindings;
+  // (ADR-086) The website's initiative over this bed's channel: same source, rules and gate as composeSalesWebGateway.
+  const initiative = loadInitiative(env);
+  const composed = initiative ? { ...whatsapp, contact: { rules: SALES_WEB_CONTACT_RULES, optOut: SALES_OPT_OUT, source: salesInitiativeSource(pool, 'whatsapp', initiative) } } : whatsapp;
   const bindings = noticeProfiles && composed.humanRequestNotice ? { ...composed, humanRequestNotice: { ...composed.humanRequestNotice, profiles: noticeProfiles } } : composed;
   // (SEC-OTP) The synthetic composition plugs the inspector in, as a deployment would; absent: exactly R4-I.
   const inspected = identityVerification ? { ...bindings, inspection: identityVerificationInspection(identityVerification) } : bindings;

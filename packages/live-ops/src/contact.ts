@@ -94,7 +94,7 @@ export interface ContactTurnState {
   /** A handoff is requested or active that is not the platform hold of a failed run of the turn. */
   readonly humanOwned: boolean;
   /** The platform hold a failed run of the turn left, still `requested`; null when none. */
-  readonly failure: { readonly requestId: string } | null;
+  readonly failure: { readonly requestId: string; readonly reason: string; /** Failed runs of this turn so far, this one included. */ readonly attempt: number } | null;
 }
 
 /** (ADR-077 T4) The agent turns the gate opens for candidates with `agent`. */
@@ -105,6 +105,8 @@ export interface ContactTurns {
   state(taskId: string, sourceRef: string): Promise<ContactTurnState | null>;
   /** Delivers the held response as `text` (idempotent per response); its outbound id. */
   deliverReply(stepId: string, text: string): Promise<string>;
+  /** (ADR-086) Releases the hold a failed run of a silent or optional turn left: the turn runs again, and nobody is called for it. */
+  retry(candidate: ContactCandidate, failure: NonNullable<ContactTurnState['failure']>): Promise<void>;
   /** Sends `text` as the notice of the platform hold a failed run left (sent while no person took it); its outbound id. */
   deliverOnFailure(requestId: string, text: string): Promise<string>;
 }
@@ -302,6 +304,8 @@ export class ContactSweep {
     let outboundId: string | null = null;
     if (!dropped) {
       if (!turn.ended && !turn.failure && now.getTime() - turn.openedAt.getTime() < CONTACT_TURN_WAIT_MS) return;
+      // (ADR-086) Nobody is waiting for this turn: its first failure is retried instead of handing the case to a person.
+      if (delivery !== 'required' && turn.failure?.attempt === 1) return turns.retry(c, turn.failure);
       const reply = turn.ended && turn.replies.length === 1 ? turn.replies[0]! : null;
       const accepted = reply ? c.agent!.accept(reply.text) : null;
       if (reply && accepted !== null) {

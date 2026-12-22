@@ -161,6 +161,7 @@ describe('(ADR-077 T4) contact turns: the agent writes, the platform holds and c
       },
       state: () => Promise.resolve(turn),
       deliverReply: (stepId, text) => (log.push(`reply:${stepId}:${text}`), Promise.resolve('o-reply')),
+      retry: (c, failure) => (log.push(`retry:${c.sourceRef}:${failure.requestId}`), Promise.resolve()),
       deliverOnFailure: (requestId, text) => (log.push(`failure:${requestId}:${text}`), Promise.resolve('o-failure')),
     };
     const sweep = (mode: 'observe' | 'active', at: Date = options.now ?? NOON, withTurns = true) => new ContactSweep({
@@ -202,7 +203,7 @@ describe('(ADR-077 T4) contact turns: the agent writes, the platform holds and c
     await none.sweep('active').sweep();
     expect(none.decisions[0]).toMatchObject({ rule: 'reference' });
     // The model failed: its platform hold carries the reference text (sent while no person took it), at once.
-    const failed = harness({ turn: ended([], { failure: { requestId: 'h1' } }) });
+    const failed = harness({ turn: ended([], { failure: { requestId: 'h1', reason: 'model_failure', attempt: 2 } }) });
     await failed.sweep('active').sweep();
     expect(failed.log).toEqual(['failure:h1:Referencia\n[baja]']);
     expect(failed.decisions[0]).toMatchObject({ outcome: 'send', rule: 'reference', outboundId: 'o-failure' });
@@ -264,7 +265,7 @@ describe('(ADR-077 T4) contact turns: the agent writes, the platform holds and c
       [ended(['Volvió el stock, ¿lo vemos?']), 'send', 'allowed', 'Volvió el stock, ¿lo vemos?\n[baja]'],
       [ended([], { closing: 'nada nuevo que decir' }), 'dropped', 'declined', 'nada nuevo que decir'],
       [ended(['cuesta 9']), 'dropped', 'refused', 'cuesta 9'],
-      [ended([], { failure: { requestId: 'h1' } }), 'dropped', 'turn_failed', 'Referencia\n[baja]'],
+      [ended([], { failure: { requestId: 'h1', reason: 'model_failure', attempt: 2 } }), 'dropped', 'turn_failed', 'Referencia\n[baja]'],
       [ended([], { ended: false, openedAt: new Date(NOON.getTime() - CONTACT_TURN_WAIT_MS) }), 'dropped', 'turn_timeout', 'Referencia\n[baja]'],
     ];
     for (const [turn, outcome, rule, text] of cases) {
@@ -273,6 +274,17 @@ describe('(ADR-077 T4) contact turns: the agent writes, the platform holds and c
       expect(h.decisions).toEqual([expect.objectContaining({ outcome, rule, text, outboundId: outcome === 'send' ? 'o-reply' : null })]);
       expect(h.log.length).toBe(outcome === 'send' ? 1 : 0);
     }
+  });
+
+  it('(ADR-086) the first failure of a turn nobody waits for is retried, not decided; a required one keeps its reference text', async () => {
+    const failure = { requestId: 'h1', reason: 'model_failure', attempt: 1 };
+    const h = harness({ turn: ended([], { failure }), c: candidate({ agent: { frame: 'marco', delivery: 'optional', accept } }) });
+    await h.sweep('active').sweep();
+    expect(h.log).toEqual(['retry:sales.interest-followup:t1:h1']);
+    expect(h.decisions).toEqual([]);
+    const required = harness({ turn: ended([], { failure }) });
+    await required.sweep('active').sweep();
+    expect(required.log).toEqual(['failure:h1:Referencia\n[baja]']);
   });
 
   it('(ADR-086) never: it works outside hours and frequency, nothing goes; a withheld candidate opens no turn', async () => {
