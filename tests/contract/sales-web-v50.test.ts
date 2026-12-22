@@ -129,15 +129,23 @@ describe("the pack's first skill set", () => {
   });
 });
 
-describe('the advice and closing skills, to add to the set (sales-web-asesoria.skills.json)', () => {
+describe('the advice and closing skills and a correction of cotizacion, to add to the set (sales-web-asesoria.skills.json)', () => {
   const added = readSkillFile(JSON.parse(readFileSync(new URL('../../agents/sales/skills/sales-web-asesoria.skills.json', import.meta.url), 'utf8')));
   const next = withSkills(set, added);
   const load = (text: string) => loadedSkills(next, { texts: [text], observations: [] }).map((s) => s.id);
 
   it('four skills on demand: every call only grows by their line in the index', () => {
-    expect(skillChanges(set, next)).toEqual({ added: ['tallas', 'guia-por-categoria', 'objeciones', 'cierre'], removed: [], changed: [] });
+    expect(skillChanges(set, next)).toEqual({ added: ['tallas', 'guia-por-categoria', 'objeciones', 'cierre'], removed: [], changed: ['cotizacion'] });
     expect(added.every((s) => s.load === 'on_demand')).toBe(true);
-    expect(skillInstructions(next).length - skillInstructions(set).length).toBe(added.reduce((n, s) => n + `\n- ${s.id}: ${s.when}`.length, 0));
+    expect(skillInstructions(next).length - skillInstructions(set).length).toBe(added.reduce((n, s) => (s.id === 'cotizacion' ? n : n + `\n- ${s.id}: ${s.when}`.length), 0));
+  });
+
+  it('the correction of cotizacion is one line: the same quote asked again is resent at once', () => {
+    const [before, after] = [set, next].map((from) => from.skills.find((s) => s.id === 'cotizacion')!);
+    expect({ ...after, text: before!.text }).toEqual(before);
+    const changed = lines(after!.text).filter((l) => !lines(before!.text).includes(l));
+    expect(changed).toHaveLength(1);
+    expect(changed[0]).toContain('send that quoteNumber again with quote.email to the address they already wrote, without asking for it again');
   });
 
   it.each([
