@@ -8,3 +8,4 @@ export * from './composition.js';
 export * from './compiler.js';
 export * from './sources/platform.js';
 export * from './sources/memory.js';
+export * from './sources/skills.js';

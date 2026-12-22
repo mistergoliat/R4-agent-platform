@@ -1,4 +1,5 @@
 import { NEXT_STEP_CAPABILITY_ID, nextStepCapability } from '../capabilities/next-step.js';
+import { loadSkillCapability } from '../capabilities/load-skill.js';
 import { NOTICE_ADDRESS_CAPABILITY_ID, noticeAddressCapability } from '../capabilities/notice-address.js';
 import { loadInitiative, SALES_WEB_CONTACT_RULES, salesInitiativeSource } from './initiative.js';
 import { initiativeGuide } from './initiative-learning.js';
@@ -14,7 +15,8 @@ import { BrevoReplyNotifier, WEB_CHANNEL_ID, WebInboundAdapter, WebOutboundAdapt
 import { STORE_ORDERS_CAPABILITY_ID, STORE_ORDERS_DOMAIN, storeOrdersCapability, type StoreOrdersDeps } from '../capabilities/customer-store-orders.js';
 import { INCOMING_CAPABILITY_ID, INCOMING_DOMAIN, incomingCapability, type IncomingSources } from '../capabilities/catalog-incoming.js';
 import { CapabilityRegistry, type CapabilityRegistration } from '@r4/capability-runtime';
-import { systemClock, type Clock, type Principal } from '@r4/contracts';
+import { LOAD_SKILL_CAPABILITY_ID, systemClock, type Clock, type Principal } from '@r4/contracts';
+import type { SkillSetReader } from '@r4/context-compiler';
 import type { ModelProvider } from '@r4/model-gateway';
 import {
   AutonomyControls,
@@ -142,6 +144,8 @@ export interface SalesProductionWorkerOptions {
   readonly storeGraph?: GraphSource;
   /** (ADR-076) Reads the signed store knowledge entries (the deployment binds it to Core's knowledge entries); required by the knowledge profiles, ignored by every other. */
   readonly storeKnowledge?: StoreKnowledgeRead;
+  /** (ADR-085) The skill sets in force, for a profile that grants skills.load; absent: it runs with its definition's instructions. */
+  readonly skillSets?: SkillSetReader;
   /** The durable production store (autonomy controls, delivery state), composed by the deployment. */
   readonly store: ProductionStore;
   readonly production: { readonly config: ProductionConfig };
@@ -385,6 +389,9 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
   if (capabilityAvailability(profile, NOTICE_ADDRESS_CAPABILITY_ID).available) capabilities.registerWrite(noticeAddressCapability({ conversation: options.store, notices: options.replyNotices ?? null }));
   // (ADR-086) The conversation's next step: a note the initiative source reads.
   if (capabilityAvailability(profile, NEXT_STEP_CAPABILITY_ID).available) capabilities.registerWrite(nextStepCapability());
+  // (ADR-085) The agent may ask for a skill of its set the platform did not load.
+  const skills = capabilityAvailability(profile, LOAD_SKILL_CAPABILITY_ID).available;
+  if (skills) capabilities.register(loadSkillCapability({ sets: options.skillSets ?? null, name: salesAgentOf(profile).agentId, now: () => clock.now() }));
   const storeOrders = composeStoreOrders(profile, options, capabilities);
   const incoming = composeIncoming(profile, options, capabilities);
   // (R4-J4-R4) v8: the Customer reads and the identity verification; every other profile leaves Customer UNAVAILABLE.
@@ -422,6 +429,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
         ...(storeKnowledge ? [new SalesStoreKnowledgeContextSource(options.storeKnowledge!, options.logger)] : []),
         ...(SALES_TEAM_HOURS_PROFILES.has(profileLabel(profile)) ? [new SalesTeamHoursContextSource()] : []),
       ],
+      ...(skills && options.skillSets ? { skills: options.skillSets } : {}),
       actionPolicy: salesActionPolicyFor(profile),
       admission: controls,
       presence: { executionMode: 'production', runtimeProfile: profileLabel(profile) },

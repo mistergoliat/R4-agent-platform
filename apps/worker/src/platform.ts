@@ -3,7 +3,7 @@ import { PlatformError, systemClock, uuidV7Generator, type Clock, type IdGenerat
 import { AgentKernel } from '@r4/agent-kernel';
 import { AgentRegistry } from '@r4/agent-registry';
 import { ActionExecutor, type CapabilityRegistry } from '@r4/capability-runtime';
-import { ContextCompiler, MemoryContextSource, platformContextSources, type ContextCompactor, type ContextSource } from '@r4/context-compiler';
+import { ContextCompiler, MemoryContextSource, platformContextSources, type ContextCompactor, type ContextSource, type SkillSetReader } from '@r4/context-compiler';
 import { DefaultModelGateway, RequestRateLimiter, type ModelProvider } from '@r4/model-gateway';
 import { createLogger } from '@r4/observability';
 import {
@@ -39,6 +39,8 @@ export interface WorkerBindings {
   readonly compactor?: ContextCompactor;
   /** Additional context sources (e.g. domain state owned outside the Core), registered after the platform's. */
   readonly contextSources?: readonly ContextSource[];
+  /** (ADR-085) The signed skill sets of the served agents. Absent ⇒ every agent runs with its definition's instructions. */
+  readonly skills?: SkillSetReader;
   /**
    * R4-D: the deterministic action policy (typed rule set, versioned and
    * hashed). Defaults to the platform's conservative DEFAULT_ACTION_POLICY.
@@ -122,8 +124,9 @@ export async function createWorkerPlatform(config: WorkerConfig, bindings: Worke
     const rateLimiter = config.modelMaxRequestsPerMinute === undefined ? {} : { rateLimiter: new RequestRateLimiter(config.modelMaxRequestsPerMinute) };
     logger.info({ event: 'model.rate_guard', maxRequestsPerMinute: config.modelMaxRequestsPerMinute ?? 'unlimited' }, 'model request-rate budget');
     const kernel = new AgentKernel({ gateway: new DefaultModelGateway({ provider: bindings.modelProvider, logger, ...rateLimiter, ...(config.modelRetryDelayMs ? { retryDelayMs: config.modelRetryDelayMs } : {}) }), logger });
+    const memory = new PostgresMemoryStore(pool);
     const context = new ContextCompiler({
-      sources: [...platformContextSources(), new MemoryContextSource(new PostgresMemoryStore(pool)), ...(bindings.contextSources ?? [])],
+      sources: [...platformContextSources(bindings.skills ? { sets: bindings.skills, memory } : undefined), new MemoryContextSource(memory), ...(bindings.contextSources ?? [])],
       policy: config.context,
       compactor: bindings.compactor ?? null,
       logger,

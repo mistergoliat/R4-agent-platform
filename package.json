@@ -86,6 +86,7 @@
     "production:sales:worker": "node agents/sales/dist/cli/production.js --worker",
     "production:sales:web-gateway": "node agents/sales/dist/cli/production.js --web-gateway",
     "initiative": "node agents/sales/dist/cli/initiative.js",
+    "skills": "node agents/sales/dist/cli/skills.js",
     "production:sales:meta-gateway": "node agents/sales/dist/cli/production.js --meta-gateway",
     "production:sales:meta-check": "node agents/sales/dist/cli/production.js --meta-check",
     "production:sales:control": "node agents/sales/dist/cli/production-control.js",
