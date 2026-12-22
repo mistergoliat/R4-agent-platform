@@ -2,10 +2,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { createGatewayPlatform, type GatewayPlatform } from '@r4/channel-gateway';
 import { cachedSkillSets, type SkillSetReader } from '@r4/context-compiler';
-import { LOAD_SKILL_CAPABILITY_ID, skillInstructions, skillSetKind } from '@r4/contracts';
+import { LOAD_SKILL_CAPABILITY_ID, skillInstructions, skillSetKind, systemClock } from '@r4/contracts';
 import { FakeModelProvider, type ModelRequest } from '@r4/model-gateway';
 import { createSilentLogger } from '@r4/observability';
-import { PostgresArtifacts, PostgresObservationStore, PostgresProductionStore, type Pool } from '@r4/persistence-postgres';
+import { PostgresArtifacts, PostgresIncidents, PostgresInsights, PostgresObservationStore, PostgresProductionStore, type Pool } from '@r4/persistence-postgres';
 import { loadProductionConfig } from '@r4/live-ops';
 import { createWorkerPlatform, type WorkerPlatform } from '@r4/worker';
 import { FixtureCatalog, FixtureQuoteV2Service, FixtureShipping, type CatalogPort, type QuoteV2Service, type ShippingService } from '@r4-adapters/domains';
@@ -135,6 +135,11 @@ describe('ADR-085: sales-web@50 runs with the signed skills', () => {
     const [quote] = await says('necesito una cotización');
     expect(quote!.skills).toEqual(['skill:sales-web.cotizacion', 'skill:sales-web.gimnasio']);
     expect((await pool.query("select distinct item_id from context_snapshot_items where item_id like 'skill:%' order by 1")).rows).toEqual([{ item_id: 'skill:sales-web.cotizacion' }, { item_id: 'skill:sales-web.gimnasio' }]);
+
+    // What the console shows: in how many conversations each one was loaded.
+    const insights = new PostgresInsights(pool, systemClock, new PostgresIncidents(pool, systemClock));
+    expect(await insights.skillUsage('sales-web', 7)).toMatchObject({ tasks: 1, skills: { cotizacion: 1, gimnasio: 1 } });
+    expect(await insights.skillUsage('other', 7)).toMatchObject({ tasks: 0, skills: {} });
 
     // A correction: one skill changes, the rest is the same version of the agent. Then back, by signing the older one.
     const fixed = withSkills(set, [{ ...set.skills.find((s) => s.id === 'cotizacion')!, text: 'Formal quote\n- Corrected.' }]);

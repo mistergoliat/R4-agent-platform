@@ -10,6 +10,9 @@ import {
   handoffTakeoverSchema,
   inputSubmissionSchema,
   humanResponseSchema,
+  SKILL_SET_KIND_PREFIX,
+  skillSetSchema,
+  slugSchema,
   trustedHumanContextSchema,
   type Principal,
   type TrustedHumanContext,
@@ -517,6 +520,13 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
           return insights.versions(parse(windowQuery(14), request.query, 'query').days);
         }),
       );
+      // ADR-085: in how many conversations each on-demand skill of a set was loaded.
+      app.get('/v1/skills/:set/usage', (request) =>
+        inContext(request, async () => {
+          reader(request);
+          return insights.skillUsage(parse(z.strictObject({ set: slugSchema }), request.params, 'path').set, parse(windowQuery(7), request.query, 'query').days);
+        }),
+      );
       app.get('/v1/quality/funnel', (request) =>
         inContext(request, async () => {
           reader(request);
@@ -590,6 +600,31 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
           reader(request);
           parse(z.strictObject({}), request.query, 'query');
           return { versions: await artifacts.versions(parse(kindParams, request.params, 'path').kind) };
+        }),
+      );
+      // One version with its content: what a person compares with the current one before signing it.
+      const versionParams = kindParams.extend({ version: z.string().regex(/^[1-9]\d{0,8}$/).transform(Number) });
+      app.get('/v1/artifacts/:kind/versions/:version', (request) =>
+        inContext(request, async () => {
+          reader(request);
+          parse(z.strictObject({}), request.query, 'query');
+          const { kind, version } = parse(versionParams, request.params, 'path');
+          const found = await artifacts.version(kind, version);
+          if (!found) throw new PlatformError('not_found', 'artifact_version_not_found', `${kind} v${version} not found`);
+          return { version: found };
+        }),
+      );
+      // ADR-085: a person's correction of a skill set, as a new unsigned version. Every other kind is built by its pack.
+      // `baseVersion`: the signed version the person was editing (null: none), so signing over a newer one is refused.
+      const skillKindParams = z.strictObject({ kind: kindParams.shape.kind.startsWith(SKILL_SET_KIND_PREFIX) });
+      const skillVersionBody = z.strictObject({ content: skillSetSchema, baseVersion: z.number().int().positive().nullable(), note: z.string().trim().min(1).max(500) });
+      app.post('/v1/artifacts/:kind/versions', (request, reply) =>
+        inContext(request, async () => {
+          const operator = operatorWith(request, 'artifact.curate');
+          const { kind } = parse(skillKindParams, request.params, 'path');
+          const { content, baseVersion, note } = parse(skillVersionBody, request.body ?? undefined, 'body');
+          const { version, created } = await artifacts.createVersion({ kind, content, createdBy: operator.humanRef, note, ...(baseVersion === null ? {} : { baseVersion }) });
+          return reply.status(created ? 201 : 200).send({ version, created });
         }),
       );
       app.get('/v1/artifacts/:kind/proposals', (request) =>
