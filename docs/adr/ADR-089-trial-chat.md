@@ -21,7 +21,8 @@
 `npm run production:sales:trial` escucha solo en el propio servidor, para la consola. El primer mensaje a un bot lo carga
 con la misma composición que atendería a sus clientes (`createGatewayPlatform` y `createWorkerPlatform`). Quedan cargados
 tres como máximo: sale el que lleva más tiempo sin uso cuando otro necesita el lugar, y uno sin uso sale a los cinco
-minutos. Uno que está respondiendo no sale nunca. Todo lo durable está en PostgreSQL: un bot que vuelve, o el proceso
+minutos. Uno que está respondiendo no sale nunca. Todos comparten las conexiones a la base del proceso (cinco): cargar un
+bot no abre ninguna más. Todo lo durable está en PostgreSQL: un bot que vuelve, o el proceso
 después de un reinicio, encuentra sus conversaciones.
 
 ## Decisión 2 — Lo único simulado es el proveedor del canal

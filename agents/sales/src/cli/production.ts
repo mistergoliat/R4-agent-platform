@@ -473,7 +473,7 @@ async function trial(): Promise<void> {
   const logger = createLogger({ service: 'r4-trial', level: logLevel });
   // US$ 2 a day (owner, ADR-054 D2) unless the deployment says otherwise.
   const budget = loadWebBudget({ ...process.env, R4_WEB_DAILY_SPEND_CAP_USD: process.env.R4_TRIAL_DAILY_SPEND_CAP_USD?.trim() || '2' })!;
-  const pool = createPool({ connectionString: databaseUrl, logger, applicationName: 'r4-trial', max: 4 });
+  const pool = createPool({ connectionString: databaseUrl, logger, applicationName: 'r4-trial', max: 5 });
   await assertTrialGround(process.env, pool);
   startSalesWorkCalendar(process.env, logger);
   const artifacts = new PostgresArtifacts(pool);

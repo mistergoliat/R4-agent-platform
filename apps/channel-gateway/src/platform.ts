@@ -83,6 +83,8 @@ export interface GatewayOverrides {
   readonly logger?: Logger;
   readonly clock?: Clock;
   readonly ids?: IdGenerator;
+  /** The process's own pool, shared by several platforms (ADR-089): whoever opened it closes it. Absent: one of its own. */
+  readonly pool?: Pool;
 }
 
 export interface GatewayPlatform {
@@ -155,7 +157,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
   const logger = overrides.logger ?? createLogger({ service: 'r4-channel-gateway', level: config.logLevel });
   const clock = overrides.clock ?? systemClock;
   const ids = overrides.ids ?? uuidV7Generator(clock);
-  const pool = createPool({ connectionString: config.databaseUrl, logger, applicationName: `r4-gateway:${config.gatewayId}`.slice(0, 63), max: config.dbPoolMax });
+  const pool = overrides.pool ?? createPool({ connectionString: config.databaseUrl, logger, applicationName: `r4-gateway:${config.gatewayId}`.slice(0, 63), max: config.dbPoolMax });
   try {
     const status = await migrationStatus(pool);
     if (status.pending.length > 0 || status.modified.length > 0) {
@@ -389,11 +391,11 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
         if (started && config.dispatch) await dispatcher.stop();
         await inspection?.stop();
         await app.close();
-        await pool.end();
+        if (!overrides.pool) await pool.end();
       },
     };
   } catch (error) {
-    await pool.end().catch(() => undefined);
+    if (!overrides.pool) await pool.end().catch(() => undefined);
     throw error;
   }
 }

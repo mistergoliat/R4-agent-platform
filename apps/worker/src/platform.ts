@@ -79,6 +79,8 @@ export interface WorkerOverrides {
   readonly logger?: Logger;
   readonly clock?: Clock;
   readonly ids?: IdGenerator;
+  /** The process's own pool, shared by several platforms (ADR-089): whoever opened it closes it. Absent: one of its own. */
+  readonly pool?: Pool;
 }
 
 export interface WorkerPlatform {
@@ -106,7 +108,7 @@ export async function createWorkerPlatform(config: WorkerConfig, bindings: Worke
   const logger = overrides.logger ?? createLogger({ service: 'r4-worker', level: config.logLevel });
   const clock = overrides.clock ?? systemClock;
   const ids = overrides.ids ?? uuidV7Generator(clock);
-  const pool = createPool({ connectionString: config.databaseUrl, logger, applicationName: `r4-worker:${config.workerId}`.slice(0, 63), max: config.dbPoolMax });
+  const pool = overrides.pool ?? createPool({ connectionString: config.databaseUrl, logger, applicationName: `r4-worker:${config.workerId}`.slice(0, 63), max: config.dbPoolMax });
 
   try {
     const status = await migrationStatus(pool);
@@ -173,11 +175,11 @@ export async function createWorkerPlatform(config: WorkerConfig, bindings: Worke
       logger,
       async close() {
         await worker.stop();
-        await pool.end();
+        if (!overrides.pool) await pool.end();
       },
     };
   } catch (error) {
-    await pool.end().catch(() => undefined);
+    if (!overrides.pool) await pool.end().catch(() => undefined);
     throw error;
   }
 }

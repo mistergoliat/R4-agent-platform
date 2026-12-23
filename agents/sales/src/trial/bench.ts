@@ -15,7 +15,7 @@ import { TRIAL_BOTS, TRIAL_VERSION_FROM, trialBase, trialBot, trialMetaSet, tria
 type Env = Readonly<Record<string, string | undefined>>;
 
 export interface TrialBenchOptions {
-  /** The trial conversations' database: never production's (`assertTrialGround`). */
+  /** The trial conversations' database: never production's (`assertTrialGround`). Every bot uses this pool: a loaded one opens no connections of its own. */
   readonly pool: pg.Pool;
   readonly env: Env;
   readonly logger: Logger;
@@ -235,10 +235,10 @@ export class TrialBench {
       loadWorkerConfig(env),
       // `test` presence: a trial worker never counts as the worker of a channel's customers.
       { ...this.#o.composeWorker(production, skills), presence: { executionMode: 'test', runtimeProfile: profileLabel(bot.profile) }, servedAgents: [{ agentId, version }] },
-      { logger },
+      { logger, pool },
     );
     try {
-      const gateway = await createGatewayPlatform(loadGatewayConfig(env), { ...bindings, taskFactory: salesConversationTaskFactory(pool, version, agentId) }, { logger });
+      const gateway = await createGatewayPlatform(loadGatewayConfig(env), { ...bindings, taskFactory: salesConversationTaskFactory(pool, version, agentId) }, { logger, pool });
       gateway.start();
       worker.worker.start();
       logger.info({ event: 'trial.bot.loaded', bot: bot.id, version, live: this.#live.size }, 'trial bot loaded');
@@ -255,7 +255,7 @@ export class TrialBench {
     return {
       ...Object.fromEntries(Object.entries(this.#o.env).filter(([name]) => KEPT_ENV.test(name))),
       R4_EXECUTION_MODE: 'production', R4_PROD_POLICY_PROFILE: profileLabel(bot.profile), R4_PROD_ROLLOUT_PERCENT: '100', R4_PROD_DISPATCH_POLL_MS: '500',
-      R4_WORKER_ID: `trial-worker:${bot.id}:${version}`, R4_GATEWAY_ID: `trial-gateway:${bot.id}:${version}`, R4_WORKER_POLL_MS: '500', R4_DB_POOL_MAX: '2',
+      R4_WORKER_ID: `trial-worker:${bot.id}:${version}`, R4_GATEWAY_ID: `trial-gateway:${bot.id}:${version}`, R4_WORKER_POLL_MS: '500',
       // Nobody uses these: the message enters after the channel's signature check and `accepted` is the only provider.
       ...(bot.channel === 'web'
         ? { R4_WEB_ACCOUNT_REF: account, R4_WEB_SHARED_SECRET: secret, R4_WEB_EDGE_URL: 'http://127.0.0.1:9' }
