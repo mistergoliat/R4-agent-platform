@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { agentDefinitionSchema, type AgentDefinition } from '@r4/contracts';
+import { agentDefinitionSchema, skillInstructions, type AgentDefinition } from '@r4/contracts';
 import { profileLabel, type ProductionProfile } from '@r4/live-ops';
 import { META_CONTRACT_REF, type MetaSurface } from '@r4-adapters/meta';
-import { SALES_FACEBOOK_AGENT_ID, SALES_INSTAGRAM_AGENT_ID } from '../ids.js';
+import { SALES_BRANDS, SALES_FACEBOOK_AGENT_ID, SALES_INSTAGRAM_AGENT_ID } from '../ids.js';
 import { SALES_WEB_PROFILE_V1 } from './profile-web.js';
+import { readSkillFile } from './skill-set.js';
 import { DESK_DOMAIN, DESK_INGEST_CONTRACT_REF, DESK_OPPORTUNITY_CAPABILITY_ID } from '../capabilities/desk-opportunity.js';
 
 /**
@@ -65,7 +66,47 @@ const withKnowledge = (v3: ProductionProfile, description: string): ProductionPr
 export const SALES_INSTAGRAM_PROFILE_V4 = withKnowledge(SALES_INSTAGRAM_PROFILE_V3, 'sales-instagram@3 pinned to definition v4 and composed with the signed store knowledge (ADR-076): store facts the team confirmed and the owner signed are answered directly instead of consulting; never over the catalog. Everything else is v3\'s.');
 export const SALES_FACEBOOK_PROFILE_V4 = withKnowledge(SALES_FACEBOOK_PROFILE_V3, 'sales-facebook@3 pinned to definition v4 and composed with the signed store knowledge (ADR-076): store facts the team confirmed and the owner signed are answered directly instead of consulting; never over the catalog. Everything else is v3\'s.');
 
-export const SALES_META_PROFILES: readonly ProductionProfile[] = Object.freeze([SALES_INSTAGRAM_PROFILE_V1, SALES_FACEBOOK_PROFILE_V1, SALES_INSTAGRAM_PROFILE_V2, SALES_FACEBOOK_PROFILE_V2, SALES_INSTAGRAM_PROFILE_V3, SALES_FACEBOOK_PROFILE_V3, SALES_INSTAGRAM_PROFILE_V4, SALES_FACEBOOK_PROFILE_V4]);
+/**
+ * (ADR-088) One voice per account. @5 of Pesas Chile is @4 with the voice of its account (one agent per network, owner
+ * 2026-11-25); a brand (HWM, Obelix, Promachine) is one agent for both networks, with a profile for each. Capabilities,
+ * policy and domains are @4's: only the text of the agent changes.
+ */
+const withVoice = (v4: ProductionProfile, profileId: string, version: number, description: string): ProductionProfile => Object.freeze({ ...v4, profileId, version, description } satisfies ProductionProfile);
+
+export const SALES_INSTAGRAM_PROFILE_V5 = withVoice(SALES_INSTAGRAM_PROFILE_V4, SALES_INSTAGRAM_AGENT_ID, 5, 'sales-instagram@4 with the voice of Pesas Chile (ADR-088); everything else is v4\'s.');
+export const SALES_FACEBOOK_PROFILE_V5 = withVoice(SALES_FACEBOOK_PROFILE_V4, SALES_FACEBOOK_AGENT_ID, 5, 'sales-facebook@4 with the voice of Pesas Chile (ADR-088); everything else is v4\'s.');
+export const SALES_BRAND_PROFILES: readonly ProductionProfile[] = Object.freeze(
+  SALES_BRANDS.flatMap((brand) => [
+    withVoice(SALES_INSTAGRAM_PROFILE_V4, `brand-${brand}-instagram`, 1, `The ${brand} brand's own Instagram account (ADR-088): the brand's voice and only its products; capabilities and policy of sales-instagram@4.`),
+    withVoice(SALES_FACEBOOK_PROFILE_V4, `brand-${brand}-facebook`, 1, `The ${brand} brand's own Facebook Page (ADR-088): the brand's voice and only its products; capabilities and policy of sales-facebook@4.`),
+  ]),
+);
+
+/**
+ * (ADR-088) The text of each agent: these pieces of skills/social.skills.json, then the ones every account shares.
+ * ponytail: the file holds the current text only; a changed text is a new version, and an older one runs as registered.
+ */
+const SHARED_PIECES = ['red', 'conversacion', 'productos', 'verdad', 'capacidades', 'consultas', 'contactos', 'registro', 'revision'];
+const VOICES: Readonly<Record<string, { readonly displayName: string; readonly pieces: readonly string[] }>> = {
+  'sales-instagram@5': { displayName: 'Pesas Chile (Instagram Direct)', pieces: ['pesin-instagram', 'voz-pesas-chile'] },
+  'sales-facebook@5': { displayName: 'Pesas Chile (Messenger)', pieces: ['pesin-facebook', 'voz-pesas-chile'] },
+  'brand-hwm@1': { displayName: 'HWM (Instagram and Facebook)', pieces: ['voz-hwm', 'cuenta-de-marca'] },
+  'brand-obelix@1': { displayName: 'Obelix (Instagram and Facebook)', pieces: ['voz-obelix', 'cuenta-de-marca'] },
+  'brand-promachine@1': { displayName: 'Promachine (Instagram and Facebook)', pieces: ['voz-promachine', 'cuenta-de-marca'] },
+};
+
+function voiceInstructions(pieces: readonly string[]): string {
+  const file = readSkillFile(JSON.parse(readFileSync(fileURLToPath(new URL('../../skills/social.skills.json', import.meta.url)), 'utf8')));
+  return skillInstructions({
+    skills: [...pieces, ...SHARED_PIECES].map((id) => {
+      const piece = file.find((s) => s.id === id);
+      if (!piece) throw new Error(`social.skills.json has no piece "${id}"`);
+      return piece;
+    }),
+  });
+}
+
+export const SALES_META_PROFILES: readonly ProductionProfile[] = Object.freeze([SALES_INSTAGRAM_PROFILE_V1, SALES_FACEBOOK_PROFILE_V1, SALES_INSTAGRAM_PROFILE_V2, SALES_FACEBOOK_PROFILE_V2, SALES_INSTAGRAM_PROFILE_V3, SALES_FACEBOOK_PROFILE_V3, SALES_INSTAGRAM_PROFILE_V4, SALES_FACEBOOK_PROFILE_V4, SALES_INSTAGRAM_PROFILE_V5, SALES_FACEBOOK_PROFILE_V5, ...SALES_BRAND_PROFILES]);
 /** The definition (agent id and version) each Meta profile pins. */
 const SALES_META_AGENTS: Readonly<Record<string, { readonly agentId: string; readonly version: number }>> = Object.freeze({
   'sales-instagram@1': { agentId: SALES_INSTAGRAM_AGENT_ID, version: 1 },
@@ -76,6 +117,9 @@ const SALES_META_AGENTS: Readonly<Record<string, { readonly agentId: string; rea
   'sales-facebook@3': { agentId: SALES_FACEBOOK_AGENT_ID, version: 3 },
   'sales-instagram@4': { agentId: SALES_INSTAGRAM_AGENT_ID, version: 4 },
   'sales-facebook@4': { agentId: SALES_FACEBOOK_AGENT_ID, version: 4 },
+  'sales-instagram@5': { agentId: SALES_INSTAGRAM_AGENT_ID, version: 5 },
+  'sales-facebook@5': { agentId: SALES_FACEBOOK_AGENT_ID, version: 5 },
+  ...Object.fromEntries(SALES_BRANDS.flatMap((brand) => ['instagram', 'facebook'].map((network) => [`brand-${brand}-${network}@1`, { agentId: `brand-${brand}`, version: 1 }]))),
 });
 
 export function salesMetaProfile(label: string): ProductionProfile | null {
@@ -92,8 +136,15 @@ export function salesMetaAgentOf(profile: ProductionProfile): { readonly agentId
 }
 
 export function loadSalesMetaAgentDefinition(agentId: string, version = 1): AgentDefinition {
-  if (agentId !== SALES_INSTAGRAM_AGENT_ID && agentId !== SALES_FACEBOOK_AGENT_ID) throw new Error(`${agentId} is not a Sales Meta agent`);
-  const definition = agentDefinitionSchema.parse(JSON.parse(readFileSync(fileURLToPath(new URL(`../../candidates/${agentId}.v${version}.candidate.json`, import.meta.url)), 'utf8')));
+  const voice = VOICES[`${agentId}@${version}`];
+  if (!voice && agentId !== SALES_INSTAGRAM_AGENT_ID && agentId !== SALES_FACEBOOK_AGENT_ID) throw new Error(`${agentId} is not a Sales Meta agent`);
+  const candidate = (name: string): unknown => JSON.parse(readFileSync(fileURLToPath(new URL(`../../candidates/${name}.candidate.json`, import.meta.url)), 'utf8'));
+  // A voice changes only who speaks and how: task types, scopes, model needs and budgets are sales-instagram@4's.
+  const definition = agentDefinitionSchema.parse(
+    voice
+      ? { ...(candidate('sales-instagram.v4') as AgentDefinition), agentId, version, displayName: voice.displayName, description: `${voice.displayName}: the voice of the account over the shared rules of direct messages (ADR-088, skills/social.skills.json).`, instructions: voiceInstructions(voice.pieces) }
+      : candidate(`${agentId}.v${version}`),
+  );
   if (definition.agentId !== agentId || definition.version !== version) throw new Error(`${agentId}.v${version}.candidate.json does not declare ${agentId}@${version}`);
   return definition;
 }

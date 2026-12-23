@@ -3,7 +3,7 @@ import type { ActionPolicyConfigurationInput } from '@r4/policy-engine';
 import { CUSTOMER_PURCHASE_HISTORY_CAPABILITY_ID } from '../capabilities/customer-v2.js';
 import { IDENTITY_VERIFICATION_CAPABILITY_IDS } from '../capabilities/identity-verification.js';
 import type { SalesAgentDefinitionVersion } from '../definition.js';
-import { CAPABILITY_IDS } from '../ids.js';
+import { CAPABILITY_IDS, SALES_BRAND_VOICE_LABELS } from '../ids.js';
 import { SALES_DOMAINS, SALES_PRODUCTION_PROFILE } from './profile.js';
 import { SALES_PRODUCTION_PROFILE_V2_CANDIDATE } from './profile-v2.js';
 import { SALES_PRODUCTION_PROFILE_V3 } from './profile-v3.js';
@@ -91,7 +91,7 @@ export function salesActionPolicyFor(profile: ProductionProfile): ActionPolicyCo
   if (['sales-web@28', 'sales-web@29', 'sales-web@30', 'sales-web@31', 'sales-web@32', 'sales-web@33', 'sales-web@34', 'sales-web@35', 'sales-web@36', 'sales-web@38', 'sales-web@40', 'sales-web@41', 'sales-web@42', 'sales-web@44', 'sales-web@45', 'sales-web@46', 'sales-web@47', 'sales-web@48', 'sales-web@49', 'sales-web@50', 'sales-web@51', 'sales-web@52'].includes(profileLabel(profile))) return SALES_WEB_NOTICE_ACTION_POLICY;
   // (ADR-062 O1, all channels) The WhatsApp lane @27 and the Meta v2 profiles also record opportunities.
   if (['sales-production@27', 'sales-production@28', 'sales-production@29', 'sales-production@30', 'sales-production@31', 'sales-production@32'].includes(profileLabel(profile))) return SALES_PRODUCTION_DESK_ACTION_POLICY;
-  if (['sales-instagram@2', 'sales-facebook@2', 'sales-instagram@3', 'sales-instagram@4', 'sales-facebook@3', 'sales-facebook@4'].includes(profileLabel(profile))) return SALES_META_DESK_ACTION_POLICY;
+  if ([...SALES_BRAND_VOICE_LABELS, 'sales-instagram@2', 'sales-facebook@2', 'sales-instagram@3', 'sales-instagram@4', 'sales-facebook@3', 'sales-facebook@4'].includes(profileLabel(profile))) return SALES_META_DESK_ACTION_POLICY;
   return isCustomerIdentityProfile(profile) ? SALES_PRODUCTION_V8_ACTION_POLICY : salesProductionActionPolicy(profile);
 }
 
