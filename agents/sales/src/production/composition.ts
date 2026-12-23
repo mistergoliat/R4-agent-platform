@@ -71,7 +71,8 @@ import { GATEWAY_ONLY_ENV, salesGatewayInspection } from './gateway-identity.js'
 import { SALES_IMAGE_PERCEPTION_INSTRUCTIONS, SALES_TRANSCRIPTION_PROMPT, SalesMediaPerceiver } from './media-perception.js';
 import { salesHumanRequestNotice, salesRunFailureNotice } from './service-hours.js';
 import { configuredMediaPerception } from '../model.js';
-import { catalogCapabilities, catalogProductsContextCapability } from '../capabilities/catalog.js';
+import { catalogCapabilities, catalogProductsContextCapability, type StoreStockRead } from '../capabilities/catalog.js';
+import { storeStockRead } from '../capabilities/store-stock.js';
 import { withWebProgress, type WebProgressReporter } from './web-progress.js';
 import { loadWebBudget, ntfyBudgetNotifier, startWebBudgetReporter } from './web-budget.js';
 import { F1_COMMERCIAL_POLICY_V2_VERSION, F1_COMMERCIAL_POLICY_VERSION, type CommercialEligibility } from '../capabilities/commercial-snapshot.js';
@@ -101,7 +102,7 @@ import { catalogBuildStepCapability, catalogReplacementsCapability, graphReader,
 import { catalogWithFacts, type ProductFactsSource } from './product-facts.js';
 import type { CatalogDiscoverPort } from '@r4-adapters/catalog-http';
 import { checkoutPurchaseStatusCapability, checkoutRequestLinkCapability, checkoutStartPurchaseCapability } from '../capabilities/checkout.js';
-import { SALES_SHORT_OFFER_PROFILES, SALES_TEAM_HOURS_PROFILES, SALES_WEB_BAD_RATING_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_PROFILES, SALES_WEB_QUOTE_PROFILES, SALES_WEB_REPLY_FIRST_PROFILES, isSalesWebProfile, salesBadRatingFrame, salesWebAgentVersion, salesWebProfile } from './profile-web.js';
+import { SALES_SHORT_OFFER_PROFILES, SALES_STORE_STOCK_PROFILES, SALES_TEAM_HOURS_PROFILES, SALES_WEB_BAD_RATING_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_PROFILES, SALES_WEB_QUOTE_PROFILES, SALES_WEB_REPLY_FIRST_PROFILES, isSalesWebProfile, salesBadRatingFrame, salesWebAgentVersion, salesWebProfile } from './profile-web.js';
 import { LANE_CAPABILITY_IDS, SALES_WEB_AGENT_ID } from '../ids.js';
 import { MetaInboundAdapter, MetaOutboundAdapter, describeMetaChannelConfig, loadMetaChannelConfig, type MetaFetch, type MetaSurface } from '@r4-adapters/meta';
 import { SALES_META_PROFILES, isSalesMetaProfile, salesMetaAgentOf, salesMetaProfile } from './profile-meta.js';
@@ -261,12 +262,14 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
   if (capabilityAvailability(profile, CAPABILITY_IDS.workspaceUpdate).available && !autonomousQuotes) {
     capabilities.registerWrite(workspaceCapability({ store: sales, catalog, clock }));
   }
+  // (ADR-087) One copy of the store's levels for the product reads and the arrivals read.
+  const storeStock = storeStockOf(profile, options);
   if (catalogReal) {
     // READ capabilities offered to the model; they execute through the CapabilityInvoker only.
     // (F1-COMMERCIAL-POLICY-v3) Under an F1 policy, a discounted product says whether its promotional price can be quoted.
     const commercial = salesCommercialEligibility(profile, options.promotionalQuotes === true);
     const signedGraph = nextVersion ? graphReader(options.storeGraph!) : null;
-    const productReads = { variantAvailability: SALES_VARIANT_AVAILABILITY_PROFILES.has(profileLabel(profile)) || isSalesWebProfile(profile) || isSalesMetaProfile(profile), stockCount: SALES_STOCK_COUNT_PROFILES.has(profileLabel(profile)), promotions: commercial ? { eligibility: commercial, now: () => clock.now() } : null, ...(signedGraph ? { upgrades: (key: string) => signedUpgradeOf(signedGraph(), key) } : {}) };
+    const productReads = { variantAvailability: SALES_VARIANT_AVAILABILITY_PROFILES.has(profileLabel(profile)) || isSalesWebProfile(profile) || isSalesMetaProfile(profile), stockCount: SALES_STOCK_COUNT_PROFILES.has(profileLabel(profile)), promotions: commercial ? { eligibility: commercial, now: () => clock.now() } : null, ...(signedGraph ? { upgrades: (key: string) => signedUpgradeOf(signedGraph(), key) } : {}), ...storeStock };
     const [catalogSearch, productContext] = catalogCapabilities(catalog, productReads);
     capabilities.register(progress(catalogSearch));
     capabilities.register(progress(productContext));
@@ -393,7 +396,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
   const skills = capabilityAvailability(profile, LOAD_SKILL_CAPABILITY_ID).available;
   if (skills) capabilities.register(loadSkillCapability({ sets: options.skillSets ?? null, name: salesAgentOf(profile).agentId, now: () => clock.now() }));
   const storeOrders = composeStoreOrders(profile, options, capabilities);
-  const incoming = composeIncoming(profile, options, capabilities);
+  const incoming = composeIncoming(profile, options, capabilities, storeStock);
   // (R4-J4-R4) v8: the Customer reads and the identity verification; every other profile leaves Customer UNAVAILABLE.
   const customerIdentity = isCustomerIdentityProfile(profile);
   if (customerIdentity) composeCustomerIdentity(profile, options, capabilities);
@@ -455,14 +458,21 @@ export function composeStoreOrders(profile: ProductionProfile, options: Pick<Sal
   return true;
 }
 
+/** (ADR-087) What the physical store has, read from the desk over its signed channel, only in the profiles that declare it. */
+function storeStockOf(profile: ProductionProfile, options: Pick<SalesProductionWorkerOptions, 'deskIngest' | 'logger'>): { storeStock?: StoreStockRead } {
+  if (!SALES_STORE_STOCK_PROFILES.has(profileLabel(profile))) return {};
+  if (!options.deskIngest) throw new Error(`refusing production composition: ${profileLabel(profile)} reads the physical store's stock but the sales desk is not configured (R4_DESK_INGEST_URL, R4_DESK_INGEST_KEY)`);
+  return { storeStock: storeStockRead(options.deskIngest, { onLoad: (event) => options.logger.info({ event: 'sales.store_stock.load', ...event }, 'store stock loaded') }) };
+}
+
 /**
  * (ADR-066) catalog.incoming@1, only where the profile grants it, and never without Master configured (fails closed).
  * True when composed (its domain is then bound REAL).
  */
-export function composeIncoming(profile: ProductionProfile, options: Pick<SalesProductionWorkerOptions, 'incoming' | 'logger'>, capabilities: CapabilityRegistry): boolean {
+export function composeIncoming(profile: ProductionProfile, options: Pick<SalesProductionWorkerOptions, 'incoming' | 'logger'>, capabilities: CapabilityRegistry, store: { storeStock?: StoreStockRead } = {}): boolean {
   if (!capabilityAvailability(profile, INCOMING_CAPABILITY_ID).available) return false;
   if (!options.incoming) throw new Error(`refusing production composition: ${profileLabel(profile)} reads incoming imports but Master is not configured (R4_MASTER_BASE_URL, R4_MASTER_API_TOKEN)`);
-  capabilities.register(incomingCapability({ sources: options.incoming, onOutcome: (event) => options.logger.info({ event: 'sales.incoming', ...event }, 'incoming imports read') }));
+  capabilities.register(incomingCapability({ sources: options.incoming, ...store, onOutcome: (event) => options.logger.info({ event: 'sales.incoming', ...event }, 'incoming imports read') }));
   return true;
 }
 

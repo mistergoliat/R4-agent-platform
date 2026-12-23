@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import type { CapabilityRegistration } from '@r4/capability-runtime';
+import { storeLevelOf, storeStockView, type StoreStockRead } from './catalog.js';
 import { readDefinition } from './common.js';
 
 /**
@@ -12,6 +13,9 @@ import { readDefinition } from './common.js';
  * background while the old one still serves; a copy older than 2 hours is never used. Without Master's copy the read is
  * `unavailable`; without the presale copy it answers the arrival only. The model never interprets an ETA: it receives
  * the sentence (Decision 2). Never quantities, balances or prices: only the presale discount % (Decision 6).
+ *
+ * (ADR-087) catalog.incoming@2 also says whether the physical store has each product: whoever asks when something arrives
+ * may find it there today, and the agent does not always read the product to answer that.
  */
 export const INCOMING_CAPABILITY_ID = 'catalog.incoming';
 export const INCOMING_SCOPE = 'catalog.incoming.read';
@@ -234,7 +238,7 @@ export function loadIncomingConfig(env: Readonly<Record<string, string | undefin
 /** The subset of `fetch` the reads use (injected). `redirect: 'manual'`: a 3xx is never followed. */
 export type IncomingFetch = (url: string, init: { method: 'GET'; headers: Record<string, string>; signal: AbortSignal; redirect: 'manual' }) => Promise<{ status: number; text(): Promise<string> }>;
 
-async function readJson(fetcher: IncomingFetch, url: string, headers: Record<string, string>, timeoutMs: number, maxChars: number): Promise<unknown> {
+export async function readJson(fetcher: IncomingFetch, url: string, headers: Record<string, string>, timeoutMs: number, maxChars: number): Promise<unknown> {
   const signal = AbortSignal.timeout(timeoutMs);
   let raw: string;
   try {
@@ -308,7 +312,7 @@ export function incomingSources(config: IncomingConfig, options: { readonly fetc
 export const incomingInput = z.strictObject({ skus: z.array(z.string().trim().regex(SKU)).min(1).max(10) });
 export type IncomingInput = z.infer<typeof incomingInput>;
 const presaleOffer = z.strictObject({ discountPercent: z.int().min(0).max(99), deliveryFrom: z.string(), url: z.string(), note: z.literal(PRESALE_NOTE) });
-const incomingProduct = z.strictObject({ sku: z.string(), incoming: z.boolean(), arrivalText: z.string().nullable(), presale: presaleOffer.nullable() });
+const incomingProduct = z.strictObject({ sku: z.string(), incoming: z.boolean(), arrivalText: z.string().nullable(), presale: presaleOffer.nullable(), storeStock: storeStockView.optional() });
 export const incomingOutput = z.union([
   z.strictObject({ status: z.literal('unavailable') }),
   z.strictObject({ status: z.literal('ok'), asOf: z.string(), products: z.array(incomingProduct).max(10) }),
@@ -328,17 +332,22 @@ export interface IncomingOutcome {
 
 export interface IncomingDeps {
   readonly sources: IncomingSources;
+  /** (ADR-087) What the physical store has; only the profiles that declare it. */
+  readonly storeStock?: StoreStockRead | undefined;
   readonly now?: () => number;
   readonly onOutcome?: (event: IncomingOutcome) => void;
 }
+
+export const INCOMING_STORE_NOTE = ' storeStock is what the physical store has of it (available, few, none or unknown): when it is available or few, say first that it is at the store.';
 
 export function incomingCapability(deps: IncomingDeps): CapabilityRegistration<IncomingInput, IncomingOutput> {
   const now = deps.now ?? Date.now;
   return {
     definition: readDefinition({
       capabilityId: INCOMING_CAPABILITY_ID,
+      ...(deps.storeStock ? { version: 2 } : {}),
       description:
-        'Says whether store products that cannot be bought now come in an import on its way, and when they reach the warehouse. Input: skus, up to 10 SKUs of products or variants exactly as the catalog reads return them. For each: incoming=false means it is not among the imports on their way: say you do not have it among what is coming, never a date, and ask them to confirm the product or offer a person. incoming=true: write arrivalText as returned (the warehouse arrival: a date, a half-month or no confirmed date) and add that delivery comes after it. presale, when present, means they can secure the product by buying it in the presale store; say so in those words, never as a reservation (never «reservar» or «apartar»): say the discount (discountPercent %, only when above 0), the estimated delivery from deliveryFrom and the link url exactly as returned (the only link you write for it), always with «sujeto a confirmación». Without presale, never mention presale. Never state quantities, units, balances or prices, and never reserve, hold or sell in the chat; if asked how many come, say plainly that you can only tell whether it comes and when, and never ask the team for it: whoever wants to secure it buys in the presale store through that link. status=unavailable: say nothing about arrivals and continue as without this tool.',
+        'Says whether store products that cannot be bought now come in an import on its way, and when they reach the warehouse. Input: skus, up to 10 SKUs of products or variants exactly as the catalog reads return them. For each: incoming=false means it is not among the imports on their way: say you do not have it among what is coming, never a date, and ask them to confirm the product or offer a person. incoming=true: write arrivalText as returned (the warehouse arrival: a date, a half-month or no confirmed date) and add that delivery comes after it. presale, when present, means they can secure the product by buying it in the presale store; say so in those words, never as a reservation (never «reservar» or «apartar»): say the discount (discountPercent %, only when above 0), the estimated delivery from deliveryFrom and the link url exactly as returned (the only link you write for it), always with «sujeto a confirmación». Without presale, never mention presale. Never state quantities, units, balances or prices, and never reserve, hold or sell in the chat; if asked how many come, say plainly that you can only tell whether it comes and when, and never ask the team for it: whoever wants to secure it buys in the presale store through that link. status=unavailable: say nothing about arrivals and continue as without this tool.' + (deps.storeStock ? INCOMING_STORE_NOTE : ''),
       owner: 'master',
       requiredScopes: [INCOMING_SCOPE],
       freshnessTtlMs: INCOMING_REFRESH_MS,
@@ -356,7 +365,7 @@ export function incomingCapability(deps: IncomingDeps): CapabilityRegistration<I
         }
       };
       const skus = [...new Set(input.skus)];
-      const [master, presale] = await Promise.all([deps.sources.master.current(), deps.sources.presale?.current() ?? Promise.resolve(null)]);
+      const [master, presale, levels] = await Promise.all([deps.sources.master.current(), deps.sources.presale?.current() ?? Promise.resolve(null), deps.storeStock?.() ?? Promise.resolve(null)]);
       if (!master) {
         report({ outcome: 'unavailable', skus: skus.length, incoming: 0, presale: 0, review: [] });
         return { status: 'unavailable' as const };
@@ -365,10 +374,11 @@ export function incomingCapability(deps: IncomingDeps): CapabilityRegistration<I
       const review: { sku: string; reason: ReviewReason }[] = [];
       const products = skus.map((sku): IncomingProduct => {
         const operations = master.value.get(key(sku));
+        const store = deps.storeStock ? { storeStock: storeLevelOf(levels, sku) } : {};
         const lots = presale?.value.get(key(sku)) ?? [];
         if (!operations) {
           if (lots.some((l) => l.balance > 0 && l.arrival > today)) review.push({ sku, reason: 'presale_without_master' });
-          return { sku, incoming: false, arrivalText: null, presale: null };
+          return { sku, incoming: false, arrivalText: null, presale: null, ...store };
         }
         const arrival = arrivalOf(operations, today);
         const offer = deps.sources.presaleStoreUrl ? presaleOf(lots, arrival.date, today) : { lot: null, review: null };
@@ -377,6 +387,7 @@ export function incomingCapability(deps: IncomingDeps): CapabilityRegistration<I
         return {
           sku, incoming: true, arrivalText: arrival.text,
           presale: lot ? { discountPercent: Math.round(lot.discount * 100), deliveryFrom: ddmmyyyy(lot.arrival), url: `${deps.sources.presaleStoreUrl!}/producto/${encodeURIComponent(lot.lotCode)}`, note: PRESALE_NOTE } : null,
+          ...store,
         };
       });
       report({ outcome: 'ok', skus: skus.length, incoming: products.filter((p) => p.incoming).length, presale: products.filter((p) => p.presale).length, review });

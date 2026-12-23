@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  INCOMING_REFRESH_MS, INCOMING_STALE_MS, PRESALE_NOTE, SnapshotCache, arrivalOf, chileToday, incomingCapability, incomingOutput, incomingSources, indexMaster, indexPresale, loadIncomingConfig,
+  INCOMING_REFRESH_MS, INCOMING_STALE_MS, INCOMING_STORE_NOTE, PRESALE_NOTE, SnapshotCache, arrivalOf, chileToday, incomingCapability, incomingOutput, incomingSources, indexMaster, indexPresale, loadIncomingConfig,
   type IncomingFetch, type IncomingLoad, type IncomingOutcome, type IncomingSources, type MasterIndex, type PresaleIndex,
 } from '@r4-sales/agent';
 
@@ -35,6 +35,27 @@ const ok = (out: unknown) => {
   if (parsed.status !== 'ok') throw new Error('expected ok');
   return parsed.products;
 };
+
+describe('(ADR-087) catalog.incoming@2: whether the physical store has it', () => {
+  const src = sources([op('EN CAMINO', '2027-03-15', 'real')], []);
+  const at = async (levels: Record<string, 'available' | 'few' | 'none'> | null) => {
+    const cap = incomingCapability({ sources: src, now: () => NOW, storeStock: () => Promise.resolve(levels && new Map(Object.entries(levels))) });
+    return ok(await cap.handler({ skus: ['ab-100', 'ZZ-1'] }, context)).map((p) => [p.incoming, p.storeStock]);
+  };
+
+  it('on every product asked, on its way or not; a SKU the store does not list is unknown, not none', async () => {
+    expect(await at({ 'AB-100': 'available' })).toEqual([[true, 'available'], [false, 'unknown']]);
+    expect(await at({ 'AB-100': 'none', 'ZZ-1': 'few' })).toEqual([[true, 'none'], [false, 'few']]);
+    expect(await at(null)).toEqual([[true, 'unknown'], [false, 'unknown']]);
+  });
+
+  it('is version 2 with its note; without it the read is version 1, word for word, and has no field', async () => {
+    const [with2, with1] = [incomingCapability({ sources: src, storeStock: () => Promise.resolve(null) }).definition, incomingCapability({ sources: src }).definition];
+    expect([with2.version, with1.version]).toEqual([2, 1]);
+    expect(with2.description).toBe(with1.description + INCOMING_STORE_NOTE);
+    expect(ok((await read(src, ['AB-100'])).out)[0]).not.toHaveProperty('storeStock');
+  });
+});
 
 describe('Decision 2: the arrival sentence', () => {
   it('a future real ETA gives the date; a calculated one only the half-month (with the year when it is not this year)', () => {

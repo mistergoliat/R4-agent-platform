@@ -73,7 +73,7 @@ describe('sales-web@41: sales-web@40 plus the capped units in stock (as WhatsApp
 
   it('tells capped units: the product read carries them and the offer hides the uncapped quantity (only @41 and its successors @42 and @43 among web profiles)', () => {
     expect(SALES_STOCK_COUNT_PROFILES.has('sales-web@41')).toBe(true);
-    expect([...SALES_STOCK_COUNT_PROFILES].filter((p) => p.startsWith('sales-web@'))).toEqual(['sales-web@41', 'sales-web@42', 'sales-web@44', 'sales-web@45', 'sales-web@46', 'sales-web@47', 'sales-web@48', 'sales-web@49', 'sales-web@50']);
+    expect([...SALES_STOCK_COUNT_PROFILES].filter((p) => p.startsWith('sales-web@'))).toEqual(['sales-web@41', 'sales-web@42', 'sales-web@44', 'sales-web@45', 'sales-web@46', 'sales-web@47', 'sales-web@48', 'sales-web@49', 'sales-web@50', 'sales-web@51', 'sales-web@52']);
     const read = definitions('sales-web@41').find((d) => d.capabilityId === 'catalog.get_product_context')!;
     expect(read.description).toContain('kind=more_than with 20 (more than 20 units, the exact number is never disclosed)');
   });
