@@ -146,6 +146,8 @@ export class TrialBench {
     const assigned = new Map(shared.filter((s) => s.skill.agents.includes(b.agentId)).map((s) => [s.id, s.version]));
     return {
       id: b.id, brand: b.brand, channel: b.channel, profile: profileLabel(b.profile), agent: b.agentId, model: this.#o.model,
+      // Of its text and skills as they are now: a conversation goes on only with the version it started with.
+      version: trialText(b, set).definition.version,
       // `shared`: the version of the shared skill it is (ADR-090); null for a piece of the agent's own.
       pieces: set.skills.map((s) => ({ id: s.id, title: s.title, load: s.load, when: s.when, text: s.text, owner: trialPieceOwner(s), shared: assigned.get(s.id) ?? null })),
       alwaysChars: skillInstructions(set).length,

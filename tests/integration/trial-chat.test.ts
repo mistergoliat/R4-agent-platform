@@ -274,18 +274,25 @@ describe('ADR-089: the trial chat', () => {
     const web = await get<{ pieces: { id: string; text: string; shared: number | null }[] }>('bots/pesas-chile-web');
     expect(web.pieces.filter((p) => p.id === own.id)).toEqual([expect.objectContaining({ text: content.text, shared: 1 })]);
 
+    // The bot says the version its conversations go on with: giving the skill to another agent too does not change it.
+    const versionOf = async () => (await get<{ version: number }>('bots/hwm-instagram')).version;
+    const { version } = await settled(conversation);
+    expect((await save('tallas', 1, { agents: ['brand-hwm', 'brand-obelix'] })).body.version).toBe(2);
+    expect(await versionOf()).toBe(version);
+
     // Taken away: a new version without the agent. The conversation that had it is of another text.
-    expect((await save('tallas', 1, { agents: [] })).body.version).toBe(2);
+    expect((await save('tallas', 2, { agents: [] })).body.version).toBe(3);
+    expect(await versionOf()).not.toBe(version);
     expect(await sharedOf('hwm-instagram')).toEqual([]);
     expect((await says('hwm-instagram', 'sigamos', { conversation })).body.error.code).toBe('trial_text_changed');
     const old = await get<{ version: number; agents: string[]; versions: { version: number }[] }>('skills/tallas?version=1');
-    expect([old.version, old.agents, old.versions.map((v) => v.version)]).toEqual([1, ['brand-hwm'], [2, 1]]);
+    expect([old.version, old.agents, old.versions.map((v) => v.version)]).toEqual([1, ['brand-hwm'], [3, 2, 1]]);
     expect((await call('GET', '/v1/trial/skills/nada')).status).toBe(404);
 
     const library = await get<{ agents: { id: string; bots: string[]; own: { id: string }[] }[]; skills: { id: string; version: number; agents: string[] }[] }>('skills');
     expect(library.agents.map((a) => [a.id, a.bots.length])).toEqual([['sales-instagram', 1], ['sales-facebook', 1], ['sales-web', 1], ['brand-hwm', 2], ['brand-obelix', 2], ['brand-promachine', 2]]);
     expect(library.agents.find((a) => a.id === 'sales-web')!.own.map((s) => s.id)).toContain(own.id);
-    expect(library.skills.map((s) => [s.id, s.version, s.agents])).toEqual([[own.id, 1, ['sales-web']], ['tallas', 2, []]]);
+    expect(library.skills.map((s) => [s.id, s.version, s.agents])).toEqual([[own.id, 1, ['sales-web']], ['tallas', 3, []]]);
   }, 60_000);
 
   it('starts only on the database it names and against the simulated quote service and desk', async () => {
