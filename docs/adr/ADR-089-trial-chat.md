@@ -1,0 +1,78 @@
+# ADR-089 — El Probador: un solo proceso y cada bot cuando alguien le escribe
+
+- **Identificador:** `R4-TRIAL-CHAT-01`
+- **Estado:** **Propuesto.** Implementado en la rama `feat/trial-chat`, solo para QA. No toca ningún canal con clientes.
+- **Fecha:** 2026-12-23.
+- **Mandato:** el dueño, 2026-12-23: elegir en QA el bot por marca y canal, conversar con él de verdad desde la consola
+  («no con respuestas predefinidas») y cargar cada uno cuando corresponda, sin levantar un proceso por marca.
+- **Relacionados:** ADR-054 D2 (chat de prueba del taller), ADR-080 (QA en la consola), ADR-085 (skills), ADR-088 (una
+  voz por marca). Amplía los dos primeros.
+
+## Contexto
+
+- ADR-088 dejó un agente por marca y red. Quien cuida cada marca tiene que poder hablarle y cambiarle el texto sin un
+  despliegue.
+- El servidor tiene espacio para unos cientos de megabytes, no para diez procesos más.
+- ADR-054 D2 pensó el chat de prueba en una base propia y para un agente a la vez. Después, ADR-080 le dio a la consola un
+  lado QA que lee la base de QA. Las conversaciones de prueba van ahí: se ven y se revisan como cualquier otra de QA.
+
+## Decisión 1 — Un proceso para todos los bots
+
+`npm run production:sales:trial` escucha solo en el propio servidor, para la consola. El primer mensaje a un bot lo carga
+con la misma composición que atendería a sus clientes (`createGatewayPlatform` y `createWorkerPlatform`). Quedan cargados
+tres como máximo: sale el que lleva más tiempo sin uso cuando otro necesita el lugar, y uno sin uso sale a los cinco
+minutos. Uno que está respondiendo no sale nunca. Todo lo durable está en PostgreSQL: un bot que vuelve, o el proceso
+después de un reinicio, encuentra sus conversaciones.
+
+## Decisión 2 — Lo único simulado es el proveedor del canal
+
+El mensaje entra por la recepción del canal, tal como la entrega su adaptador. La respuesta sale por el adaptador real,
+con un cliente HTTP que acepta todo y no envía nada. El modelo, el catálogo, el despacho y las llegadas son los reales.
+La respuesta que lee la consola agrega los nombres de los productos que el bot leyó: las tarjetas del chat web solo traen el
+código.
+Un bot de prueba toma del entorno solo lo que su worker necesita; cualquier otro interruptor (contacto, iniciativa,
+avisos, retención) queda apagado, también los que se agreguen después.
+
+## Decisión 3 — Un texto es una versión
+
+Lo que una persona cambia a mano viaja con cada mensaje como piezas completas (las partes del prompt o las skills). El
+bot con esas piezas es una definición propia e inmutable, numerada desde 1.000.000.000 según el hash de su texto. Así:
+
+- ningún otro worker de esa base toma una tarea de prueba;
+- la traza de cada respuesta dice qué texto la escribió;
+- el gasto del día en pruebas es el de esas versiones;
+- una conversación nunca mezcla dos textos: con otro texto se empieza una nueva (`409 trial_text_changed`).
+
+Probar un texto no firma ni publica nada.
+
+## Decisión 4 — Un gateway atiende solo sus cuentas
+
+Hasta ahora, dos gateways del mismo canal sobre una base se quitaban los mensajes. Un adaptador puede declarar sus cuentas
+(`accountRefs`); el envío y la reanudación de entrantes piden solo esas. Los adaptadores de Meta y del chat web las
+declaran. El de WhatsApp no, y sigue igual. Cada texto de prueba tiene su propia cuenta simulada. Esto mismo hace falta
+antes de conectar una segunda cuenta real en un canal.
+
+## Decisión 5 — Dónde puede correr
+
+No arranca si la base conectada no es la que nombra `R4_TRIAL_DATABASE`, o si el servicio de cotizaciones y la mesa no
+están en `R4_TRIAL_SIMULATED_ORIGIN`. Que la dirección sea local no prueba nada: los servicios reales escuchan en el mismo
+servidor.
+
+## Decisión 6 — Límites
+
+Una credencial propia (`R4_TRIAL_TOKEN_SHA256`), nunca la de un operador; quién puede usarlo lo decide la consola. Un tope
+diario propio (`R4_TRIAL_DAILY_SPEND_CAP_USD`, 2 dólares si no se indica otro). Mensajes de hasta 4.000 caracteres.
+
+## Consecuencias
+
+- Un gateway anterior a la decisión 4 sobre la misma base todavía tomaría las respuestas de prueba del chat web. Hay que
+  actualizar el gateway web de QA antes de ofrecer ahí el bot web.
+- La base de QA guarda una definición por texto probado. Pesan poco y no salen de QA; todavía no hay limpieza.
+- No incluye WhatsApp, ni cambiar tools, modelo o iniciativa desde la consola, ni firmar lo que se probó. Mientras tanto,
+  un texto que convence se lleva a mano al repositorio o a las skills firmadas (ADR-085).
+
+## Pruebas
+
+`tests/integration/trial-chat.test.ts` (base real, modelo con guion): cada bot con su texto en un mismo proceso, un texto
+cambiado y su conversación propia, un bot que responde y no se descarga, un reinicio en medio de una respuesta, el tope,
+la credencial y el arranque en la base equivocada. `tests/integration/live-ops-hardening.test.ts`: la decisión 4.

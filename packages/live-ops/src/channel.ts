@@ -205,6 +205,11 @@ export type HeaderBag = Readonly<Record<string, string | undefined>>;
 export interface InboundChannelAdapter {
   readonly channel: string;
   /**
+   * (ADR-089) The accounts of the channel this adapter serves. Declared: its process takes only their messages, so
+   * several gateways of ONE channel can share a database. Absent: every account of the channel, as before.
+   */
+  readonly accountRefs?: readonly string[];
+  /**
    * R4-I.1: the adapter attests that every inbound it canonicalizes belongs to a one-to-one
    * conversation whose subject is the conversation reference. Absent means not attested: an
    * inspector then never takes `senderRef === conversationRef` as proof of a direct sender.
@@ -306,8 +311,26 @@ export function splitTextParts(text: string, fits: (part: string) => boolean): s
   return parts;
 }
 
+/** (ADR-089) Channel → the accounts served there; a channel without an entry is served whole. */
+export type ChannelAccounts = Readonly<Record<string, readonly string[]>>;
+
+/** What these adapters serve. One adapter of a channel that does not say its accounts serves them all. */
+export function channelAccounts(adapters: Iterable<{ readonly channel: string; readonly accountRefs?: readonly string[] }>): ChannelAccounts {
+  const served = new Map<string, readonly string[] | null>();
+  for (const { channel, accountRefs } of adapters) {
+    const held = served.get(channel);
+    served.set(channel, held === null || !accountRefs ? null : [...(held ?? []), ...accountRefs]);
+  }
+  return Object.fromEntries([...served].flatMap(([channel, refs]) => (refs ? [[channel, refs]] : [])));
+}
+
 export interface OutboundChannelAdapter {
   readonly channel: string;
+  /**
+   * (ADR-089) The accounts of the channel this adapter serves. Declared: its process takes only their messages, so
+   * several gateways of ONE channel can share a database. Absent: every account of the channel, as before.
+   */
+  readonly accountRefs?: readonly string[];
   /** What this implementation is: a real provider, a documented sandbox, or a local fake (tests). */
   readonly bindingKind: 'real' | 'sandbox' | 'local-fake';
   /** The documented provider contract it follows. */

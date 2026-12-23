@@ -68,13 +68,13 @@ export function ntfyBudgetNotifier(env: Readonly<Record<string, string | undefin
   };
 }
 
-/** What the agent's runs started since 00:00 in Chile cost so far (USD). */
-export async function webSpendTodayUsd(pool: Pick<pg.Pool, 'query'>, agentId: string, config: WebBudgetConfig, now: Date): Promise<number> {
+/** What the agent's runs started since 00:00 in Chile cost so far (USD); (ADR-089) `agentId` null and a version: every agent's runs from that version on. */
+export async function webSpendTodayUsd(pool: Pick<pg.Pool, 'query'>, agentId: string | null, config: WebBudgetConfig, now: Date, fromVersion = 0): Promise<number> {
   // ponytail: a scan of today's runs once a minute (no index on started_at); add one if agent_runs grows into millions.
   const { rows } = await pool.query<{ input: string; output: string }>(
     `select coalesce(sum(input_tokens), 0) as input, coalesce(sum(output_tokens), 0) as output from agent_runs
-      where agent_id = $1 and started_at >= (date_trunc('day', $2::timestamptz at time zone '${DAY_ZONE}') at time zone '${DAY_ZONE}')`,
-    [agentId, now.toISOString()],
+      where ($1::text is null or agent_id = $1) and agent_version >= $3 and started_at >= (date_trunc('day', $2::timestamptz at time zone '${DAY_ZONE}') at time zone '${DAY_ZONE}')`,
+    [agentId, now.toISOString(), fromVersion],
   );
   const usage = rows[0] ?? { input: '0', output: '0' };
   return (Number(usage.input) * config.inputUsdPerM + Number(usage.output) * config.outputUsdPerM) / 1_000_000;

@@ -196,8 +196,9 @@ describe('domain adapters and the provider adapter stay behind their seams', () 
     expect(manifest('adapters/channels/web')).toEqual(['@r4/live-ops']);
     // ADR-060: the Meta direct-messages adapter, likewise.
     expect(manifest('adapters/channels/meta')).toEqual(['@r4/live-ops']);
+    // ADR-089: the trial chat registers each text as its own definition and serves the console over HTTP (its entry point does).
     const salesDeps = manifest('agents/sales');
-    expect(salesDeps.filter((d) => !/^(@r4\/(contracts|observability|model-gateway|capability-runtime|context-compiler|policy-engine|persistence-postgres|agent-kernel|api|worker|evaluation|evaluator|scheduler|shadow|live-ops|channel-gateway)|@r4-adapters\/(domains|catalog-http|shipping-http|quote-http|checkout-http|customer-http|identity-http|identity-verification|openai-compatible|whatsapp-cloud|meta|web)|pg|pino|zod)$/.test(d))).toEqual([]);
+    expect(salesDeps.filter((d) => !/^(@r4\/(contracts|agent-registry|observability|model-gateway|capability-runtime|context-compiler|policy-engine|persistence-postgres|agent-kernel|api|worker|evaluation|evaluator|scheduler|shadow|live-ops|channel-gateway)|@r4-adapters\/(domains|catalog-http|shipping-http|quote-http|checkout-http|customer-http|identity-http|identity-verification|openai-compatible|whatsapp-cloud|meta|web)|fastify|pg|pino|zod)$/.test(d))).toEqual([]);
     // SEC-S5: the pack reaches identity-verification only for its expectation records (synthetic composition);
     // never the decryption, the dispatcher or the confirm credential (identity-verification-boundaries, AT-19).
     // R4-J1B: the Catalog HTTP adapter depends only on the domain ports and zod — nothing from R4 Core.

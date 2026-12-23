@@ -2,7 +2,7 @@ import { PlatformError, sha256Hex, type CreateTaskRequestInput, type IdGenerator
 import { emitTelemetry, type StructuredLogger } from '@r4/observability';
 import type { TaskRuntime, TemporalRuntime } from '@r4/task-runtime';
 import { decideInboundAutonomy, type InboundAutonomyDecision } from './autonomy.js';
-import { FEEDBACK_COMMENT_MAX, canonicalInboundSchema, type CanonicalInbound, type ContactFeedbackEvent, type HeaderBag, type InboundChannelAdapter } from './channel.js';
+import { FEEDBACK_COMMENT_MAX, canonicalInboundSchema, channelAccounts, type CanonicalInbound, type ContactFeedbackEvent, type HeaderBag, type InboundChannelAdapter } from './channel.js';
 import type { AutonomyControls } from './controls.js';
 import type { ProductionConfig, ProductionSecrets } from './mode.js';
 import type { InboundInspector } from './inspection.js';
@@ -432,7 +432,7 @@ export class ChannelIngress {
 
   /** Crash recovery: inbound persisted but never settled (the process died between persistence and ingestion). */
   async resumeUnsettled(olderThanMs = 30_000, limit = 50): Promise<IngestOutcome[]> {
-    const pending = await this.#o.store.unsettledInbound(olderThanMs, limit, this.channels());
+    const pending = await this.#o.store.unsettledInbound(olderThanMs, limit, this.channels(), channelAccounts(this.#adapters.values()));
     const out: IngestOutcome[] = [];
     for (const record of pending) {
       if (this.#inFlight.has(record.inboundId)) continue;

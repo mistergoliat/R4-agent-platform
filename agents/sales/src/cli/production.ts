@@ -1,11 +1,13 @@
 import { join, resolve } from 'node:path';
+import { AgentRegistry } from '@r4/agent-registry';
 import { runGatewayProcess, loadGatewayConfig } from '@r4/channel-gateway';
 import { stableJson } from '@r4/evaluation';
 import { gitState, secretsFromEnv, writeArtifacts } from '@r4/evaluator';
 import { createLogger } from '@r4/observability';
-import { LOAD_SKILL_CAPABILITY_ID, skillSetKind } from '@r4/contracts';
+import { LOAD_SKILL_CAPABILITY_ID, skillSetKind, skillSetSchema, systemClock } from '@r4/contracts';
 import { cachedSkillSets, type SkillSetReader } from '@r4/context-compiler';
-import { PostgresArtifactFacts, PostgresArtifacts, PostgresKnowledge, PostgresObservationStore, PostgresProductionStore, PostgresReplyNotices, createPool } from '@r4/persistence-postgres';
+import type { ModelProvider } from '@r4/model-gateway';
+import { PostgresAgentDefinitionStore, PostgresArtifactFacts, PostgresArtifacts, PostgresKnowledge, PostgresObservationStore, PostgresProductionStore, PostgresReplyNotices, createPool } from '@r4/persistence-postgres';
 import {
   assertProductionComposition,
   capabilityAvailability,
@@ -26,7 +28,10 @@ import { CheckoutHttpClient, SandboxConsentDirectory, loadCheckoutHttpConfig, sa
 import { describeWhatsAppConfig, loadWhatsAppCloudConfig } from '@r4-adapters/whatsapp-cloud';
 import { adminDatabaseUrl } from '../harness/database.js';
 import { configuredModelProvider } from '../model.js';
-import { assertSalesProductionPrerequisites, composeSalesGateway, composeSalesProductionWorker, composeSalesWebGateway, composeSalesMetaGateway, loadPromotionalQuotes, loadQuoteRecovery, salesAgentOf, selectedSalesProductionProfile } from '../production/composition.js';
+import { assertSalesProductionPrerequisites, composeSalesGateway, composeSalesProductionWorker, composeSalesWebGateway, composeSalesMetaGateway, loadPromotionalQuotes, loadQuoteRecovery, salesAgentOf, selectedSalesProductionProfile, type SalesProductionWorkerOptions } from '../production/composition.js';
+import { loadWebBudget } from '../production/web-budget.js';
+import { TrialBench, assertTrialGround } from '../trial/bench.js';
+import { buildTrialApp } from '../trial/server.js';
 import { loadCatalogDescriptiveWindowMs } from '../workspace/catalog-descriptive.js';
 import { isSalesWebProfile } from '../production/profile-web.js';
 import { SALES_NEXT_VERSION_PROFILES, readsStoreGraph } from '../production/profile-v32.js';
@@ -79,6 +84,7 @@ import { VALIDATION_SCENARIOS, VALIDATION_SECRETS, validationIdentity, type Scen
  *   --meta-gateway    (ADR-060) run the gateway of one Meta channel (a sales-instagram or sales-facebook profile; its own process)
  *   --meta-check      (ADR-060) check the Meta connection parameters (reads only); --subscribe also subscribes the Page
  *   --worker          run the production worker process (deployment entry point)
+ *   --trial           (ADR-089) run the console's trial chat: every brand and channel in one process, on a trial database
  *   --identity-key W  print the conversation key (keyed hash) of wa_id W for the allowlist
  *
  * The third production process, the scheduler, is the generic one
@@ -105,6 +111,7 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
+  if (flag('trial')) return trial();
   const production = loadProductionConfig(process.env);
   if (flag('plan')) return plan(production);
   if (flag('gateway')) return gateway(production);
@@ -422,6 +429,14 @@ function skillSetsOf(production: ReturnType<typeof loadProductionConfig>, pool: 
   return { skillSets: cachedSkillSets((name) => readArtifact(artifacts, skillSetKind(name), mode), logger) };
 }
 
+/** What a worker composes for the declared profile from this process's environment; `own` is what each entry point reads its own way. */
+function composeWorker(production: ReturnType<typeof loadProductionConfig>, pool: ReturnType<typeof createPool>, modelProvider: ModelProvider, logger: ReturnType<typeof createLogger>, own: Pick<SalesProductionWorkerOptions, 'storeGraph' | 'productFacts' | 'skillSets' | 'replyNotices' | 'webProgress'>) {
+  const catalog = productionCatalog(production, logger);
+  const shipping = productionShipping(production, logger);
+  const quotes = productionQuotes(production, logger);
+  return composeSalesProductionWorker({ pool, store: new PostgresProductionStore(pool), production, modelProvider, logger, ...own, storeKnowledge: storeKnowledgeRead(pool), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production, logger), ...deskOf(production), ...storeOrdersOf(production), ...incomingOf(production, (event) => logger.info({ event: 'sales.incoming.load', ...event }, 'incoming source loaded')), taskObservations: new PostgresObservationStore(pool), quoteRecovery: loadQuoteRecovery(process.env) , catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env) });
+}
+
 async function worker(production: ReturnType<typeof loadProductionConfig>): Promise<void> {
   const model = configuredModelProvider(process.env);
   if (!model) throw new Error('refusing: no model provider configured (R4_MODEL_*)');
@@ -434,20 +449,54 @@ async function worker(production: ReturnType<typeof loadProductionConfig>): Prom
   const logger = createLogger({ service: 'r4-worker', level: config.logLevel });
   startSalesWorkCalendar(process.env, logger);
   const pool = createPool({ connectionString: config.databaseUrl, logger, applicationName: 'r4-worker-bindings', max: 2 });
-  const catalog = productionCatalog(production, logger);
-  const shipping = productionShipping(production, logger);
-  const quotes = productionQuotes(production, logger);
   // (ADR-058 G5) A web worker reads the owner-signed store graph and refreshes it in the background; (ADR-078 D1) so does
   // any worker whose profile grants a read that uses it (the WhatsApp lane @32).
   const storeGraph = isSalesWebProfile(workerProfile(production)) || readsStoreGraph(workerProfile(production)) ? (await SignedStoreGraph.load(signedStoreGraphRead(pool), logger))?.start() ?? null : null;
   // (ADR-058 G5b) Facts answered in R4 for products: part of each product sheet Pesín reads (WhatsApp and web).
-  const productFacts = catalog ? (await ProductFactsSource.load(productFactsRead(pool), logger)).start() : null;
-  const composed = composeSalesProductionWorker({ pool, store: new PostgresProductionStore(pool), production, modelProvider: model.provider, logger, ...(storeGraph ? { storeGraph } : {}), ...(productFacts ? { productFacts } : {}), storeKnowledge: storeKnowledgeRead(pool), ...skillSetsOf(production, pool, logger), ...replyNoticesOf(pool), ...webProgressOf(production, pool), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production, logger), ...deskOf(production), ...storeOrdersOf(production), ...incomingOf(production, (event) => logger.info({ event: 'sales.incoming.load', ...event }, 'incoming source loaded')), taskObservations: new PostgresObservationStore(pool), quoteRecovery: loadQuoteRecovery(process.env) , catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env) });
+  const productFacts = workerProfile(production).domains[SALES_DOMAINS.catalog]?.status === 'REAL' ? (await ProductFactsSource.load(productFactsRead(pool), logger)).start() : null;
+  const composed = composeWorker(production, pool, model.provider, logger, { ...(storeGraph ? { storeGraph } : {}), ...(productFacts ? { productFacts } : {}), ...skillSetsOf(production, pool, logger), ...replyNoticesOf(pool), ...webProgressOf(production, pool) });
   await assertSalesProductionPrerequisites(workerProfile(production), pool);
   // (M3) What the operator needs to see from the logs: whether the quote-recovery source was composed, and the promotional-quotes switch.
   const features = { quoteRecovery: composed.bindings.contextSources?.some((s) => s.id === QUOTE_RECOVERY_SOURCE_ID) === true, storeKnowledge: composed.bindings.contextSources?.some((s) => s.id === STORE_KNOWLEDGE_SOURCE_ID) === true, promotionalQuotes: loadPromotionalQuotes(process.env), replyNotice: replyNoticesOf(pool).replyNotices !== undefined, skills: composed.bindings.skills ? process.env.R4_SALES_SKILLS : 'off' };
   logger.info({ event: 'service.composed', profile: composed.report.profile, profileFingerprint: composed.report.profileFingerprint, features }, 'production worker composed');
   await runWorkerProcess(config, composed.bindings, { logger });
+}
+
+/**
+ * (ADR-089) The console's trial chat: every brand and channel in one process, each bot loaded when someone writes to it.
+ * Loopback only, on the trial database and against the simulated quote service and desk, with its own daily cap.
+ */
+async function trial(): Promise<void> {
+  const model = configuredModelProvider(process.env);
+  if (!model) throw new Error('refusing: no model provider configured (R4_MODEL_*)');
+  const { databaseUrl, logLevel } = loadWorkerConfig(process.env);
+  const logger = createLogger({ service: 'r4-trial', level: logLevel });
+  // US$ 2 a day (owner, ADR-054 D2) unless the deployment says otherwise.
+  const budget = loadWebBudget({ ...process.env, R4_WEB_DAILY_SPEND_CAP_USD: process.env.R4_TRIAL_DAILY_SPEND_CAP_USD?.trim() || '2' })!;
+  const pool = createPool({ connectionString: databaseUrl, logger, applicationName: 'r4-trial', max: 4 });
+  await assertTrialGround(process.env, pool);
+  startSalesWorkCalendar(process.env, logger);
+  const artifacts = new PostgresArtifacts(pool);
+  const registry = new AgentRegistry({ store: new PostgresAgentDefinitionStore(pool), clock: systemClock, logger });
+  const skills = artifactReadMode(process.env, 'R4_SALES_SKILLS');
+  // Read once for every bot: they are the same for all of them.
+  const storeGraph = (await SignedStoreGraph.load(signedStoreGraphRead(pool), logger))?.start();
+  const productFacts = (await ProductFactsSource.load(productFactsRead(pool), logger)).start();
+  const bench = new TrialBench({
+    pool, env: process.env, logger, model: model.description.model, budget, knowledge: storeKnowledgeRead(pool),
+    controls: new PostgresProductionStore(pool), register: (definition) => registry.sync([definition]),
+    skillSet: async (name) => {
+      const found = await readArtifact(artifacts, skillSetKind(name), skills);
+      return found && skillSetSchema.parse(found.content);
+    },
+    composeWorker: (production, own) => composeWorker(production, pool, model.provider, logger, { ...(storeGraph ? { storeGraph } : {}), productFacts, ...own }).bindings,
+  });
+  const app = buildTrialApp({ bench, tokenSha256: process.env.R4_TRIAL_TOKEN_SHA256, logger });
+  await app.listen({ host: '127.0.0.1', port: Number(process.env.R4_TRIAL_PORT ?? 8098) });
+  logger.info({ event: 'service.composed', model: model.description.model, capUsd: budget.capUsd }, 'trial chat ready');
+  const stop = () => void app.close().then(() => bench.close()).then(() => pool.end()).then(() => process.exit(0), () => process.exit(1));
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
 }
 
 async function validate(): Promise<void> {

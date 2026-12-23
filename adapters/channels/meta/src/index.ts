@@ -102,6 +102,9 @@ export function metaSurface(config: MetaChannelConfig, accountRef: string): Meta
   return config.instagramAccountId !== null && accountRef === config.instagramAccountId ? 'instagram' : null;
 }
 
+/** (ADR-089) The one account a surface's adapters serve. */
+const metaAccounts = (config: MetaChannelConfig, surface: MetaSurface): readonly string[] => (surface === 'facebook' ? [config.pageId] : config.instagramAccountId === null ? [] : [config.instagramAccountId]);
+
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
@@ -120,12 +123,14 @@ export class MetaInboundAdapter implements InboundChannelAdapter {
   readonly channel: MetaSurface;
   /** Direct messages are one to one: the conversation is the sender's Page- or Instagram-scoped id. */
   readonly directConversations = true;
+  readonly accountRefs: readonly string[];
   readonly #config: MetaChannelConfig;
 
   constructor(config: MetaChannelConfig, surface: MetaSurface) {
     if (surface === 'instagram' && config.instagramAccountId === null) throw new Error('the instagram channel needs R4_META_INSTAGRAM_ACCOUNT_ID');
     this.#config = config;
     this.channel = surface;
+    this.accountRefs = metaAccounts(config, surface);
   }
 
   verifySubscription(query: Readonly<Record<string, string | undefined>>) {
@@ -221,6 +226,7 @@ export function splitForSurface(text: string, surface: MetaSurface): string[] {
  */
 export class MetaOutboundAdapter implements OutboundChannelAdapter {
   readonly channel: MetaSurface;
+  readonly accountRefs: readonly string[];
   readonly bindingKind = 'real' as const;
   readonly contractRef = META_CONTRACT_REF;
   readonly customerWindowMs = META_CUSTOMER_WINDOW_MS;
@@ -230,6 +236,7 @@ export class MetaOutboundAdapter implements OutboundChannelAdapter {
   constructor(config: MetaChannelConfig, surface: MetaSurface, options: { readonly fetch?: MetaFetch } = {}) {
     this.#config = config;
     this.channel = surface;
+    this.accountRefs = metaAccounts(config, surface);
     this.#fetch = options.fetch ?? globalThis.fetch;
   }
 
