@@ -227,11 +227,13 @@ export class WebInboundAdapter implements InboundChannelAdapter {
   readonly channel = WEB_CHANNEL_ID;
   /** One visitor session = one conversation; the edge signs that the sender is the session. */
   readonly directConversations = true;
+  readonly accountRefs: readonly string[];
   readonly #config: WebChannelConfig;
   readonly #now: () => number;
 
   constructor(config: WebChannelConfig, options: { readonly now?: () => number } = {}) {
     this.#config = config;
+    this.accountRefs = [config.accountRef];
     this.#now = options.now ?? Date.now;
   }
 
@@ -349,11 +351,13 @@ export class WebOutboundAdapter implements OutboundChannelAdapter {
   readonly customerWindowMs = null;
   /** The edge answers a repeated idempotencyKey with the same messageId and shows the message once. */
   readonly dedupesByIdempotencyKey = true;
+  readonly accountRefs: readonly string[];
   readonly #config: WebChannelConfig;
   readonly #fetch: WebFetch;
 
   constructor(config: WebChannelConfig, options: { readonly fetch?: WebFetch } = {}) {
     this.#config = config;
+    this.accountRefs = [config.accountRef];
     this.#fetch = options.fetch ?? (globalThis.fetch);
   }
 

@@ -1,6 +1,6 @@
 import type { InputContext } from '@r4/contracts';
 import type { AutonomyControlsState } from './autonomy.js';
-import type { ContactFeedbackEvent, ConversationRating, OutboundDocument, ProviderStatusEvent, ReplyButton, SessionTranscriptEvent, VerifiedAccount, VerifiedAccountEvent } from './channel.js';
+import type { ChannelAccounts, ContactFeedbackEvent, ConversationRating, OutboundDocument, ProviderStatusEvent, ReplyButton, SessionTranscriptEvent, VerifiedAccount, VerifiedAccountEvent } from './channel.js';
 import type { DispatchDecision, DispatchFacts, OutboundOrigin, OutboundStatus, SubmissionDisposition, SubmissionResult } from './delivery.js';
 import type { InboundInspector } from './inspection.js';
 
@@ -249,6 +249,8 @@ export interface ClaimOutboundCommand {
    * per channel) can share one database; an outbound of another channel is left for its own gateway, never rejected.
    */
   readonly channels: readonly string[];
+  /** (ADR-089) And only of these accounts, for a channel with an entry: another account's gateway sends its own. */
+  readonly accounts?: ChannelAccounts;
   readonly leaseMs: number;
   /** A held outbound is re-evaluated no earlier than this. */
   readonly holdRecheckMs: number;
@@ -396,9 +398,10 @@ export interface ProductionStore {
   inboundEvent(inboundId: string): Promise<InboundEventRecord | null>;
   /**
    * Received but never settled (a crash between persistence and ingestion), of these channels only: gateways of
-   * different channels may share one database, and another channel's row is not this gateway's to ingest.
+   * different channels may share one database, and another channel's row is not this gateway's to ingest. Nor (ADR-089)
+   * is another account's, for a channel with an entry in `accounts`.
    */
-  unsettledInbound(olderThanMs: number, limit: number, channels: readonly string[]): Promise<InboundEventRecord[]>;
+  unsettledInbound(olderThanMs: number, limit: number, channels: readonly string[], accounts?: ChannelAccounts): Promise<InboundEventRecord[]>;
 
   // Conversation binding (at most one open binding per conversation, by unique constraint).
   findOpenBinding(channel: string, conversationKey: string): Promise<ConversationBindingRecord | null>;

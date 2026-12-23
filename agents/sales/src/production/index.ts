@@ -50,3 +50,6 @@ export * from './service-hours.js';
 export * from './work-calendar.js';
 export * from './web-budget.js';
 export * from './retention.js';
+export * from '../trial/bots.js';
+export * from '../trial/bench.js';
+export * from '../trial/server.js';

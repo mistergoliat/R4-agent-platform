@@ -29,7 +29,7 @@ describe('web daily spend cap', () => {
     const seen: unknown[][] = [];
     // 50 M input × 0.108 + 2 M output × 0.5 = 5.4 + 1 = 6.4
     expect(await webSpendTodayUsd(poolWith(50_000_000, 2_000_000, seen), 'sales-web', config, new Date('2026-11-30T15:00:00Z'))).toBeCloseTo(6.4, 6);
-    expect(seen[0]).toEqual(['sales-web', '2026-11-30T15:00:00.000Z']);
+    expect(seen[0]).toEqual(['sales-web', '2026-11-30T15:00:00.000Z', 0]);
   });
 
   it('reports every tick, logs only a change of state, and survives a failed read', async () => {

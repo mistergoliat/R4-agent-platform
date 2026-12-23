@@ -89,6 +89,7 @@
     "skills": "node agents/sales/dist/cli/skills.js",
     "production:sales:meta-gateway": "node agents/sales/dist/cli/production.js --meta-gateway",
     "production:sales:meta-check": "node agents/sales/dist/cli/production.js --meta-check",
+    "production:sales:trial": "node agents/sales/dist/cli/production.js --trial",
     "production:sales:control": "node agents/sales/dist/cli/production-control.js",
     "production:sales:bootstrap": "node agents/sales/dist/cli/production-bootstrap.js",
     "graph:import": "node agents/graph-curator/dist/cli/import.js",

@@ -37,6 +37,7 @@ import {
   type OutboundStatus,
   type ProductionAttention,
   type ProductionMetrics,
+  type ChannelAccounts,
   type ProductionStore,
   type ProviderStatusEvent,
   type SubmissionDisposition,
@@ -266,8 +267,9 @@ export class PostgresProductionStore implements ProductionStore {
     await query(this.#pool, `update inbound_events set content = $2, content_sha256 = $3 where inbound_id = $1 and status = 'received' and content_kind in ('media', 'unsupported')`, [inboundId, text, sha256Hex(text)]);
   }
 
-  async unsettledInbound(olderThanMs: number, limit: number, channels: readonly string[]): Promise<InboundEventRecord[]> {
-    const r = await query<Row>(this.#pool, `select * from inbound_events where status = 'received' and channel = any($3::text[]) and received_at <= clock_timestamp() - $1::int * interval '1 millisecond' order by received_at limit $2`, [olderThanMs, limit, [...channels]]);
+  async unsettledInbound(olderThanMs: number, limit: number, channels: readonly string[], accounts: ChannelAccounts = {}): Promise<InboundEventRecord[]> {
+    const r = await query<Row>(this.#pool, `select * from inbound_events where status = 'received' and channel = any($3::text[]) and received_at <= clock_timestamp() - $1::int * interval '1 millisecond'
+        and (account_ref is null or not ($4::jsonb ? channel) or ($4::jsonb -> channel) ? account_ref) order by received_at limit $2`, [olderThanMs, limit, [...channels], JSON.stringify(accounts)]);
     return r.rows.map(inboundFromRow);
   }
 
@@ -624,12 +626,14 @@ export class PostgresProductionStore implements ProductionStore {
 
   claimNextOutbound(command: ClaimOutboundCommand): Promise<DispatchClaim | null> {
     return withTransaction(this.#pool, async (c) => {
-      // Only this dispatcher's channels: another gateway sharing the database sends the rest (never rejected here).
+      // Only this dispatcher's channels and accounts: another gateway sharing the database sends the rest (never rejected here).
       const row = (await c.query<Row>(
-        `select * from outbound_messages where status = 'pending' and channel = any($1::text[])
-          and (next_attempt_at is null or next_attempt_at <= clock_timestamp())
-          order by created_at, outbound_id limit 1 for update skip locked`,
-        [command.channels],
+        `select m.* from outbound_messages m where m.status = 'pending' and m.channel = any($1::text[])
+          and (m.next_attempt_at is null or m.next_attempt_at <= clock_timestamp())
+          and (not ($2::jsonb ? m.channel) or exists (
+            select 1 from channel_conversation_bindings b where b.binding_id = m.binding_id and ($2::jsonb -> m.channel) ? b.account_ref))
+          order by m.created_at, m.outbound_id limit 1 for update of m skip locked`,
+        [command.channels, JSON.stringify(command.accounts ?? {})],
       )).rows[0];
       if (!row) return null;
       const outbound = outboundFromRow(row);

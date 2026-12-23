@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { agentDefinitionSchema, skillInstructions, type AgentDefinition } from '@r4/contracts';
+import { agentDefinitionSchema, skillInstructions, type AgentDefinition, type Skill } from '@r4/contracts';
 import { profileLabel, type ProductionProfile } from '@r4/live-ops';
 import { META_CONTRACT_REF, type MetaSurface } from '@r4-adapters/meta';
 import { SALES_BRANDS, SALES_FACEBOOK_AGENT_ID, SALES_INSTAGRAM_AGENT_ID } from '../ids.js';
@@ -95,14 +95,15 @@ const VOICES: Readonly<Record<string, { readonly displayName: string; readonly p
   'brand-promachine@1': { displayName: 'Promachine (Instagram and Facebook)', pieces: ['voz-promachine', 'cuenta-de-marca'] },
 };
 
-function voiceInstructions(pieces: readonly string[]): string {
+/** The pieces of an agent with a voice, in the order its text is built; null: an agent whose text is one piece (before ADR-088). */
+export function salesMetaPieces(agentId: string, version: number): readonly Skill[] | null {
+  const voice = VOICES[`${agentId}@${version}`];
+  if (!voice) return null;
   const file = readSkillFile(JSON.parse(readFileSync(fileURLToPath(new URL('../../skills/social.skills.json', import.meta.url)), 'utf8')));
-  return skillInstructions({
-    skills: [...pieces, ...SHARED_PIECES].map((id) => {
-      const piece = file.find((s) => s.id === id);
-      if (!piece) throw new Error(`social.skills.json has no piece "${id}"`);
-      return piece;
-    }),
+  return [...voice.pieces, ...SHARED_PIECES].map((id) => {
+    const piece = file.find((s) => s.id === id);
+    if (!piece) throw new Error(`social.skills.json has no piece "${id}"`);
+    return piece;
   });
 }
 
@@ -142,7 +143,7 @@ export function loadSalesMetaAgentDefinition(agentId: string, version = 1): Agen
   // A voice changes only who speaks and how: task types, scopes, model needs and budgets are sales-instagram@4's.
   const definition = agentDefinitionSchema.parse(
     voice
-      ? { ...(candidate('sales-instagram.v4') as AgentDefinition), agentId, version, displayName: voice.displayName, description: `${voice.displayName}: the voice of the account over the shared rules of direct messages (ADR-088, skills/social.skills.json).`, instructions: voiceInstructions(voice.pieces) }
+      ? { ...(candidate('sales-instagram.v4') as AgentDefinition), agentId, version, displayName: voice.displayName, description: `${voice.displayName}: the voice of the account over the shared rules of direct messages (ADR-088, skills/social.skills.json).`, instructions: skillInstructions({ skills: salesMetaPieces(agentId, version)! }) }
       : candidate(`${agentId}.v${version}`),
   );
   if (definition.agentId !== agentId || definition.version !== version) throw new Error(`${agentId}.v${version}.candidate.json does not declare ${agentId}@${version}`);

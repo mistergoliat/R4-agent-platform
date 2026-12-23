@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { emitTelemetry, type StructuredLogger } from '@r4/observability';
-import { providerStatusEventSchema, type OutboundChannelAdapter, type ProviderStatusEvent } from './channel.js';
+import { channelAccounts, providerStatusEventSchema, type OutboundChannelAdapter, type ProviderStatusEvent } from './channel.js';
 import { decideDispatch, dispositionAfterSubmission, type SubmissionResult } from './delivery.js';
 import type { ProductionConfig } from './mode.js';
 import type { DispatchClaim, OutboundRecord, ProductionStore } from './ports.js';
@@ -121,6 +121,7 @@ export class OutboundDeliveryRuntime {
     const claim: DispatchClaim | null = await store.claimNextOutbound({
       owner: this.#o.owner,
       channels: [...this.#adapters.keys()],
+      accounts: channelAccounts(this.#adapters.values()),
       leaseMs: config.outbound.leaseMs,
       holdRecheckMs: config.outbound.holdRecheckMs,
       customerWindowMs: (channel) => this.#adapters.get(channel)?.customerWindowMs ?? null,

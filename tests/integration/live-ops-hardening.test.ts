@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createSilentLogger } from '@r4/observability';
-import { OutboundDeliveryRuntime, type OutboundChannelAdapter, type OutboundSubmission, type SubmissionResult } from '@r4/live-ops';
+import { OutboundDeliveryRuntime, channelAccounts, type OutboundChannelAdapter, type OutboundSubmission, type SubmissionResult } from '@r4/live-ops';
 import { WhatsAppOutboundAdapter, loadWhatsAppCloudConfig } from '@r4-adapters/whatsapp-cloud';
 import { notification, signNotification } from '@r4-adapters/whatsapp-cloud/testing';
 import { ACCESS_TOKEN, APP_SECRET, CANARY_PHONE_ID, IDENTITY_KEY, LiveOpsTestbed, OPERATOR, VERIFY_TOKEN, keyOf, say } from '../support/live-ops.js';
@@ -268,6 +268,20 @@ describe('outbound identity, dispatch and unknown outcomes', () => {
     expect((await bed!.store.outboundForTask(taskId))[0]).toMatchObject({ status: 'pending' });
     await bed!.deliver();
     expect((await bed!.store.outboundForTask(taskId))[0]).toMatchObject({ status: 'accepted' });
+  });
+
+  it('(ADR-089) nor does a gateway of another account of the same channel: it neither sends nor resumes what is not its own', async () => {
+    await withPendingResponse('solo para esta cuenta');
+    const claim = (accounts?: Record<string, string[]>) => bed!.store.claimNextOutbound({ owner: 'other-account', channels: ['whatsapp'], ...(accounts ? { accounts } : {}), leaseMs: 1500, holdRecheckMs: 10, customerWindowMs: () => null, deniedNow: () => false, decide: () => ({ kind: 'hold', reason: 'autonomy_disabled' }) });
+    expect(await claim({ whatsapp: ['another-account'] })).toBeNull();
+    // Declared for another channel only, or its own account: claimed as before.
+    expect((await claim({ web: ['another-account'] }))?.kind).toBe('held');
+    await new Promise((r) => setTimeout(r, 30));
+    expect((await claim({ whatsapp: ['another-account', CANARY_PHONE_ID] }))?.kind).toBe('held');
+    await bed!.rows(`update inbound_events set status = 'received', settled_at = null`);
+    expect(await bed!.store.unsettledInbound(0, 10, ['whatsapp'], { whatsapp: ['another-account'] })).toEqual([]);
+    expect(await bed!.store.unsettledInbound(0, 10, ['whatsapp'], { whatsapp: [CANARY_PHONE_ID] })).toHaveLength(1);
+    expect(channelAccounts([{ channel: 'web', accountRefs: ['a'] }, { channel: 'web', accountRefs: ['b'] }, { channel: 'x' }, { channel: 'x', accountRefs: ['c'] }])).toEqual({ web: ['a', 'b'] });
   });
 
   it('a gateway of another channel sharing the database never resumes this channel\'s unsettled inbound', async () => {
