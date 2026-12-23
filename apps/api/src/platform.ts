@@ -152,9 +152,10 @@ export async function createPlatform(config: ApiConfig, overrides: PlatformOverr
 
 /**
  * ADR-080 D2: the six conversation reads on the QA pool, with the same read classes production uses. A failure that is
- * not the platform's own answer (not found, validation) means QA is unavailable: 503, production untouched.
+ * not the platform's own answer (not found, validation) means QA is unavailable: 503, production untouched. The trial
+ * chat (ADR-089) serves the same reads over its own database.
  */
-function qaReads(qaPool: Pool, clock: Clock, logger: Logger): QaReads {
+export function qaReads(qaPool: Pool, clock: Clock, logger: Logger): QaReads {
   const tasks = new PostgresTaskRuntimeStore(qaPool);
   const production = new PostgresProductionStore(qaPool);
   const reads = new PostgresConsoleReads(qaPool, clock);

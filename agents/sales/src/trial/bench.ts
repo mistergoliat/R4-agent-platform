@@ -15,7 +15,7 @@ import { TRIAL_BOTS, TRIAL_VERSION_FROM, trialBase, trialBot, trialMetaSet, tria
 type Env = Readonly<Record<string, string | undefined>>;
 
 export interface TrialBenchOptions {
-  /** The trial conversations' database: never production's (`assertTrialGround`). Every bot uses this pool: a loaded one opens no connections of its own. */
+  /** The trial chat's own database (`assertTrialGround`). Every bot uses this pool: a loaded one opens no connections of its own. */
   readonly pool: pg.Pool;
   readonly env: Env;
   readonly logger: Logger;

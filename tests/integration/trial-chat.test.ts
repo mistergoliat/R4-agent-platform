@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { AgentRegistry } from '@r4/agent-registry';
+import { qaReads } from '@r4/api';
 import { skillInstructions, systemClock } from '@r4/contracts';
 import { FakeModelProvider, type ModelRequest } from '@r4/model-gateway';
 import { createSilentLogger } from '@r4/observability';
@@ -67,7 +68,7 @@ const start = (options: Partial<TrialBenchOptions> = {}) => {
       }).bindings,
     ...options,
   });
-  const app = buildTrialApp({ bench, tokenSha256: createHash('sha256').update(TOKEN).digest('hex'), logger });
+  const app = buildTrialApp({ bench, reads: qaReads(pool, systemClock, logger), tokenSha256: createHash('sha256').update(TOKEN).digest('hex'), logger });
   open.push({ bench, app });
   const call = async (method: 'GET' | 'POST', url: string, payload?: object, token = TOKEN) => {
     const r = await app.inject({ method, url, ...(payload ? { payload } : {}), headers: { authorization: `Bearer ${token}` } });
@@ -125,6 +126,15 @@ describe('ADR-089: the trial chat', () => {
     expect(second.body.taskId).toBe(first.body.taskId);
     expect((await settled(first.body.conversation)).messages).toHaveLength(4);
     expect(JSON.stringify(requests.at(-1)!.context!.sections)).toContain('¿qué estás entrenando?');
+
+    // What it read and decided, for the console's conversation page.
+    const read = async <T>(path: string) => (await call('GET', `/v1/trial/${path}`)).body as unknown as T;
+    const { runs } = await read<{ runs: { runId: string }[] }>(`tasks/${first.body.taskId}`);
+    expect((await read<{ steps: { decisionType: string }[] }>(`runs/${runs[0]!.runId}/steps`)).steps[0]).toMatchObject({ decisionType: 'respond' });
+    expect(await read(`runs/${runs[0]!.runId}`)).toMatchObject({ runId: runs[0]!.runId });
+    expect((await read<{ entries: unknown[] }>(`tasks/${first.body.taskId}/thread`)).entries.length).toBeGreaterThan(0);
+    expect((await read<{ outbound: unknown[] }>(`tasks/${first.body.taskId}/outbound`)).outbound).toHaveLength(2);
+    expect((await call('GET', '/v1/trial/tasks/nada')).status).toBe(400);
 
     // Another brand and the web agent, in the same process, each with its own rules.
     const [obelix, web] = await Promise.all([says('obelix-facebook', 'hola'), says('pesas-chile-web', 'hola')]);
