@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { agentDefinitionSchema, skillInstructions, type AgentDefinition, type Skill } from '@r4/contracts';
+import { LOAD_SKILL_CAPABILITY_ID, agentDefinitionSchema, skillInstructions, type AgentDefinition, type Skill } from '@r4/contracts';
 import { profileLabel, type ProductionProfile } from '@r4/live-ops';
 import { META_CONTRACT_REF, type MetaSurface } from '@r4-adapters/meta';
 import { SALES_BRANDS, SALES_FACEBOOK_AGENT_ID, SALES_INSTAGRAM_AGENT_ID } from '../ids.js';
+import { LOAD_SKILL_SCOPE } from '../capabilities/load-skill.js';
+import { SALES_DOMAINS } from './profile.js';
 import { SALES_WEB_PROFILE_V1 } from './profile-web.js';
 import { readSkillFile } from './skill-set.js';
 import { DESK_DOMAIN, DESK_INGEST_CONTRACT_REF, DESK_OPPORTUNITY_CAPABILITY_ID } from '../capabilities/desk-opportunity.js';
@@ -83,6 +85,21 @@ export const SALES_BRAND_PROFILES: readonly ProductionProfile[] = Object.freeze(
 );
 
 /**
+ * (ADR-090) The same accounts, able to use skills: the version of ADR-088 plus skills.load@1, and a definition that names
+ * its set. Without a skill assigned each one answers with the same text as before.
+ */
+export const SALES_SOCIAL_SKILLS_PROFILES: readonly ProductionProfile[] = Object.freeze(
+  [SALES_INSTAGRAM_PROFILE_V5, SALES_FACEBOOK_PROFILE_V5, ...SALES_BRAND_PROFILES].map((base) =>
+    Object.freeze({
+      ...base,
+      version: base.version + 1,
+      description: `${profileLabel(base)} that can use skills (ADR-090): the ones assigned to its agent load only in the conversations that need them. Everything else is the same.`,
+      capabilities: [...base.capabilities, { capabilityId: LOAD_SKILL_CAPABILITY_ID, domain: SALES_DOMAINS.workspace, effect: 'read' as const }],
+    } satisfies ProductionProfile),
+  ),
+);
+
+/**
  * (ADR-088) The text of each agent: these pieces of skills/social.skills.json, then the ones every account shares.
  * ponytail: the file holds the current text only; a changed text is a new version, and an older one runs as registered.
  */
@@ -94,10 +111,13 @@ const VOICES: Readonly<Record<string, { readonly displayName: string; readonly p
   'brand-obelix@1': { displayName: 'Obelix (Instagram and Facebook)', pieces: ['voz-obelix', 'cuenta-de-marca'] },
   'brand-promachine@1': { displayName: 'Promachine (Instagram and Facebook)', pieces: ['voz-promachine', 'cuenta-de-marca'] },
 };
+/** (ADR-090) The versions that can use skills, and the one whose text each keeps. */
+const WITH_SKILLS: Readonly<Record<string, string>> = { 'sales-instagram@6': 'sales-instagram@5', 'sales-facebook@6': 'sales-facebook@5', ...Object.fromEntries(SALES_BRANDS.map((brand) => [`brand-${brand}@2`, `brand-${brand}@1`])) };
+const voiceOf = (agentId: string, version: number) => VOICES[WITH_SKILLS[`${agentId}@${version}`] ?? `${agentId}@${version}`];
 
 /** The pieces of an agent with a voice, in the order its text is built; null: an agent whose text is one piece (before ADR-088). */
 export function salesMetaPieces(agentId: string, version: number): readonly Skill[] | null {
-  const voice = VOICES[`${agentId}@${version}`];
+  const voice = voiceOf(agentId, version);
   if (!voice) return null;
   const file = readSkillFile(JSON.parse(readFileSync(fileURLToPath(new URL('../../skills/social.skills.json', import.meta.url)), 'utf8')));
   return [...voice.pieces, ...SHARED_PIECES].map((id) => {
@@ -107,7 +127,7 @@ export function salesMetaPieces(agentId: string, version: number): readonly Skil
   });
 }
 
-export const SALES_META_PROFILES: readonly ProductionProfile[] = Object.freeze([SALES_INSTAGRAM_PROFILE_V1, SALES_FACEBOOK_PROFILE_V1, SALES_INSTAGRAM_PROFILE_V2, SALES_FACEBOOK_PROFILE_V2, SALES_INSTAGRAM_PROFILE_V3, SALES_FACEBOOK_PROFILE_V3, SALES_INSTAGRAM_PROFILE_V4, SALES_FACEBOOK_PROFILE_V4, SALES_INSTAGRAM_PROFILE_V5, SALES_FACEBOOK_PROFILE_V5, ...SALES_BRAND_PROFILES]);
+export const SALES_META_PROFILES: readonly ProductionProfile[] = Object.freeze([SALES_INSTAGRAM_PROFILE_V1, SALES_FACEBOOK_PROFILE_V1, SALES_INSTAGRAM_PROFILE_V2, SALES_FACEBOOK_PROFILE_V2, SALES_INSTAGRAM_PROFILE_V3, SALES_FACEBOOK_PROFILE_V3, SALES_INSTAGRAM_PROFILE_V4, SALES_FACEBOOK_PROFILE_V4, SALES_INSTAGRAM_PROFILE_V5, SALES_FACEBOOK_PROFILE_V5, ...SALES_BRAND_PROFILES, ...SALES_SOCIAL_SKILLS_PROFILES]);
 /** The definition (agent id and version) each Meta profile pins. */
 const SALES_META_AGENTS: Readonly<Record<string, { readonly agentId: string; readonly version: number }>> = Object.freeze({
   'sales-instagram@1': { agentId: SALES_INSTAGRAM_AGENT_ID, version: 1 },
@@ -120,7 +140,9 @@ const SALES_META_AGENTS: Readonly<Record<string, { readonly agentId: string; rea
   'sales-facebook@4': { agentId: SALES_FACEBOOK_AGENT_ID, version: 4 },
   'sales-instagram@5': { agentId: SALES_INSTAGRAM_AGENT_ID, version: 5 },
   'sales-facebook@5': { agentId: SALES_FACEBOOK_AGENT_ID, version: 5 },
-  ...Object.fromEntries(SALES_BRANDS.flatMap((brand) => ['instagram', 'facebook'].map((network) => [`brand-${brand}-${network}@1`, { agentId: `brand-${brand}`, version: 1 }]))),
+  'sales-instagram@6': { agentId: SALES_INSTAGRAM_AGENT_ID, version: 6 },
+  'sales-facebook@6': { agentId: SALES_FACEBOOK_AGENT_ID, version: 6 },
+  ...Object.fromEntries(SALES_BRANDS.flatMap((brand) => ['instagram', 'facebook'].flatMap((network) => [1, 2].map((version) => [`brand-${brand}-${network}@${version}`, { agentId: `brand-${brand}`, version }])))),
 });
 
 export function salesMetaProfile(label: string): ProductionProfile | null {
@@ -137,13 +159,15 @@ export function salesMetaAgentOf(profile: ProductionProfile): { readonly agentId
 }
 
 export function loadSalesMetaAgentDefinition(agentId: string, version = 1): AgentDefinition {
-  const voice = VOICES[`${agentId}@${version}`];
+  const voice = voiceOf(agentId, version);
   if (!voice && agentId !== SALES_INSTAGRAM_AGENT_ID && agentId !== SALES_FACEBOOK_AGENT_ID) throw new Error(`${agentId} is not a Sales Meta agent`);
   const candidate = (name: string): unknown => JSON.parse(readFileSync(fileURLToPath(new URL(`../../candidates/${name}.candidate.json`, import.meta.url)), 'utf8'));
   // A voice changes only who speaks and how: task types, scopes, model needs and budgets are sales-instagram@4's.
+  const base = voice ? (candidate('sales-instagram.v4') as AgentDefinition) : null;
+  const skills = `${agentId}@${version}` in WITH_SKILLS ? { skills: [agentId], capabilityScopes: [...base!.capabilityScopes, LOAD_SKILL_SCOPE] } : {};
   const definition = agentDefinitionSchema.parse(
     voice
-      ? { ...(candidate('sales-instagram.v4') as AgentDefinition), agentId, version, displayName: voice.displayName, description: `${voice.displayName}: the voice of the account over the shared rules of direct messages (ADR-088, skills/social.skills.json).`, instructions: skillInstructions({ skills: salesMetaPieces(agentId, version)! }) }
+      ? { ...base!, ...skills, agentId, version, displayName: voice.displayName, description: `${voice.displayName}: the voice of the account over the shared rules of direct messages (ADR-088, skills/social.skills.json).`, instructions: skillInstructions({ skills: salesMetaPieces(agentId, version)! }) }
       : candidate(`${agentId}.v${version}`),
   );
   if (definition.agentId !== agentId || definition.version !== version) throw new Error(`${agentId}.v${version}.candidate.json does not declare ${agentId}@${version}`);

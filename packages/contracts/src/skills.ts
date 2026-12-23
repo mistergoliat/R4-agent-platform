@@ -42,6 +42,25 @@ export const skillSetSchema = z.strictObject({ schemaVersion: z.literal(1), skil
 });
 export type SkillSet = z.output<typeof skillSetSchema>;
 
+/**
+ * ADR-090: one skill several agents use, as an Artifact of its own (kind `skill.<id>`): it is created, corrected and undone
+ * by itself, and it names the agents it is assigned to. Always on_demand: what goes in every call is an agent's own text.
+ */
+export const SHARED_SKILL_KIND_PREFIX = 'skill.';
+/** Shorter than any slug: the kind of an Artifact holds 64 characters with its prefix. */
+export const sharedSkillIdSchema = slugSchema.max(50);
+export const sharedSkillSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  title: skillSchema.shape.title,
+  when: z.string().trim().min(1).max(240),
+  words: skillSchema.shape.words,
+  capabilities: skillSchema.shape.capabilities,
+  text: skillSchema.shape.text,
+  /** None: nobody uses it (an Artifact is never deleted). */
+  agents: uniqueArray(slugSchema).max(50),
+});
+export type SharedSkill = z.output<typeof sharedSkillSchema>;
+
 const SKILL_INDEX = [
   'Skills',
   '- Some of your rules load only in the conversations that need them, most of them by themselves as soon as the visitor mentions the topic. The ones loaded now are in "skills", at the end of the platform context: follow them exactly like these instructions.',

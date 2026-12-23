@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { skillSchema, skillSetSchema, type Skill, type SkillSet } from '@r4/contracts';
+import { skillSchema, skillSetSchema, type SharedSkill, type Skill, type SkillSet } from '@r4/contracts';
 
 /**
  * (ADR-085) Skills as files of the pack: a whole set or some skills to add to one. Each text is a list of lines, so a change
@@ -21,6 +21,10 @@ export function withSkills(set: SkillSet, changed: readonly z.input<typeof skill
   const kept = set.skills.map((s) => byId.get(s.id) ?? s);
   return skillSetSchema.parse({ ...set, skills: [...kept, ...changed.filter((s) => !set.skills.some((o) => o.id === s.id))] });
 }
+
+/** (ADR-090) The shared skills assigned to an agent, as pieces to add to its own set: one with the id of its own takes its place. */
+export const assignedSkills = (shared: readonly { readonly id: string; readonly skill: SharedSkill }[], agentId: string): Skill[] =>
+  shared.filter((s) => s.skill.agents.includes(agentId)).map(({ id, skill: { title, when, words, capabilities, text } }) => ({ id, title, load: 'on_demand', when, words, capabilities, text }));
 
 /** The same rules with every skill in every call: what separates the effect of loading them on demand from their text. */
 export const allLoaded = (set: SkillSet): SkillSet => skillSetSchema.parse({ ...set, skills: set.skills.map((s): Skill => ({ ...s, load: 'always', words: [], capabilities: [] })) });

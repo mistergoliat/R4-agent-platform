@@ -93,9 +93,10 @@ export class PostgresArtifacts {
 
   /**
    * A new version of `kind`, or the latest one when its content is the same (`created: false`). `baseVersion`: the
-   * version it was built on; `includes`: the approved proposals it contains (applied when it is signed).
+   * version it was built on; `includes`: the approved proposals it contains (applied when it is signed). `newest`: refused
+   * (409) unless this is still the newest version (null: the kind has none), so two people never write over each other.
    */
-  async createVersion(input: { kind: string; content: unknown; createdBy: string; note: string | null; baseVersion?: number; includes?: readonly string[] }): Promise<{ version: ArtifactVersion; created: boolean }> {
+  async createVersion(input: { kind: string; content: unknown; createdBy: string; note: string | null; baseVersion?: number; includes?: readonly string[]; newest?: number | null }): Promise<{ version: ArtifactVersion; created: boolean }> {
     const content = JSON.stringify(input.content);
     return withTransaction(this.#pool, async (c) => {
       await c.query('select pg_advisory_xact_lock(hashtext($1))', [`artifact:${input.kind}`]);
@@ -104,10 +105,12 @@ export class PostgresArtifacts {
         [input.kind, content],
       )).rows[0];
       if (latest?.same) return { version: versionOf(latest), created: false };
+      const newest = (latest?.version as number | undefined) ?? null;
+      if (input.newest !== undefined && input.newest !== newest) throw new PlatformError('conflict', 'artifact_version_changed', `the newest version of ${input.kind} is ${String(newest)}, not ${String(input.newest)}: read it again`);
       const row = (await c.query<Row>(
         `insert into artifact_versions (kind, version, content, content_sha256, note, created_by, base_version, includes)
          values ($1, $2, $3::jsonb, ${SHA('$3')}, $4, $5, $6, $7::uuid[]) returning ${VERSION_COLUMNS}`,
-        [input.kind, ((latest?.version as number | undefined) ?? 0) + 1, content, input.note, input.createdBy, input.baseVersion ?? null, input.includes?.length ? [...input.includes] : null],
+        [input.kind, (newest ?? 0) + 1, content, input.note, input.createdBy, input.baseVersion ?? null, input.includes?.length ? [...input.includes] : null],
       )).rows[0]!;
       return { version: versionOf(row), created: true };
     });
@@ -117,6 +120,12 @@ export class PostgresArtifacts {
   async version(kind: string, version: number): Promise<(ArtifactVersion & { readonly content: unknown }) | null> {
     const r = (await query<Row>(this.#pool, `select ${VERSION_COLUMNS}, content from artifact_versions where kind = $1 and version = $2`, [kind, version])).rows[0];
     return r ? { ...versionOf(r), content: r.content } : null;
+  }
+
+  /** The newest version, signed or not, of every kind that starts with `prefix`, by name. */
+  async newest(prefix: string): Promise<(ArtifactVersion & { readonly content: unknown })[]> {
+    const r = await query<Row>(this.#pool, `select distinct on (kind) ${VERSION_COLUMNS}, content from artifact_versions where starts_with(kind, $1) order by kind, version desc`, [prefix]);
+    return r.rows.map((row) => ({ ...versionOf(row), content: row.content }));
   }
 
   /**
