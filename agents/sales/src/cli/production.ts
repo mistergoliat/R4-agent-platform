@@ -494,7 +494,7 @@ async function trial(): Promise<void> {
   const storeGraph = (await SignedStoreGraph.load(signedStoreGraphRead(qa), logger))?.start();
   const productFacts = (await ProductFactsSource.load(productFactsRead(qa), logger)).start();
   const bench = new TrialBench({
-    pool, env: process.env, logger, model: model.description.model, budget, knowledge, controls, register: (definition) => registry.sync([definition]),
+    pool, env: process.env, logger, model: model.description.model, budget, knowledge, controls, register: (definition) => registry.sync([definition]), library: new PostgresArtifacts(pool),
     skillSet: async (name) => {
       const found = await readArtifact(artifacts, skillSetKind(name), skills);
       return found && skillSetSchema.parse(found.content);

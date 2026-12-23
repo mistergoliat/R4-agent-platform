@@ -1,13 +1,16 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { AGENT_INSTRUCTIONS_MAX_CHARS } from '@r4/contracts';
+import { AGENT_INSTRUCTIONS_MAX_CHARS, LOAD_SKILL_CAPABILITY_ID } from '@r4/contracts';
 import { profileLabel } from '@r4/live-ops';
+import * as production from '@r4-sales/agent/production';
 import {
   SALES_BRAND_PROFILES,
   SALES_FACEBOOK_PROFILE_V4,
   SALES_FACEBOOK_PROFILE_V5,
   SALES_INSTAGRAM_PROFILE_V4,
   SALES_INSTAGRAM_PROFILE_V5,
+  SALES_SOCIAL_SKILLS_PROFILES,
+  TRIAL_BOTS,
   loadSalesMetaAgentDefinition,
   salesActionPolicyFor,
   salesAgentOf,
@@ -65,5 +68,27 @@ describe('the voices of the accounts (ADR-088)', () => {
     expect(SALES_BRAND_PROFILES.map((p) => [profileLabel(p), p.channel.id, salesAgentOf(p)])).toEqual(
       ['hwm', 'obelix', 'promachine'].flatMap((b) => ['instagram', 'facebook'].map((n) => [`brand-${b}-${n}@1`, n, { agentId: `brand-${b}`, version: 1 }])),
     );
+  });
+
+  it('(ADR-090) the next version of each one can use skills, and nothing else changes: same text, capabilities, policy and controls', () => {
+    const labelSets = Object.entries(production).filter((e): e is [string, ReadonlySet<string>] => e[1] instanceof Set && [...e[1]].every((v) => typeof v === 'string' && v.includes('@')));
+    expect(labelSets.length).toBeGreaterThan(15);
+    const before = [SALES_INSTAGRAM_PROFILE_V5, SALES_FACEBOOK_PROFILE_V5, ...SALES_BRAND_PROFILES];
+    expect(SALES_SOCIAL_SKILLS_PROFILES).toHaveLength(before.length);
+    for (const [i, next] of SALES_SOCIAL_SKILLS_PROFILES.entries()) {
+      const { version: _a, description: _b, capabilities, ...mine } = next;
+      const { version: from, description: _c, capabilities: had, ...base } = before[i]!;
+      expect([mine, next.version]).toEqual([base, from + 1]);
+      expect(capabilities).toEqual([...had, { capabilityId: LOAD_SKILL_CAPABILITY_ID, domain: 'sales-workspace', effect: 'read' }]);
+      expect(salesActionPolicyFor(next)).toBe(salesActionPolicyFor(before[i]!));
+      for (const [name, labels] of labelSets) expect(labels.has(profileLabel(next)), `${name}: ${profileLabel(next)}`).toBe(labels.has(profileLabel(before[i]!)));
+      const { agentId, version } = salesAgentOf(next);
+      const { version: _d, capabilityScopes, skills, ...definition } = loadSalesMetaAgentDefinition(agentId, version);
+      const { version: _e, capabilityScopes: hadScopes, skills: hadSkills, ...old } = loadSalesMetaAgentDefinition(agentId, version - 1);
+      expect(definition).toEqual(old);
+      expect([capabilityScopes, skills, hadSkills]).toEqual([[...hadScopes, 'skills.read'], [agentId], []]);
+    }
+    // The bots of the trial chat are the ones that can use skills.
+    expect(TRIAL_BOTS.every((b) => b.profile.capabilities.some((c) => c.capabilityId === LOAD_SKILL_CAPABILITY_ID))).toBe(true);
   });
 });

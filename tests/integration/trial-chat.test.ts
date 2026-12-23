@@ -6,7 +6,7 @@ import { qaReads } from '@r4/api';
 import { skillInstructions, systemClock } from '@r4/contracts';
 import { FakeModelProvider, type ModelRequest } from '@r4/model-gateway';
 import { createSilentLogger } from '@r4/observability';
-import { PostgresAgentDefinitionStore, PostgresObservationStore, PostgresProductionStore, type Pool } from '@r4/persistence-postgres';
+import { PostgresAgentDefinitionStore, PostgresArtifacts, PostgresObservationStore, PostgresProductionStore, type Pool } from '@r4/persistence-postgres';
 import { FixtureCatalog, FixtureQuoteV2Service, FixtureShipping, type CatalogPort, type QuoteV2Service, type ShippingService } from '@r4-adapters/domains';
 import type { CatalogDiscoverPort } from '@r4-adapters/catalog-http';
 import { migrateSales } from '@r4-sales/agent';
@@ -50,7 +50,7 @@ const start = (options: Partial<TrialBenchOptions> = {}) => {
     return { type: 'structured' as const, data: { type: 'respond', content: 'Hola, ¿qué estás entrenando?' } };
   });
   const bench = new TrialBench({
-    pool, logger, controls: new PostgresProductionStore(pool), register: (definition) => new AgentRegistry({ store: new PostgresAgentDefinitionStore(pool), clock: systemClock, logger }).sync([definition]),
+    pool, logger, library: new PostgresArtifacts(pool), controls: new PostgresProductionStore(pool), register: (definition) => new AgentRegistry({ store: new PostgresAgentDefinitionStore(pool), clock: systemClock, logger }).sync([definition]),
     model: 'scripted', knowledge: () => Promise.resolve([]), skillSet: (name) => Promise.resolve(name === 'sales-web' ? webSet : null), budget: { capUsd: 2, inputUsdPerM: 0.1, outputUsdPerM: 0.5 },
     env: {
       R4_DATABASE_URL: db.url, R4_LOG_LEVEL: 'silent', R4_PROD_IDENTITY_HASH_KEY: 'k'.repeat(40), R4_PROD_ALLOW_NETWORK: 'false', R4_EXEC_MAX_WRITE_ACTIONS: '5',
@@ -235,6 +235,65 @@ describe('ADR-089: the trial chat', () => {
     expect(detail.alwaysChars).toBe(skillInstructions(trialMetaSet(trialBot('hwm-instagram'))).length);
     expect(detail.tools).toContain('catalog.search');
   }, 30_000);
+
+  it('(ADR-090) a shared skill is created and assigned here, enters only the conversations that need it, and is taken away the same way', async () => {
+    const { call, says, settled } = start();
+    const get = async <T>(path: string) => (await call('GET', `/v1/trial/${path}`)).body as unknown as T;
+    const content = { schemaVersion: 1, title: 'Tallas', when: 'Pregunta por su talla.', words: ['talla'], capabilities: [], text: 'Tallas\n- Pide la medida.', agents: ['brand-hwm'] };
+    const save = (id: string, baseVersion: number | null, change: object = {}) => call('POST', `/v1/trial/skills/${id}`, { content: { ...content, ...change }, baseVersion, note: null, by: 'oidc:owner' });
+    const sharedOf = async (bot: string) => (await get<{ pieces: { id: string; shared: number | null }[] }>(`bots/${bot}`)).pieces.filter((p) => p.shared !== null).map((p) => [p.id, p.shared]);
+    const loadedIn = (r: ModelRequest | undefined) => r!.context!.sections.agent.slice(1).map((i) => i.itemId);
+
+    expect(await save('tallas', null)).toMatchObject({ status: 200, body: { id: 'tallas', version: 1, by: 'oidc:owner' } });
+    // Its two networks are one agent; nobody else has it.
+    expect(await Promise.all(['hwm-instagram', 'hwm-facebook', 'obelix-instagram', 'pesas-chile-web'].map(sharedOf))).toEqual([[['tallas', 1]], [['tallas', 1]], [], []]);
+
+    // Not needed yet: only its line in the index. Then the agent asks for it by itself.
+    const { conversation } = (await says('hwm-instagram', 'hola')).body;
+    expect((await settled(conversation)).skills).toEqual([]);
+    expect(instructionsOf(requests.at(-1))).toContain('- tallas: Pregunta por su talla.');
+    expect(instructionsOf(requests.at(-1))).not.toContain('Pide la medida');
+    script.push({ type: 'read_capability', capabilityId: 'skills.load', arguments: { skill: 'tallas' } }, { type: 'respond', content: '¿Cuánto mides de cintura?' });
+    await says('hwm-instagram', 'busco un cinturón', { conversation });
+    expect((await settled(conversation)).skills).toEqual(['tallas']);
+    expect(requests.slice(-2).map(loadedIn)).toEqual([[], ['skill:brand-hwm.tallas']]);
+    // What the customer writes brings it before the first call.
+    const asked = (await says('hwm-facebook', '¿qué talla uso?')).body.conversation;
+    expect((await settled(asked)).skills).toEqual(['tallas']);
+    expect(loadedIn(requests.at(-1))).toEqual(['skill:brand-hwm.tallas']);
+
+    // Two people never write over each other, and it is assigned only to an agent that can use skills.
+    expect(await save('tallas', null, { text: 'Otra cosa.' })).toMatchObject({ status: 409, body: { error: { code: 'artifact_version_changed' } } });
+    expect(await save('tallas', 1, { agents: ['sales'] })).toMatchObject({ status: 400, body: { error: { code: 'skill_agent_unknown' } } });
+    expect((await save('Con Espacios', null)).status).toBe(400);
+    expect((await save('sin-cuando', null, { when: ' ' })).status).toBe(400);
+
+    // One with the id of the agent's own takes its place.
+    const own = webSet.skills.find((s) => s.load === 'on_demand')!;
+    await save(own.id, null, { agents: ['sales-web'] });
+    const web = await get<{ pieces: { id: string; text: string; shared: number | null }[] }>('bots/pesas-chile-web');
+    expect(web.pieces.filter((p) => p.id === own.id)).toEqual([expect.objectContaining({ text: content.text, shared: 1 })]);
+
+    // The bot says the version its conversations go on with: giving the skill to another agent too does not change it.
+    const versionOf = async () => (await get<{ version: number }>('bots/hwm-instagram')).version;
+    const { version } = await settled(conversation);
+    expect((await save('tallas', 1, { agents: ['brand-hwm', 'brand-obelix'] })).body.version).toBe(2);
+    expect(await versionOf()).toBe(version);
+
+    // Taken away: a new version without the agent. The conversation that had it is of another text.
+    expect((await save('tallas', 2, { agents: [] })).body.version).toBe(3);
+    expect(await versionOf()).not.toBe(version);
+    expect(await sharedOf('hwm-instagram')).toEqual([]);
+    expect((await says('hwm-instagram', 'sigamos', { conversation })).body.error.code).toBe('trial_text_changed');
+    const old = await get<{ version: number; agents: string[]; versions: { version: number }[] }>('skills/tallas?version=1');
+    expect([old.version, old.agents, old.versions.map((v) => v.version)]).toEqual([1, ['brand-hwm'], [3, 2, 1]]);
+    expect((await call('GET', '/v1/trial/skills/nada')).status).toBe(404);
+
+    const library = await get<{ agents: { id: string; bots: string[]; own: { id: string }[] }[]; skills: { id: string; version: number; agents: string[] }[] }>('skills');
+    expect(library.agents.map((a) => [a.id, a.bots.length])).toEqual([['sales-instagram', 1], ['sales-facebook', 1], ['sales-web', 1], ['brand-hwm', 2], ['brand-obelix', 2], ['brand-promachine', 2]]);
+    expect(library.agents.find((a) => a.id === 'sales-web')!.own.map((s) => s.id)).toContain(own.id);
+    expect(library.skills.map((s) => [s.id, s.version, s.agents])).toEqual([[own.id, 1, ['sales-web']], ['tallas', 3, []]]);
+  }, 60_000);
 
   it('starts only on the database it names and against the simulated quote service and desk', async () => {
     const name = new URL(db.url).pathname.slice(1);

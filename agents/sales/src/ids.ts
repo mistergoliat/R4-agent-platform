@@ -7,8 +7,11 @@ export const SALES_INSTAGRAM_AGENT_ID = 'sales-instagram';
 export const SALES_FACEBOOK_AGENT_ID = 'sales-facebook';
 /** (ADR-088) The brands with their own accounts: one agent per brand (`brand-<brand>`), one profile per network. */
 export const SALES_BRANDS = ['hwm', 'obelix', 'promachine'] as const;
-/** (ADR-088) Every profile whose agent speaks with the voice of its account. Strings: the label-keyed lists import them. */
-export const SALES_BRAND_VOICE_LABELS: readonly string[] = ['sales-instagram@5', 'sales-facebook@5', ...SALES_BRANDS.flatMap((b) => [`brand-${b}-instagram@1`, `brand-${b}-facebook@1`])];
+/** (ADR-088; ADR-090: the last version of each can use skills) Every profile whose agent speaks with the voice of its account. Strings: the label-keyed lists import them. */
+export const SALES_BRAND_VOICE_LABELS: readonly string[] = [
+  ...['sales-instagram@5', 'sales-facebook@5', ...SALES_BRANDS.flatMap((b) => [`brand-${b}-instagram@1`, `brand-${b}-facebook@1`])],
+  ...['sales-instagram@6', 'sales-facebook@6', ...SALES_BRANDS.flatMap((b) => [`brand-${b}-instagram@2`, `brand-${b}-facebook@2`])],
+];
 export const SALES_TASK_TYPE = 'sales.conversation';
 
 export const CAPABILITY_IDS = {

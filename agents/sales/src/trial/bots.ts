@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { PlatformError, agentDefinitionSchema, skillInstructions, skillSetSchema, type AgentDefinition, type Skill, type SkillSet } from '@r4/contracts';
 import type { ProductionProfile } from '@r4/live-ops';
-import { SALES_BRANDS } from '../ids.js';
+import { SALES_BRANDS, SALES_WEB_AGENT_ID } from '../ids.js';
 import { loadSalesMetaAgentDefinition, salesMetaAgentOf, salesMetaPieces, salesMetaProfile } from '../production/profile-meta.js';
 import { loadSalesWebAgentDefinition, salesWebAgentVersion, salesWebProfile } from '../production/profile-web.js';
 
@@ -15,20 +15,22 @@ export interface TrialBot {
   readonly brand: string;
   readonly channel: TrialChannel;
   readonly profile: ProductionProfile;
+  /** The agent it is: a brand's two networks are one (ADR-088). */
+  readonly agentId: string;
 }
 
 const bot = (brand: string, channel: TrialChannel, label: string): TrialBot => {
   const profile = channel === 'web' ? salesWebProfile(label) : salesMetaProfile(label);
   if (!profile) throw new Error(`the trial bot ${brand}-${channel} names an unknown profile ${label}`);
-  return { id: `${brand}-${channel}`, brand, channel, profile };
+  return { id: `${brand}-${channel}`, brand, channel, profile, agentId: salesMetaAgentOf(profile)?.agentId ?? SALES_WEB_AGENT_ID };
 };
 
 /** The version of each bot the bench starts from: a new one of a channel is a change of its line here. */
 export const TRIAL_BOTS: readonly TrialBot[] = Object.freeze([
-  bot('pesas-chile', 'instagram', 'sales-instagram@5'),
-  bot('pesas-chile', 'facebook', 'sales-facebook@5'),
+  bot('pesas-chile', 'instagram', 'sales-instagram@6'),
+  bot('pesas-chile', 'facebook', 'sales-facebook@6'),
   bot('pesas-chile', 'web', 'sales-web@52'),
-  ...SALES_BRANDS.flatMap((brand) => (['instagram', 'facebook'] as const).map((channel) => bot(brand, channel, `brand-${brand}-${channel}@1`))),
+  ...SALES_BRANDS.flatMap((brand) => (['instagram', 'facebook'] as const).map((channel) => bot(brand, channel, `brand-${brand}-${channel}@2`))),
 ]);
 
 export function trialBot(id: string): TrialBot {
@@ -43,7 +45,7 @@ export function trialBase(b: TrialBot): AgentDefinition {
   return meta ? loadSalesMetaAgentDefinition(meta.agentId, meta.version) : loadSalesWebAgentDefinition(salesWebAgentVersion(b.profile)!);
 }
 
-/** What a Meta bot says and how, piece by piece; the web agent's is the skill set of the database (ADR-085). */
+/** What a Meta bot says in every call, piece by piece; the web agent's own set is the one of the database (ADR-085). */
 export function trialMetaSet(b: TrialBot): SkillSet {
   const base = trialBase(b);
   const pieces = salesMetaPieces(base.agentId, base.version);
@@ -74,9 +76,8 @@ export function trialText(b: TrialBot, set: SkillSet, changes: Readonly<Record<s
   if (unknown.length > 0) throw new PlatformError('validation', 'trial_piece_unknown', `${b.id} has no piece ${unknown.join(', ')}`);
   const parsed = skillSetSchema.safeParse({ ...set, skills: set.skills.map((s) => (Object.hasOwn(changes, s.id) ? { ...s, text: changes[s.id]!.trim() } : s)) });
   if (!parsed.success) throw new PlatformError('validation', 'trial_text_refused', parsed.error.issues.map((i) => i.message).join('; '));
-  const base = trialBase(b);
-  // A Meta agent runs with its definition's text; the web agent with its skill set, given to its worker.
-  const text = b.channel === 'web' ? base : { ...base, instructions: skillInstructions(parsed.data) };
+  // The set is given to its worker; the definition keeps the text of every call, so the registry says what it was.
+  const text = { ...trialBase(b), instructions: skillInstructions(parsed.data) };
   const hash = createHash('sha256').update(JSON.stringify([b.id, text, parsed.data])).digest('hex');
   return { set: parsed.data, definition: agentDefinitionSchema.parse({ ...text, version: TRIAL_VERSION_FROM + Number.parseInt(hash.slice(0, 7), 16) }) };
 }

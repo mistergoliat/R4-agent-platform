@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { cachedSkillSets, loadedSkills, SKILL_SET_REFRESH_MS } from '@r4/context-compiler';
-import { AGENT_INSTRUCTIONS_MAX_CHARS, LOAD_SKILL_CAPABILITY_ID, skillInstructions, skillSetSchema, type Observation, type SkillSet } from '@r4/contracts';
+import { AGENT_INSTRUCTIONS_MAX_CHARS, LOAD_SKILL_CAPABILITY_ID, SHARED_SKILL_KIND_PREFIX, sharedSkillIdSchema, sharedSkillSchema, skillInstructions, skillSetSchema, type Observation, type SkillSet } from '@r4/contracts';
 
 /** (ADR-085) Skill sets: what every call carries, what loads only when needed, and how a signed version comes into force. */
 const set = (extra: object[] = []): SkillSet => skillSetSchema.parse({
@@ -50,6 +50,15 @@ describe('skill sets', () => {
     ['blank space around the text', [{ id: 'x', title: 'x', load: 'always', text: 'x\n' }], /blank space/],
     ['more text in every call than an agent may have', Array.from({ length: 6 }, (_, i) => ({ id: `x${String(i)}`, title: 'x', load: 'always', text: 'x'.repeat(9_900) })), new RegExp(String(AGENT_INSTRUCTIONS_MAX_CHARS))],
   ])('refuses %s', (_name, extra, message) => expect(() => set(extra)).toThrow(message));
+
+  it('(ADR-090) a shared skill is always on demand, says when it is needed and names its agents once', () => {
+    const shared = { schemaVersion: 1, title: 'Sizes', when: 'They ask for a size.', text: 'Sizes\n- Ask for the measure.', agents: ['one', 'two'] };
+    expect(sharedSkillSchema.parse(shared)).toEqual({ ...shared, words: [], capabilities: [] });
+    for (const wrong of [{ when: ' ' }, { agents: ['one', 'one'] }, { load: 'always' }, { text: 'x\n' }, { words: ['ab'] }]) expect(sharedSkillSchema.safeParse({ ...shared, ...wrong }).success, JSON.stringify(wrong)).toBe(false);
+    // The kind of an Artifact holds 64 characters.
+    expect((SHARED_SKILL_KIND_PREFIX + sharedSkillIdSchema.parse('a'.repeat(50))).length).toBeLessThanOrEqual(64);
+    expect(sharedSkillIdSchema.safeParse('a'.repeat(51)).success).toBe(false);
+  });
 
   it('reads once, refreshes in the background and keeps the last good set', async () => {
     const at = (ms: number) => new Date(Date.UTC(2026, 11, 22) + ms);

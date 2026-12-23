@@ -3,16 +3,26 @@ import type pg from 'pg';
 import type { Logger } from 'pino';
 import { createGatewayPlatform, loadGatewayConfig, type GatewayPlatform } from '@r4/channel-gateway';
 import type { SkillSetReader } from '@r4/context-compiler';
-import { PlatformError, skillInstructions, type AgentDefinition, type SkillSet } from '@r4/contracts';
+import { PlatformError, SHARED_SKILL_KIND_PREFIX, sharedSkillSchema, skillInstructions, type AgentDefinition, type SharedSkill, type SkillSet } from '@r4/contracts';
 import { autonomyEnabledFor, availableCapabilities, conversationKey, loadProductionConfig, profileLabel, type ProductionStore } from '@r4/live-ops';
 import { createWorkerPlatform, loadWorkerConfig, type WorkerBindings, type WorkerPlatform } from '@r4/worker';
 import { splitForSurface } from '@r4-adapters/meta';
 import { composeSalesMetaGateway, composeSalesWebGateway, salesConversationTaskFactory } from '../production/composition.js';
+import { assignedSkills, withSkills } from '../production/skill-set.js';
 import { webSpendTodayUsd, type WebBudgetConfig } from '../production/web-budget.js';
 import type { StoreKnowledgeRead } from '../workspace/store-knowledge-source.js';
 import { TRIAL_BOTS, TRIAL_VERSION_FROM, trialBase, trialBot, trialMetaSet, trialPieceOwner, trialText, type TrialBot, type TrialText } from './bots.js';
 
 type Env = Readonly<Record<string, string | undefined>>;
+
+interface StoredSkill { readonly kind: string; readonly version: number; readonly note: string | null; readonly createdBy: string; readonly createdAt: string }
+/** (ADR-090) The shared skills, as Artifacts (ADR-058) of the trial's own database: the newest version is the one being tried. */
+export interface SkillLibrary {
+  newest(prefix: string): Promise<readonly (StoredSkill & { readonly content: unknown })[]>;
+  versions(kind: string): Promise<readonly StoredSkill[]>;
+  version(kind: string, version: number): Promise<{ readonly content: unknown } | null>;
+  createVersion(input: { kind: string; content: SharedSkill; createdBy: string; note: string | null; baseVersion?: number; newest: number | null }): Promise<{ readonly version: StoredSkill }>;
+}
 
 export interface TrialBenchOptions {
   /** The trial chat's own database (`assertTrialGround`). Every bot uses this pool: a loaded one opens no connections of its own. */
@@ -23,10 +33,11 @@ export interface TrialBenchOptions {
   readonly controls: Pick<ProductionStore, 'readControls'>;
   /** Registers a text as its own immutable definition, before its bot is loaded. */
   readonly register: (definition: AgentDefinition) => Promise<unknown>;
-  /** What this deployment's worker composes for the declared profile; the web agent also brings its skill set. */
-  readonly composeWorker: (production: ReturnType<typeof loadProductionConfig>, skills: { readonly skillSets?: SkillSetReader }) => WorkerBindings;
+  /** What this deployment's worker composes for the declared profile, with the set of the text being tried. */
+  readonly composeWorker: (production: ReturnType<typeof loadProductionConfig>, skills: { readonly skillSets: SkillSetReader }) => WorkerBindings;
   /** The skill set in force for a definition that names one (ADR-085). */
   readonly skillSet: (name: string) => Promise<SkillSet | null>;
+  readonly library: SkillLibrary;
   /** The signed store knowledge every bot reads. */
   readonly knowledge: StoreKnowledgeRead;
   readonly model: string;
@@ -57,6 +68,8 @@ export interface TrialConversation {
   readonly messages: readonly { readonly who: 'customer' | 'agent' | 'operator' | 'platform'; readonly at: string; readonly parts: readonly string[] }[];
   /** Product key → name, for the web chat's cards (they only carry the key): what the bot read in this conversation. */
   readonly products: Readonly<Record<string, string>>;
+  /** The skills that entered this conversation (ADR-085: only the ones it needed). */
+  readonly skills: readonly string[];
 }
 
 interface Live {
@@ -85,6 +98,9 @@ const SAID_SQL = `select i.received_at as at, 'customer' as who, m.content->>'te
 const PRODUCTS_SQL = `select distinct on (key) p->>'productKey' as key, coalesce(p->>'name', p#>>'{facts,name}') as name
   from observations o, jsonb_path_query(o.payload, 'strict $.** ? (exists(@.productKey))') p
   where o.task_id = any($1::uuid[]) and coalesce(p->>'name', p#>>'{facts,name}') is not null order by key, o.observed_at desc`;
+/** `skill:<agent>.<id>`, as the trace of each call names them. */
+const SKILLS_SQL = `select distinct split_part(i.item_id, '.', 2) as id from context_snapshots s join context_snapshot_items i using (snapshot_id)
+  where s.task_id = any($1::uuid[]) and i.decision = 'included' and starts_with(i.item_id, 'skill:') order by 1`;
 
 /** What this process's environment gives a trial bot. Anything not named is off: a new switch never reaches a trial by itself. */
 const KEPT_ENV = /^R4_(DATABASE_URL|LOG_LEVEL|BUILD_REF|TURN_GUARD|PROD_ALLOW_NETWORK|PROD_IDENTITY_HASH_KEY|(EXEC|CONTEXT|MODEL)_[A-Z_]+)$/;
@@ -126,14 +142,47 @@ export class TrialBench {
   /** Everything a bot is made of, piece by piece, with its real text. */
   async bot(id: string) {
     const b = trialBot(id);
-    const [set, knowledge] = await Promise.all([this.#set(b), this.#o.knowledge()]);
+    const [set, knowledge, shared] = await Promise.all([this.#set(b), this.#o.knowledge(), this.#shared()]);
+    const assigned = new Map(shared.filter((s) => s.skill.agents.includes(b.agentId)).map((s) => [s.id, s.version]));
     return {
-      id: b.id, brand: b.brand, channel: b.channel, profile: profileLabel(b.profile), model: this.#o.model,
-      pieces: set.skills.map((s) => ({ id: s.id, title: s.title, load: s.load, when: s.when, text: s.text, owner: trialPieceOwner(s) })),
+      id: b.id, brand: b.brand, channel: b.channel, profile: profileLabel(b.profile), agent: b.agentId, model: this.#o.model,
+      // Of its text and skills as they are now: a conversation goes on only with the version it started with.
+      version: trialText(b, set).definition.version,
+      // `shared`: the version of the shared skill it is (ADR-090); null for a piece of the agent's own.
+      pieces: set.skills.map((s) => ({ id: s.id, title: s.title, load: s.load, when: s.when, text: s.text, owner: trialPieceOwner(s), shared: assigned.get(s.id) ?? null })),
       alwaysChars: skillInstructions(set).length,
       tools: availableCapabilities(b.profile),
       knowledge: knowledge.map((k) => ({ topic: k.topic, statement: k.statement })),
     };
+  }
+
+  /** (ADR-090) Every shared skill as it is now, and the agents one can be assigned to, each with the on_demand skills of its own. */
+  async skills() {
+    const agents = [...AGENTS].map((id) => ({ id, bots: TRIAL_BOTS.filter((b) => b.agentId === id) }));
+    const [shared, own] = await Promise.all([this.#shared(), Promise.all(agents.map((a) => this.#own(a.bots[0]!)))]);
+    return {
+      agents: agents.map((a, i) => ({ id: a.id, bots: a.bots.map((b) => b.id), own: own[i]!.skills.filter((s) => s.load === 'on_demand').map((s) => ({ id: s.id, title: s.title })) })),
+      skills: shared.map(({ skill, ...s }) => ({ ...s, ...skill })),
+    };
+  }
+
+  /** One shared skill as it was in `version` (absent: as it is now), and every version it has had, newest first. */
+  async skill(id: string, version?: number) {
+    const kind = SHARED_SKILL_KIND_PREFIX + id;
+    const versions = await this.#o.library.versions(kind);
+    const wanted = version ?? versions[0]?.version;
+    const found = wanted === undefined ? null : await this.#o.library.version(kind, wanted);
+    if (!found) throw new PlatformError('not_found', 'skill_not_found', `there is no skill "${id}"${version ? ` v${version}` : ''}`);
+    return { id, version: wanted!, ...sharedSkillSchema.parse(found.content), versions: versions.map(stored) };
+  }
+
+  /** Writes the next version of a shared skill: assigning it to an agent, or taking it away, is one more. `baseVersion`: the one the person was looking at (null: a new skill). */
+  async saveSkill(id: string, change: { readonly content: SharedSkill; readonly baseVersion: number | null; readonly note: string | null; readonly by: string }) {
+    const unknown = change.content.agents.filter((a) => !AGENTS.has(a));
+    if (unknown.length > 0) throw new PlatformError('validation', 'skill_agent_unknown', `no agent "${unknown.join('", "')}" can use skills`);
+    const { version } = await this.#o.library.createVersion({ kind: SHARED_SKILL_KIND_PREFIX + id, content: change.content, createdBy: change.by, note: change.note, newest: change.baseVersion, ...(change.baseVersion === null ? {} : { baseVersion: change.baseVersion }) });
+    this.#o.logger.info({ event: 'trial.skill.saved', skill: id, version: version.version, agents: change.content.agents }, 'shared skill saved');
+    return { id, ...stored(version) };
   }
 
   async message(m: TrialMessage): Promise<TrialConversation> {
@@ -169,7 +218,7 @@ export class TrialBench {
     const taskIds = [tasks.map((t) => t.task_id)];
     const said = (await this.#o.pool.query<{ at: Date; who: TrialConversation['messages'][number]['who']; text: string }>(SAID_SQL, taskIds)).rows;
     const cards = bot.channel === 'web' && said.some((s) => s.who === 'agent' && s.text.includes('[[P'));
-    const products = cards ? (await this.#o.pool.query<{ key: string; name: string }>(PRODUCTS_SQL, taskIds)).rows : [];
+    const [products, skills] = await Promise.all([cards ? this.#o.pool.query<{ key: string; name: string }>(PRODUCTS_SQL, taskIds).then((r) => r.rows) : [], this.#o.pool.query<{ id: string }>(SKILLS_SQL, taskIds).then((r) => r.rows)]);
     const live = this.#live.get(liveKey(bot, version));
     if (live) live.usedAt = Date.now();
     const state = tasks.some((t) => t.answering) ? (live ? 'answering' : 'stopped') : last.status === 'waiting' ? 'waiting' : last.status === 'blocked' || last.status === 'requires_approval' ? 'person' : 'ended';
@@ -177,6 +226,7 @@ export class TrialBench {
       conversation: id, bot: bot.id, version, taskId: last.task_id, state, reason: last.status_reason,
       messages: said.map((s) => ({ who: s.who, at: s.at.toISOString(), parts: s.who === 'customer' || bot.channel === 'web' ? [s.text] : splitForSurface(s.text, bot.channel) })),
       products: Object.fromEntries(products.map((p) => [p.key, p.name])),
+      skills: skills.map((s) => s.id),
     };
   }
 
@@ -194,7 +244,18 @@ export class TrialBench {
     return webSpendTodayUsd(this.#o.pool, null, this.#o.budget, new Date(), TRIAL_VERSION_FROM);
   }
 
+  /** The shared skills as they are now, by name. */
+  async #shared() {
+    return (await this.#o.library.newest(SHARED_SKILL_KIND_PREFIX)).map((a) => ({ id: a.kind.slice(SHARED_SKILL_KIND_PREFIX.length), ...stored(a), skill: sharedSkillSchema.parse(a.content) }));
+  }
+
+  /** What a bot runs with: its own pieces and the shared skills assigned to its agent. */
   async #set(bot: TrialBot): Promise<SkillSet> {
+    const [own, shared] = await Promise.all([this.#own(bot), this.#shared()]);
+    return withSkills(own, assignedSkills(shared, bot.agentId));
+  }
+
+  async #own(bot: TrialBot): Promise<SkillSet> {
     if (bot.channel !== 'web') return trialMetaSet(bot);
     const [name] = trialBase(bot).skills;
     const set = name ? await this.#o.skillSet(name) : null;
@@ -230,7 +291,7 @@ export class TrialBench {
     const options = { pool, production, env, fetch: accepted };
     // The bot only answers: nothing the platform would start by itself (follow-ups, observed or sent) runs in a trial.
     const { contact: _contact, contactObserved: _observed, ...bindings } = (bot.channel === 'web' ? composeSalesWebGateway(options) : composeSalesMetaGateway(options)).bindings;
-    const skills = bot.channel === 'web' ? { skillSets: { current: () => Promise.resolve({ version, set: text.set }) } } : {};
+    const skills = { skillSets: { current: () => Promise.resolve({ version, set: text.set }) } };
     const worker = await createWorkerPlatform(
       loadWorkerConfig(env),
       // `test` presence: a trial worker never counts as the worker of a channel's customers.
@@ -297,6 +358,9 @@ export class TrialBench {
   }
 }
 
+/** The agents a shared skill can be assigned to. */
+const AGENTS: ReadonlySet<string> = new Set(TRIAL_BOTS.map((b) => b.agentId));
+const stored = ({ version, note, createdBy, createdAt }: StoredSkill) => ({ version, note, by: createdBy, at: createdAt });
 const liveKey = (bot: TrialBot, version: number): string => `${bot.id}.${version}`;
 
 function parseConversation(id: string): { readonly bot: TrialBot; readonly version: number; readonly ref: string } {
