@@ -136,6 +136,7 @@ export const TELEMETRY_EVENTS = [
   'contact.link.bridged',
   // (ADR-084 D2) an account proof of a conversation was recorded, cleared, not applied or dropped (outcome only).
   'channel.verified_account',
+  'channel.data_use',
   'inbound.media.deferred_failed',
   'outbound.notice.unavailable',
   'inbound.rejected',

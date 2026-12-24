@@ -1,4 +1,4 @@
-import { PlatformError, memoryEntrySchema, type ContextSnapshot, type MemoryEntry, type MemoryEntryInput } from '@r4/contracts';
+import { DATA_USE_ITEM_PREFIX, PlatformError, memoryEntrySchema, type CompiledContext, type ContextSnapshot, type MemoryEntry, type MemoryEntryInput } from '@r4/contracts';
 import type { MemoryReader } from '@r4/context-compiler';
 import { mapPgError, query, type Pool } from './pool.js';
 import { contextSnapshotFromRow, jsonb, memoryEntryFromRow, type Row } from './rows.js';
@@ -69,6 +69,12 @@ export async function insertMemoryEntry(db: Queryable, entry: MemoryEntry): Prom
 
 const SNAPSHOT_ITEM_COLUMNS = 13;
 
+/** (ADR-091) What was shown under a permission is not kept: `content_hash` still proves what the model saw. */
+function withoutPermittedData(context: CompiledContext): CompiledContext {
+  const sections = Object.entries(context.sections).map(([name, items]) => [name, items.map((i) => (i.itemId.startsWith(DATA_USE_ITEM_PREFIX) ? { ...i, content: { redacted: 'data_use' } } : i))]);
+  return { ...context, sections: Object.fromEntries(sections) as CompiledContext['sections'] };
+}
+
 export async function insertContextSnapshot(db: Queryable, snapshot: ContextSnapshot): Promise<void> {
   await db.query(
     `insert into context_snapshots (
@@ -78,7 +84,7 @@ export async function insertContextSnapshot(db: Queryable, snapshot: ContextSnap
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15, $16, $17, $18)`,
     [
       snapshot.snapshotId, snapshot.runId, snapshot.taskId, snapshot.iteration, snapshot.attempt, snapshot.agentId, snapshot.agentVersion,
-      snapshot.compilerVersion, snapshot.policyVersion, jsonb(snapshot.compiledContext), snapshot.contentHash, snapshot.inputFingerprint,
+      snapshot.compilerVersion, snapshot.policyVersion, jsonb(withoutPermittedData(snapshot.compiledContext)), snapshot.contentHash, snapshot.inputFingerprint,
       snapshot.estimatedTokens, snapshot.budget.mode, snapshot.budget.mode === 'fixed' ? snapshot.budget.maxEstimatedTokens : null,
       snapshot.supersedesSnapshotId, snapshot.correlationId, snapshot.createdAt,
     ],

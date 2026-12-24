@@ -5,6 +5,7 @@ import type {
   ContactBridgeEvent,
   ContactFeedbackEvent,
   ContactPresenceEvent,
+  DataUseEvent,
   FeedbackValue,
   HeaderBag,
   InboundChannelAdapter,
@@ -59,7 +60,11 @@ export interface WebChannelConfig {
   readonly maxSkewMs: number;
   /** (ADR-084) The key the store signs session proofs with, and the shop it names. Null: every proof is dropped. */
   readonly storeSession: { readonly key: string; readonly shop: string } | null;
+  /** (ADR-091) The notice the chat shows before asking to use past purchases. Null: a grant is refused (a refusal or a revocation never is). */
+  readonly dataNoticeVersion: string | null;
 }
+
+const NOTICE_VERSION = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 
 export function loadWebChannelConfig(env: Readonly<Record<string, string | undefined>>, options: { readonly allowNetwork: boolean }): WebChannelConfig {
   const accountRef = env.R4_WEB_ACCOUNT_REF?.trim() ?? '';
@@ -68,7 +73,10 @@ export function loadWebChannelConfig(env: Readonly<Record<string, string | undef
   const maxSkewMs = Number(env.R4_WEB_MAX_SKEW_MS ?? 300_000);
   const storeKey = env.R4_WEB_STORE_SESSION_KEY ?? '';
   const storeShop = env.R4_WEB_STORE_SESSION_SHOP?.trim() ?? '';
+  const dataNoticeVersion = env.R4_WEB_DATA_NOTICE_VERSION?.trim() || null;
   const problems: string[] = [];
+  if (dataNoticeVersion && !NOTICE_VERSION.test(dataNoticeVersion)) problems.push('R4_WEB_DATA_NOTICE_VERSION must be 1 to 40 characters of a-z, 0-9, dot, dash or underscore');
+  if (dataNoticeVersion && !storeKey) problems.push('R4_WEB_DATA_NOTICE_VERSION needs R4_WEB_STORE_SESSION_KEY (a permission needs a verified account)');
   if (!SLUG.test(accountRef)) problems.push('R4_WEB_ACCOUNT_REF must be a slug');
   if (sharedSecret.length < 32) problems.push('R4_WEB_SHARED_SECRET must have at least 32 characters');
   if (storeKey) {
@@ -90,12 +98,12 @@ export function loadWebChannelConfig(env: Readonly<Record<string, string | undef
   }
   if (!Number.isInteger(maxSkewMs) || maxSkewMs < 1_000 || maxSkewMs > 900_000) problems.push('R4_WEB_MAX_SKEW_MS must be an integer in [1000, 900000]');
   if (problems.length > 0) throw new Error(`invalid web channel configuration: ${problems.join('; ')}`);
-  return Object.freeze({ accountRef, sharedSecret, edgeUrl, maxSkewMs, storeSession: storeKey ? Object.freeze({ key: storeKey, shop: storeShop }) : null });
+  return Object.freeze({ accountRef, sharedSecret, edgeUrl, maxSkewMs, storeSession: storeKey ? Object.freeze({ key: storeKey, shop: storeShop }) : null, dataNoticeVersion });
 }
 
 /** Never echoes a secret. */
 export function describeWebChannelConfig(config: WebChannelConfig): Record<string, string> {
-  return { channel: WEB_CHANNEL_ID, accountRef: config.accountRef, edgeUrl: config.edgeUrl, sharedSecret: 'set', storeSession: config.storeSession ? `on (${config.storeSession.shop})` : 'off' };
+  return { channel: WEB_CHANNEL_ID, accountRef: config.accountRef, edgeUrl: config.edgeUrl, sharedSecret: 'set', storeSession: config.storeSession ? `on (${config.storeSession.shop})` : 'off', dataNotice: config.dataNoticeVersion ?? 'off' };
 }
 
 /** (ADR-084 D1) A store session proof holds 10 minutes from its issue; R4 allows 60 s of clock skew either way. */
@@ -250,6 +258,7 @@ export class WebInboundAdapter implements InboundChannelAdapter {
     const feedback: ContactFeedbackEvent[] = [];
     const bridges: ContactBridgeEvent[] = [];
     const accounts: VerifiedAccountEvent[] = [];
+    const dataUse: DataUseEvent[] = [];
     const dropped: string[] = [];
     let payload: unknown;
     try {
@@ -295,6 +304,16 @@ export class WebInboundAdapter implements InboundChannelAdapter {
         }
         continue;
       }
+      // (ADR-091) The visitor's tap on the chat's own control. Only this purpose: a tap here never allows a message to them later.
+      if (e.type === 'data_use') {
+        const decision = e.decision === 'granted' || e.decision === 'denied' || e.decision === 'revoked' ? e.decision : null;
+        const notice = typeof e.noticeVersion === 'string' && NOTICE_VERSION.test(e.noticeVersion) ? e.noticeVersion : null;
+        if (typeof e.conversationRef !== 'string' || !REF.test(e.conversationRef) || !decision || e.purpose !== 'conversation_personalization') rejected.push({ providerEventId: id, reason: 'invalid_event' });
+        else if (!occurred || Number.isNaN(occurred.getTime())) rejected.push({ providerEventId: id, reason: 'invalid_timestamp' });
+        else if (decision === 'granted' && (notice === null || notice !== this.#config.dataNoticeVersion)) rejected.push({ providerEventId: id, reason: 'notice_not_current' });
+        else dataUse.push({ accountRef: this.#config.accountRef, conversationRef: e.conversationRef, eventId: id, purpose: 'conversation_personalization', decision, noticeVersion: notice, occurredAt: occurred.toISOString() });
+        continue;
+      }
       // (ADR-067 D1) A rating of the conversation or of one reply: closed lists, delivered apart, never an input.
       if (e.type === 'feedback') {
         const scope = e.scope === 'conversation' || e.scope === 'message' ? e.scope : null;
@@ -326,7 +345,7 @@ export class WebInboundAdapter implements InboundChannelAdapter {
     }
     return {
       inbound, statuses: [], rejected, ...(presence.length ? { presence } : {}), ...(feedback.length ? { feedback } : {}), ...(bridges.length ? { bridges } : {}),
-      ...(accounts.length ? { verifiedAccounts: accounts } : {}), ...(dropped.length ? { droppedAccountProofs: dropped } : {}),
+      ...(accounts.length ? { verifiedAccounts: accounts } : {}), ...(dropped.length ? { droppedAccountProofs: dropped } : {}), ...(dataUse.length ? { dataUse } : {}),
     };
   }
 }

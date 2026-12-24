@@ -9,6 +9,7 @@ import type { InboundInspector } from './inspection.js';
 import { isOptOut, type ContactOptOut, type ContactStore } from './contact.js';
 import { bridgeCodeHash, type ContactLinkStore } from './contact-links.js';
 import { mediaRefContent, parseMediaRefContent, parseReactionRefContent, parseTranscriptRefContent, reactionRefContent, transcriptRefContent, type MediaKind, type MediaPerception } from './media.js';
+import { CONVERSATION_PERMISSION_MS, type DataUseEvent, type DataUseStore, type EndedDataUse } from './data-use.js';
 import { IDLE_TIMEOUT } from './idle-close.js';
 import type { OutboundDeliveryRuntime } from './outbound.js';
 import type { ConversationBindingRecord, InboundEventRecord, ProductionStore } from './ports.js';
@@ -82,6 +83,8 @@ export interface ChannelIngressOptions {
    * both contacts. The input itself is unchanged (no continuity for the agent). Absent: exactly as before.
    */
   readonly bridge?: { readonly store: ContactLinkStore; readonly pattern?: RegExp };
+  /** (ADR-091) Where the contact's data-use decisions are kept. Absent: they are dropped, so nothing is ever allowed. */
+  readonly dataUse?: DataUseStore;
   /**
    * (ADR-082 D1) The one rating that reaches the agent: a «mal» of the whole conversation. It becomes a system input
    * framed by the pack (`frame`, the contact's comment or null), once per binding, only for a binding of one of
@@ -242,6 +245,21 @@ export class ChannelIngress {
       results.rejected += 1;
     };
     for (const item of parsed.rejected) await isolated('rejected', () => reject(item.providerEventId ?? null, item.reason));
+    // (ADR-091) What ends a permission goes first: a message of the same notification already opens the new case.
+    for (const a of parsed.verifiedAccounts ?? []) {
+      await isolated('data_use', async () => {
+        const ended = await this.#o.dataUse?.endOnIdentityChange(channel, conversationKey(this.#o.secrets.identityHashKey, channel, a.accountRef, a.conversationRef), a.account, a.issuedAt);
+        if (ended) await this.#endDataUse(channel, ended, 'identity_change', correlationId);
+      });
+    }
+    let dataUse = 0;
+    const decide = async (e: DataUseEvent) => {
+      const r = await this.#o.dataUse?.record(channel, conversationKey(this.#o.secrets.identityHashKey, channel, e.accountRef, e.conversationRef), e, CONVERSATION_PERMISSION_MS);
+      if (r?.outcome === 'recorded' || r?.outcome === 'duplicate') dataUse += 1;
+      emitTelemetry(this.#o.logger, 'channel.data_use', { channel, purpose: e.purpose, decision: e.decision, outcome: r?.outcome ?? 'not_composed', correlationId });
+      if (r?.ended) await this.#endDataUse(channel, r.ended, e.decision, correlationId);
+    };
+    for (const e of parsed.dataUse ?? []) if (e.decision !== 'granted') await isolated('data_use', () => decide(e));
     const landed: { taskId: string; inputId: string }[] = [];
     for (const inbound of parsed.inbound) {
       await isolated('inbound', async () => {
@@ -310,9 +328,27 @@ export class ChannelIngress {
         emitTelemetry(this.#o.logger, 'channel.verified_account', { channel, outcome: written === 0 ? 'not_applied' : a.account ? 'recorded' : 'cleared', correlationId });
       });
     }
+    for (const e of parsed.dataUse ?? []) if (e.decision === 'granted') await isolated('data_use', () => decide(e));
     // Something was not made durable: the provider re-delivers the notification (what already landed is a duplicate).
     if (threw > 0) return { status: 500, body: { error: 'partial_failure', failed: threw } };
-    return { status: 200, body: { ok: true, ...results, ...(parsed.presence ? { presence } : {}), ...(parsed.feedback ? { feedback } : {}), ...(parsed.transcripts ? { transcripts } : {}), ...(parsed.bridges ? { bridges } : {}), ...(parsed.verifiedAccounts ? { accounts } : {}), ...(adapter.returnsOutcomes ? { landed } : {}) } };
+    return { status: 200, body: { ok: true, ...results, ...(parsed.presence ? { presence } : {}), ...(parsed.feedback ? { feedback } : {}), ...(parsed.transcripts ? { transcripts } : {}), ...(parsed.bridges ? { bridges } : {}), ...(parsed.dataUse ? { dataUse } : {}), ...(parsed.verifiedAccounts ? { accounts } : {}), ...(adapter.returnsOutcomes ? { landed } : {}) } };
+  }
+
+  /**
+   * (ADR-091) The conversation's data stops being used at once: its task ends (a run in progress is fenced, a reply not
+   * sent yet is cancelled, and its workspace, goals and reads never reach another task) and its binding closes, so the
+   * next message opens a clean case. A task a person owns is left to them: the agent's replies derived from the data are
+   * already out of its context. Idempotent: a re-delivered decision ends what a crash left open.
+   * ponytail: it also ends a case that never used the data; tell them apart if visitors lose quotes by turning it off.
+   */
+  async #endDataUse(channel: string, ended: EndedDataUse, reason: string, correlationId: string): Promise<void> {
+    const { store, temporal, logger } = this.#o;
+    if (ended.taskId) {
+      if ((await store.taskState(ended.taskId))?.humanOwned) return;
+      await temporal.cancelTaskByPlatform(ended.taskId, { note: `data use ended (${reason}): the next message opens a new case`, actorRef: 'platform:data-use', correlationId });
+    }
+    await store.closeBinding(ended.bindingId, 'data_use_ended');
+    emitTelemetry(logger, 'conversation.binding.closed', { channel, bindingId: ended.bindingId, taskId: ended.taskId, reason: 'data_use_ended' });
   }
 
   /**

@@ -16,6 +16,7 @@
     "adapters/domains/quote/http",
     "adapters/domains/checkout/http",
     "adapters/domains/customer/http",
+    "adapters/domains/customer-history/http",
     "adapters/domains/identity/http",
     "adapters/domains/identity/verification",
     "adapters/models/*",

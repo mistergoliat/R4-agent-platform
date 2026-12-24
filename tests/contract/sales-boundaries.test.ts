@@ -197,7 +197,7 @@ describe('domain adapters and the provider adapter stay behind their seams', () 
     // ADR-060: the Meta direct-messages adapter, likewise.
     expect(manifest('adapters/channels/meta')).toEqual(['@r4/live-ops']);
     const salesDeps = manifest('agents/sales');
-    expect(salesDeps.filter((d) => !/^(@r4\/(contracts|observability|model-gateway|capability-runtime|context-compiler|policy-engine|persistence-postgres|agent-kernel|api|worker|evaluation|evaluator|scheduler|shadow|live-ops|channel-gateway)|@r4-adapters\/(domains|catalog-http|shipping-http|quote-http|checkout-http|customer-http|identity-http|identity-verification|openai-compatible|whatsapp-cloud|meta|web)|pg|pino|zod)$/.test(d))).toEqual([]);
+    expect(salesDeps.filter((d) => !/^(@r4\/(contracts|observability|model-gateway|capability-runtime|context-compiler|policy-engine|persistence-postgres|agent-kernel|api|worker|evaluation|evaluator|scheduler|shadow|live-ops|channel-gateway)|@r4-adapters\/(domains|catalog-http|shipping-http|quote-http|checkout-http|customer-http|customer-history-http|identity-http|identity-verification|openai-compatible|whatsapp-cloud|meta|web)|pg|pino|zod)$/.test(d))).toEqual([]);
     // SEC-S5: the pack reaches identity-verification only for its expectation records (synthetic composition);
     // never the decryption, the dispatcher or the confirm credential (identity-verification-boundaries, AT-19).
     // R4-J1B: the Catalog HTTP adapter depends only on the domain ports and zod — nothing from R4 Core.
@@ -209,6 +209,8 @@ describe('domain adapters and the provider adapter stay behind their seams', () 
     // R4-J4-R2: the Customer Profile HTTP adapter depends on the domain ports and on Ajv, which
     // validates its answers against the owner's pinned JSON Schema. Nothing from R4 Core.
     expect(manifest('adapters/domains/customer/http')).toEqual(['@r4-adapters/domains', 'ajv', 'ajv-formats']);
+    // (ADR-091) Purchases of a signed-in customer who allowed it: transport only, no R4 package.
+    expect(manifest('adapters/domains/customer-history/http')).toEqual(['@r4-adapters/domains']);
     expect(salesDeps).not.toContain('@r4/task-runtime');
   });
 });

@@ -980,6 +980,7 @@ export class PostgresProductionStore implements ProductionStore {
     // reply on a task whose closing was pending, R7-4 IR-1), and closing times come from another clock than turn times.
     // `earlier` is an index range scan over the one conversation (migration 0013_conversation_binding_history, R-9).
     // A message cancelled before sending was never said: it is not a turn (the operator `thread` still shows it).
+    // Nor is a reply written with data shown under a permission (ADR-091): that permission ended with its conversation.
     const r = await query<Row>(
       this.#pool,
       `with cur as (select channel, conversation_key, created_at from channel_conversation_bindings where task_id = $1),
@@ -997,6 +998,7 @@ export class PostgresProductionStore implements ProductionStore {
            from agent_run_steps s left join outbound_messages o on o.response_step_id = s.step_id
           where s.task_id in (select task_id from earlier) and s.decision_type = 'respond' and s.outcome = 'recorded' and s.created_at >= $2
             and o.status is distinct from 'cancelled'
+            and not exists (select 1 from context_snapshot_items u where u.snapshot_id = s.context_snapshot_id and u.item_id like 'data\\_use:%' and u.decision = 'included')
          union all
          select 'operator', o.outbound_id::text, o.created_at, o.body, o.task_id, o.outbound_id, o.status, o.hold_reason, o.cancel_reason, o.provider_message_id
            from outbound_messages o

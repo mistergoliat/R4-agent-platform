@@ -331,11 +331,12 @@ export class PostgresTemporalPersistence implements TemporalPersistence {
     // while still pending — the delivery gate's own rule (claimNextOutbound), under which it can only be held or
     // cancelled. Also before its outbound exists: every respond of a channel-bound task is materialized (one outbound
     // per step), supersession is permanent, so a superseded one is materialized only to be held or cancelled. The
-    // next run is often claimed before the delivery tick materializes it.
+    // next run is often claimed before the delivery tick materializes it. Nor one written with data whose permission
+    // ended since (ADR-091): the contact read it, but the agent no longer reasons from it.
     const withdrawn = await this.client.query<{ step_id: string }>(
       `select s.step_id from agent_run_steps s left join outbound_messages o on o.response_step_id = s.step_id
         where s.task_id = $1 and s.decision_type = 'respond' and s.outcome = 'recorded'
-          and (o.status = 'cancelled' or (
+          and (o.status = 'cancelled' or (s.context_snapshot_id is not null and r4_used_ended_permission(s.context_snapshot_id)) or (
                 (o.status = 'pending' or (o.outbound_id is null and exists (select 1 from channel_conversation_bindings b where b.task_id = s.task_id)))
                 and s.context_snapshot_id is not null and exists (
                 select 1 from task_inputs i where i.task_id = $1 and not exists (

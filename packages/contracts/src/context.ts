@@ -391,6 +391,12 @@ export type CompiledContext = z.infer<typeof compiledContextSchema>;
 // ContextSnapshot — the durable, immutable record of one model input
 // ---------------------------------------------------------------------------
 
+/**
+ * (ADR-091) `data_use:<permission id>`: an item shown only while that permission holds. Its content reaches the model and
+ * nothing else: the stored snapshot keeps the item without it, so ending the permission leaves nothing to erase there.
+ */
+export const DATA_USE_ITEM_PREFIX = 'data_use:';
+
 /** One evaluated item and what the compiler did with it. Never carries content. */
 export const contextItemDecisionSchema = z
   .strictObject({

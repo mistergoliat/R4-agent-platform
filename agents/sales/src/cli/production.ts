@@ -3,7 +3,7 @@ import { runGatewayProcess, loadGatewayConfig } from '@r4/channel-gateway';
 import { stableJson } from '@r4/evaluation';
 import { gitState, secretsFromEnv, writeArtifacts } from '@r4/evaluator';
 import { createLogger } from '@r4/observability';
-import { PostgresArtifactFacts, PostgresArtifacts, PostgresKnowledge, PostgresObservationStore, PostgresProductionStore, PostgresReplyNotices, createPool } from '@r4/persistence-postgres';
+import { PostgresArtifactFacts, PostgresArtifacts, PostgresDataUse, PostgresKnowledge, PostgresObservationStore, PostgresProductionStore, PostgresReplyNotices, createPool } from '@r4/persistence-postgres';
 import {
   assertProductionComposition,
   capabilityAvailability,
@@ -34,6 +34,8 @@ import { STORE_GRAPH_KIND, SignedStoreGraph, type SignedRead } from '../producti
 import { startSalesWorkCalendar } from '../production/work-calendar.js';
 import { ProductFactsSource, type ProductFactsRead } from '../production/product-facts.js';
 import { QUOTE_RECOVERY_SOURCE_ID, STORE_KNOWLEDGE_SOURCE_ID } from '../ids.js';
+import { CustomerHistoryHttpClient, loadCustomerHistoryConfig } from '@r4-adapters/customer-history-http';
+import { CUSTOMER_HISTORY_SOURCE_ID } from '../workspace/customer-history-source.js';
 import type { StoreKnowledgeRead } from '../workspace/store-knowledge-source.js';
 import { webProgressReporter } from '../production/web-progress.js';
 import { WebOutboundAdapter, loadWebChannelConfig } from '@r4-adapters/web';
@@ -205,6 +207,19 @@ function incomingOf(production: ReturnType<typeof loadProductionConfig>, onLoad?
 function storeOrdersOf(production: ReturnType<typeof loadProductionConfig>) {
   if (!capabilityAvailability(workerProfile(production), STORE_ORDERS_CAPABILITY_ID).available) return {};
   return { storeOrders: new StoreOrdersHttpClient({ config: loadStoreOrdersConfig(process.env, { allowNetwork: production.config.allowNetwork }), fetch: (url, init) => fetch(url, init) }) };
+}
+
+/**
+ * (ADR-091) R4_CUSTOMER_HISTORY=on: a signed-in visitor's purchases, only while the permission they gave holds. Needs the
+ * notice and shop the web gateway runs with, Customer Profile and the opportunity engine; anything missing refuses the
+ * worker. Off (default): never read. Nothing is called here; the tokens are never logged.
+ */
+function customerHistoryOf(production: ReturnType<typeof loadProductionConfig>, pool: ReturnType<typeof createPool>) {
+  if (process.env.R4_CUSTOMER_HISTORY !== 'on') return {};
+  const [noticeVersion, shop] = [process.env.R4_WEB_DATA_NOTICE_VERSION?.trim(), process.env.R4_WEB_STORE_SESSION_SHOP?.trim()];
+  if (!noticeVersion || !shop) throw new Error('R4_CUSTOMER_HISTORY=on needs R4_WEB_DATA_NOTICE_VERSION and R4_WEB_STORE_SESSION_SHOP');
+  const history = new CustomerHistoryHttpClient({ config: loadCustomerHistoryConfig(process.env, { allowNetwork: production.config.allowNetwork }), fetch: (url, init) => fetch(url, init) });
+  return { customerHistory: { history, permissions: new PostgresDataUse(pool), issuer: `store:${shop}`, noticeVersion } };
 }
 
 /** (ADR-081 N2) The notice address is recorded only while the web gateway sends the notice (R4_WEB_REPLY_NOTICE=on, the same flag). */
@@ -428,10 +443,10 @@ async function worker(production: ReturnType<typeof loadProductionConfig>): Prom
   const storeGraph = isSalesWebProfile(workerProfile(production)) || readsStoreGraph(workerProfile(production)) ? (await SignedStoreGraph.load(signedStoreGraphRead(pool), logger))?.start() ?? null : null;
   // (ADR-058 G5b) Facts answered in R4 for products: part of each product sheet Pesín reads (WhatsApp and web).
   const productFacts = catalog ? (await ProductFactsSource.load(productFactsRead(pool), logger)).start() : null;
-  const composed = composeSalesProductionWorker({ pool, store: new PostgresProductionStore(pool), production, modelProvider: model.provider, logger, ...(storeGraph ? { storeGraph } : {}), ...(productFacts ? { productFacts } : {}), storeKnowledge: storeKnowledgeRead(pool), ...replyNoticesOf(pool), ...webProgressOf(production, pool), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production, logger), ...deskOf(production), ...storeOrdersOf(production), ...incomingOf(production, (event) => logger.info({ event: 'sales.incoming.load', ...event }, 'incoming source loaded')), taskObservations: new PostgresObservationStore(pool), quoteRecovery: loadQuoteRecovery(process.env) , catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env) });
+  const composed = composeSalesProductionWorker({ pool, store: new PostgresProductionStore(pool), production, modelProvider: model.provider, logger, ...(storeGraph ? { storeGraph } : {}), ...(productFacts ? { productFacts } : {}), storeKnowledge: storeKnowledgeRead(pool), ...replyNoticesOf(pool), ...webProgressOf(production, pool), ...(catalog ? { catalog } : {}), ...discoverOf(production, catalog), ...(shipping ? { shipping } : {}), ...(quotes ? { quotes } : {}), ...autonomousLimits(production), ...customerOf(production), ...checkoutOf(production, logger), ...deskOf(production), ...storeOrdersOf(production), ...customerHistoryOf(production, pool), ...incomingOf(production, (event) => logger.info({ event: 'sales.incoming.load', ...event }, 'incoming source loaded')), taskObservations: new PostgresObservationStore(pool), quoteRecovery: loadQuoteRecovery(process.env) , catalogDescriptiveWindowMs: loadCatalogDescriptiveWindowMs(process.env) });
   await assertSalesProductionPrerequisites(workerProfile(production), pool);
   // (M3) What the operator needs to see from the logs: whether the quote-recovery source was composed, and the promotional-quotes switch.
-  const features = { quoteRecovery: composed.bindings.contextSources?.some((s) => s.id === QUOTE_RECOVERY_SOURCE_ID) === true, storeKnowledge: composed.bindings.contextSources?.some((s) => s.id === STORE_KNOWLEDGE_SOURCE_ID) === true, promotionalQuotes: loadPromotionalQuotes(process.env), replyNotice: replyNoticesOf(pool).replyNotices !== undefined };
+  const features = { quoteRecovery: composed.bindings.contextSources?.some((s) => s.id === QUOTE_RECOVERY_SOURCE_ID) === true, storeKnowledge: composed.bindings.contextSources?.some((s) => s.id === STORE_KNOWLEDGE_SOURCE_ID) === true, promotionalQuotes: loadPromotionalQuotes(process.env), replyNotice: replyNoticesOf(pool).replyNotices !== undefined, customerHistory: composed.bindings.contextSources?.some((s) => s.id === CUSTOMER_HISTORY_SOURCE_ID) === true };
   logger.info({ event: 'service.composed', profile: composed.report.profile, profileFingerprint: composed.report.profileFingerprint, features }, 'production worker composed');
   await runWorkerProcess(config, composed.bindings, { logger });
 }

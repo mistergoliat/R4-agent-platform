@@ -22,3 +22,4 @@ export * from './contact-store.js';
 export * from './contact-links.js';
 export * from './retention.js';
 export * from './reply-notices.js';
+export * from './data-use.js';

@@ -1,0 +1,21 @@
+{
+  "name": "@r4-adapters/customer-history-http",
+  "version": "0.0.0",
+  "private": true,
+  "description": "ADR-091 HTTP adapter: what a signed-in customer bought (Customer Profile, by the store account proved in the conversation) and what goes with it (opportunity engine). Read-only, bearer auth, no redirects, 2.5 s each, allowlist projection, typed outcomes. The caller checks the permission. Outside R4 Core.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@r4-adapters/domains": "*"
+  }
+}
