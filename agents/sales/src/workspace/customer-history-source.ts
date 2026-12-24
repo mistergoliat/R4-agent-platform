@@ -12,7 +12,7 @@ const RETRY_MS = 60_000;
 export const CUSTOMER_HISTORY_ABOUT =
   'What this customer bought before in the online store, shown because they allowed it for this conversation. Use it only when it helps the need they have now: to choose what to recommend and to say why in one short phrase (you may name the one purchase the recommendation is for). ' +
   'A purchase does not prove that they still have it: ask when it matters, and what the customer says now always wins. Never list their purchases, and never state amounts, dates, personal data or how often they buy. ' +
-  'suggestions are products other customers bought together with that purchase: not offers, so read price and stock before offering one. fitReviewed=false: nobody checked that they fit together; never say that they do, ask for the measure or offer to confirm it.';
+  'suggestions are products other customers bought together with that purchase: not offers, so read price and stock before offering one. fit=unknown: they have to fit together and nobody checked; never say that they do, ask for the measure or offer to confirm it. fit=not_needed: nothing to check, and nothing to claim either.';
 
 /** What happened, for metrics: a code and counts, never an account or a product. */
 export interface CustomerHistoryOutcome {
@@ -25,7 +25,7 @@ export interface CustomerHistoryOutcome {
 
 export interface CustomerHistorySourceOptions {
   readonly permissions: Pick<DataUseStore, 'factsByTask'>;
-  readonly history: { ofStoreAccount(storeAccountId: string): Promise<CustomerHistory> };
+  readonly history: { ofStoreAccount(storeAccountId: string, conversationRef: string): Promise<CustomerHistory> };
   /** The store whose accounts Customer Profile knows: `store:<shop>`. */
   readonly issuer: string;
   /** The notice in force: a permission given under another one does not count. */
@@ -53,14 +53,16 @@ export class CustomerHistoryContextSource implements ContextSource {
     if (task.taskType !== SALES_TASK_TYPE) return [];
     const now = request.now.getTime();
     for (const [key, entry] of this.#cache) if (now - entry.at >= (entry.history.status === 'unavailable' ? RETRY_MS : CUSTOMER_HISTORY_TTL_MS)) this.#cache.delete(key);
-    const decide = async () => decideDataUse(await this.#o.permissions.factsByTask(task.taskId, 'conversation_personalization'), request.now, this.#o.noticeVersion);
-    const before = await decide();
-    if (!before.allowed) return this.#none('refused', before.reason);
+    const facts = () => this.#o.permissions.factsByTask(task.taskId, 'conversation_personalization');
+    const decide = async () => decideDataUse(await facts(), request.now, this.#o.noticeVersion);
+    const known = await facts();
+    const before = decideDataUse(known, request.now, this.#o.noticeVersion);
+    if (!known || !before.allowed) return this.#none('refused', before.allowed ? 'no_conversation' : before.reason);
     // The account number only means something to the store that issued it.
     if (before.account.issuer !== this.#o.issuer) return this.#none('refused', 'no_identity');
     let entry = this.#cache.get(before.permissionId);
     if (!entry) {
-      entry = { at: now, history: await this.#o.history.ofStoreAccount(before.account.ref) };
+      entry = { at: now, history: await this.#o.history.ofStoreAccount(before.account.ref, known.conversationRef) };
       const after = await decide(); // turned off while it was read
       if (!after.allowed || after.permissionId !== before.permissionId) return this.#none('refused', after.allowed ? 'revoked' : after.reason);
       this.#cache.set(before.permissionId, entry);

@@ -50,17 +50,25 @@ export class PostgresDataUse implements DataUseStore {
     });
   }
 
-  async factsByTask(taskId: string, purpose: DataUsePurpose): Promise<DataUseFacts | null> {
+  factsByTask(taskId: string, purpose: DataUsePurpose): Promise<DataUseFacts | null> {
+    return this.#facts('b.task_id = $1', [taskId, purpose]);
+  }
+
+  factsByConversation(channel: string, conversationKey: string, purpose: DataUsePurpose): Promise<DataUseFacts | null> {
+    return this.#facts(`b.channel = $1 and b.conversation_key = $3 and b.status = 'open'`, [channel, purpose, conversationKey]);
+  }
+
+  async #facts(where: string, params: string[]): Promise<DataUseFacts | null> {
     const r = (await query<Row>(
       this.#pool,
-      `select b.channel, b.status, b.verified_account_issuer, b.verified_account_ref, b.verified_account_hint, b.verified_account_until,
+      `select b.channel, b.recipient_ref, b.status, b.verified_account_issuer, b.verified_account_ref, b.verified_account_hint, b.verified_account_until,
               p.permission_id, p.state, p.identity_issuer, p.notice_version, p.valid_until
          from channel_conversation_bindings b
          left join lateral (select * from data_use_permissions d where d.binding_id = b.binding_id and d.purpose = $2 order by d.seq desc limit 1) p on true
-        where b.task_id = $1`, [taskId, purpose])).rows[0];
+        where ${where}`, params)).rows[0];
     if (!r) return null;
     return {
-      channel: r.channel as string, open: r.status === 'open',
+      channel: r.channel as string, conversationRef: r.recipient_ref as string, open: r.status === 'open',
       account: r.verified_account_ref === null ? null : { issuer: r.verified_account_issuer as string, ref: r.verified_account_ref as string, hint: r.verified_account_hint as string, until: iso(r.verified_account_until) },
       latest: r.permission_id === null ? null
         : { permissionId: r.permission_id as string, state: r.state as 'granted', identityIssuer: (r.identity_issuer as string | null) ?? null, noticeVersion: (r.notice_version as string | null) ?? null, validUntil: r.valid_until ? iso(r.valid_until) : null },

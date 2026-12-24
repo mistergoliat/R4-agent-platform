@@ -122,6 +122,29 @@ export function signStoreSessionClaim(key: string, payload: Record<string, unkno
   return `s1.${body}.${storeSessionMac(key, body)}`;
 }
 
+/** What a card of the chat carries to the store: the reference of one suggestion, for one product, in one conversation. */
+export interface SuggestionToken {
+  readonly suggestionId: string;
+  readonly productId: number;
+  readonly variantId: number;
+  readonly conversationRef: string;
+  /** Epoch seconds. */
+  readonly expiresAt: number;
+}
+/** `g1.<payload in base64url>.<HMAC-SHA256 in base64url>`, with the key the store and R4 share: the edge and the browser can only carry it. */
+export function signSuggestion(key: string, t: SuggestionToken): string {
+  const body = Buffer.from(JSON.stringify({ r: t.suggestionId, p: t.productId, a: t.variantId, c: t.conversationRef, e: t.expiresAt }), 'utf8').toString('base64url');
+  return `g1.${body}.${createHmac('sha256', key).update(`r4-suggestion|g1|${body}`, 'utf8').digest('base64url')}`;
+}
+const SUGGESTION_TTL_S = 12 * 3_600;
+/** The products a text shows as cards, in its order and without repeating one (the edge's own markers and limit). */
+export function citedProducts(text: string): { productKey: string; variantId: number }[] {
+  const out = new Map<string, { productKey: string; variantId: number }>();
+  for (const m of text.matchAll(/\[\[P([1-9]\d{0,8})(?:-V(\d{1,9}))?(?: ?x(?:10|[1-9]))?\]\]/g)) out.set(`${m[1]!}-${m[2] ?? '0'}`, { productKey: `P${m[1]!}`, variantId: Number(m[2] ?? 0) });
+  return [...out.values()].slice(0, 6);
+}
+export type SuggestionReferences = (conversationRef: string, products: readonly { productKey: string; variantId: number }[]) => Promise<readonly { productKey: string; variantId: number; suggestionId: string }[] | null>;
+
 export type StoreSessionVerification = { readonly ok: true; readonly issuedAt: string; readonly account: VerifiedAccount | null } | { readonly ok: false; readonly reason: string };
 
 /**
@@ -370,9 +393,12 @@ export class WebOutboundAdapter implements OutboundChannelAdapter {
   readonly dedupesByIdempotencyKey = true;
   readonly #config: WebChannelConfig;
   readonly #fetch: WebFetch;
+  readonly #references: SuggestionReferences | null;
 
-  constructor(config: WebChannelConfig, options: { readonly fetch?: WebFetch } = {}) {
+  /** `references`: who issues the reference of each product a reply shows. Absent, or no answer: the reply goes without them. */
+  constructor(config: WebChannelConfig, options: { readonly fetch?: WebFetch; readonly references?: SuggestionReferences } = {}) {
     this.#config = config;
+    this.#references = options.references ?? null;
     this.#fetch = options.fetch ?? (globalThis.fetch);
   }
 
@@ -380,7 +406,7 @@ export class WebOutboundAdapter implements OutboundChannelAdapter {
     const started = Date.now();
     const result = (r: Omit<SubmissionResult, 'latencyMs'>): SubmissionResult => ({ ...r, latencyMs: Date.now() - started });
     if (submission.accountRef !== this.#config.accountRef) return result({ outcome: 'rejected', providerMessageId: null, httpStatus: null, errorClass: 'foreign_account', errorCode: null, retryAfterMs: null });
-    const body = { outboundId: submission.outboundId, idempotencyKey: submission.idempotencyKey, accountRef: submission.accountRef, conversationRef: submission.recipientRef, text: submission.text, ...(submission.origin === 'operator' ? { from: 'person', ...(submission.authorName ? { author: submission.authorName } : {}) } : {}) };
+    const body = { outboundId: submission.outboundId, idempotencyKey: submission.idempotencyKey, accountRef: submission.accountRef, conversationRef: submission.recipientRef, text: submission.text, ...(submission.origin === 'operator' ? { from: 'person', ...(submission.authorName ? { author: submission.authorName } : {}) } : await this.#suggestions(submission)) };
     const sent = await this.#post('/r4/v1/outbound', body, options.timeoutMs);
     if ('error' in sent) return result(sent.error);
     const { status, json } = sent;
@@ -392,6 +418,19 @@ export class WebOutboundAdapter implements OutboundChannelAdapter {
     if (status === 429) return result({ outcome: 'not_sent', providerMessageId: null, httpStatus: status, errorClass: 'rate_limited', errorCode, retryAfterMs: null });
     if ([400, 401, 403, 404].includes(status)) return result({ outcome: 'rejected', providerMessageId: null, httpStatus: status, errorClass: status === 404 ? 'conversation_not_found' : status === 400 ? 'invalid_request' : 'auth', errorCode, retryAfterMs: null });
     return result({ outcome: 'unknown', providerMessageId: null, httpStatus: status, errorClass: status >= 500 ? 'provider_5xx' : 'unexpected_status', errorCode, retryAfterMs: null });
+  }
+
+  /** Only for the agent's own replies: what a person of the team recommends is theirs. A suggestion never holds a reply back. */
+  async #suggestions(submission: OutboundSubmission): Promise<{ suggestions?: readonly { readonly id: number; readonly variantId: number; readonly token: string }[] }> {
+    const key = this.#config.storeSession?.key, products = this.#references && key ? citedProducts(submission.text) : [];
+    if (!this.#references || !key || products.length === 0) return {};
+    const issued = await this.#references(submission.recipientRef, products).catch(() => null);
+    if (!issued?.length) return {};
+    const expiresAt = Math.floor(Date.now() / 1000) + SUGGESTION_TTL_S;
+    return { suggestions: issued.map((s) => {
+      const id = Number(s.productKey.slice(1));
+      return { id, variantId: s.variantId, token: signSuggestion(key, { suggestionId: s.suggestionId, productId: id, variantId: s.variantId, conversationRef: submission.recipientRef, expiresAt }) };
+    }) };
   }
 
   async signalWorking(signal: { readonly accountRef: string; readonly providerEventId: string }, options: { readonly timeoutMs: number }): Promise<boolean> {

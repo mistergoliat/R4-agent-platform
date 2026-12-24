@@ -69,8 +69,8 @@ export interface GatewayBindings {
    * `pattern` (the pack's wording, first group = the code), its texts redeem codes given in another channel. Absent: as before.
    */
   readonly bridge?: { readonly pattern?: RegExp };
-  /** (ADR-091) True: the contact's data-use decisions are recorded (absent: dropped, so nothing is ever allowed). */
-  readonly dataUse?: boolean;
+  /** (ADR-091) The notice under which the contact's data-use decisions are recorded (absent: dropped, so nothing is ever allowed). */
+  readonly dataUse?: { readonly noticeVersion: string };
   /** (ADR-070) The pack's own tables the conversation-retention job anonymizes with Core's (absent: Core tables only). */
   readonly retention?: RetentionPack;
   /** (ADR-081 D3) The channel's «someone replied» notifier (absent: no notice is ever sent). */
@@ -228,7 +228,7 @@ export async function createGatewayPlatform(config: GatewayConfig, bindings: Gat
       ...(contacts && mainContact ? { contact: { store: contacts, optOut: mainContact.optOut } } : {}),
       ...(bindings.badRating ? { badRating: bindings.badRating } : {}),
       ...(bindings.feedbackReplies ? { feedbackReplies: bindings.feedbackReplies } : {}),
-      ...(bindings.dataUse ? { dataUse: new PostgresDataUse(pool) } : {}),
+      ...(bindings.dataUse ? { dataUse: { store: new PostgresDataUse(pool), noticeVersion: bindings.dataUse.noticeVersion } } : {}),
       ...(bindings.bridge ? { bridge: { store: new PostgresContactLinks(pool), ...(bindings.bridge.pattern ? { pattern: bindings.bridge.pattern } : {}) } } : {}),
       ...(workingSignals ? { onAutonomousInput: (input: Parameters<WorkingSignals['started']>[0]) => workingSignals.started(input) } : {}),
     });

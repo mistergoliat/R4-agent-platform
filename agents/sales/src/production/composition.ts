@@ -40,6 +40,7 @@ import { SALES_AGENT_ID, SALES_TASK_TYPE, AUTONOMOUS_QUOTE_CAPABILITY_IDS, CAPAB
 import { SALES_ROOT_GOAL } from '../goal.js';
 import { SalesWorkspaceContextSource } from '../workspace/context-source.js';
 import { SalesQuoteRecoveryContextSource } from '../workspace/quote-recovery-source.js';
+import { CustomerHistoryHttpClient, loadCustomerHistoryConfig } from '@r4-adapters/customer-history-http';
 import { CustomerHistoryContextSource, type CustomerHistorySourceOptions } from '../workspace/customer-history-source.js';
 import { SalesStoreKnowledgeContextSource, type StoreKnowledgeRead } from '../workspace/store-knowledge-source.js';
 import { SALES_QUOTE_LANE_V22_PROFILE_LABEL } from './profile-v22.js';
@@ -621,17 +622,20 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
   const budget = loadWebBudget(options.env);
   const fetchOption = options.fetch ? { fetch: options.fetch } : {};
   const notify = budget ? ntfyBudgetNotifier(options.env) : null;
+  // R4_SUGGESTION_REFERENCES=on: each product of a reply carries the engine's opaque reference, signed for the store. Off (default): replies go as before.
+  const references = options.env.R4_SUGGESTION_REFERENCES === 'on' ? new CustomerHistoryHttpClient({ config: loadCustomerHistoryConfig(options.env, { allowNetwork: config.allowNetwork }), fetch: (url, init) => fetch(url, init) }) : null;
+  if (references && !web.storeSession) throw new Error('R4_SUGGESTION_REFERENCES=on needs R4_WEB_STORE_SESSION_KEY (the store only accepts references signed with it)');
   return {
     ...(budget ? {
       startBudget: (log: (event: string, fields: Record<string, unknown>) => void) =>
         startWebBudgetReporter({ pool: options.pool, adapter: new WebOutboundAdapter(web, fetchOption), accountRef: web.accountRef, agentId: agent.agentId, config: budget, log, now, ...(notify ? { notify } : {}) }),
     } : {}),
-    describe: { ...describeWebChannelConfig(web), ...describeWebReplyNoticeConfig(notice), dailySpendCapUsd: budget ? String(budget.capUsd) : 'off', dailySpendCapAlerts: notify ? 'ntfy' : 'off' },
+    describe: { ...describeWebChannelConfig(web), ...describeWebReplyNoticeConfig(notice), suggestionReferences: references ? 'on' : 'off', dailySpendCapUsd: budget ? String(budget.capUsd) : 'off', dailySpendCapAlerts: notify ? 'ntfy' : 'off' },
     bindings: {
       production: options.production,
       profile,
       inbound: [new WebInboundAdapter(web)],
-      outbound: [new WebOutboundAdapter(web, fetchOption)],
+      outbound: [new WebOutboundAdapter(web, { ...fetchOption, ...(references ? { references: (ref, products) => references.references(ref, products) } : {}) })],
       taskFactory: salesConversationTaskFactory(options.pool, agent.version, agent.agentId),
       runFailureFallback: { text: SALES_WEB_RUN_FAILURE_FALLBACK_TEXT },
       // (ADR-077 T3) Observed only: how many follow-ups would be due on the website chat. Nothing is sent.
@@ -639,7 +643,7 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
       // (ADR-053 F2) The edge's bridge codes are recorded here; they are redeemed on WhatsApp.
       bridge: {},
       // (ADR-091) The visitor's own choice about their past purchases, only with a notice configured.
-      ...(web.dataNoticeVersion ? { dataUse: true } : {}),
+      ...(web.dataNoticeVersion ? { dataUse: { noticeVersion: web.dataNoticeVersion } } : {}),
       // (ADR-082 D1) A «mal» of the conversation wakes the agent, only for a web profile whose definition reads it.
       ...(SALES_WEB_BAD_RATING_PROFILES.has(profileLabel(profile)) ? { badRating: { profiles: [profileLabel(profile)], frame: salesBadRatingFrame } } : {}),
       retention: SALES_RETENTION,

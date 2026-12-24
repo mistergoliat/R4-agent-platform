@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { CATALOG_KEY_PATTERN } from '@r4-adapters/domains';
 
 /**
@@ -5,7 +6,7 @@ import { CATALOG_KEY_PATTERN } from '@r4-adapters/domains';
  * allowed it. The caller decides the permission first: this module only reads.
  *
  *   1. Customer Profile    POST /v1/capabilities/customer/owned-products        { storeAccountId } → that account's own purchases + a customer reference
- *   2. opportunity engine  GET  /internal/v1/intelligence/customers/{ref}/conversation             → suggestions and the customer's corrections
+ *   2. opportunity engine  POST /internal/v1/intelligence/customers/{ref}/conversation             { session } → suggestions and the customer's corrections
  *
  * Transport only, outside R4 Core. The customer reference is personal data: it lives between the two calls and is never
  * returned, logged or stored. Every answer is rebuilt by allowlist (names, catalog keys, year-month, reviewed or not):
@@ -73,9 +74,19 @@ export interface SuggestedProduct {
   readonly name: string;
   /** The purchase it is usually bought together with. */
   readonly boughtWith: string;
-  /** True only for a relation a person reviewed; otherwise nobody checked that they fit. */
-  readonly fitReviewed: boolean;
+  /** `reviewed`: a person checked that they fit; `not_needed`: they do not have to; `unknown`: they do, and nobody checked. */
+  readonly fit: 'reviewed' | 'not_needed' | 'unknown';
 }
+export interface CitedProduct {
+  readonly productKey: string;
+  readonly variantId: number;
+}
+export interface SuggestionReference extends CitedProduct {
+  readonly suggestionId: string;
+}
+/** The engine and the store know a conversation only by this. */
+export const sessionKeyOf = (conversationRef: string): string => createHash('sha256').update(`cci-session|${conversationRef}`, 'utf8').digest('hex');
+
 export type CustomerHistory =
   | { readonly status: 'found'; readonly purchases: readonly PurchasedProduct[]; readonly suggestions: readonly SuggestedProduct[] }
   | { readonly status: 'not_found' | 'ambiguous' }
@@ -97,14 +108,14 @@ export class CustomerHistoryHttpClient {
   }
 
   /** `storeAccountId`: the account the store proved in this conversation. Never throws for an owner's failure. */
-  async ofStoreAccount(storeAccountId: string): Promise<CustomerHistory> {
+  async ofStoreAccount(storeAccountId: string, conversationRef: string): Promise<CustomerHistory> {
     if (!/^[1-9]\d{0,9}$/.test(storeAccountId)) return { status: 'not_found' };
     const answer = await this.#json(this.#config.profile, 'POST', OWNED_PRODUCTS_ROUTE, JSON.stringify({ storeAccountId: Number(storeAccountId) }));
     if ('failure' in answer) return { status: 'unavailable', reason: `profile_${answer.failure}` };
     const { status, customerRef, owned } = answer.json;
     if (status === 'not_found' || status === 'ambiguous') return { status };
     if (status !== 'found' || typeof customerRef !== 'string' || !CUSTOMER_REF.test(customerRef) || !Array.isArray(owned)) return { status: 'unavailable', reason: 'profile_invalid_response' };
-    const read = await this.#json(this.#config.engine, 'GET', `/internal/v1/intelligence/customers/${encodeURIComponent(customerRef)}/conversation`);
+    const read = await this.#json(this.#config.engine, 'POST', `/internal/v1/intelligence/customers/${encodeURIComponent(customerRef)}/conversation`, JSON.stringify({ session: sessionKeyOf(conversationRef) }));
     if ('failure' in read) return { status: 'unavailable', reason: `engine_${read.failure}` };
     if (!Array.isArray(read.json.suggestions) || !Array.isArray(read.json.notOwned)) return { status: 'unavailable', reason: 'engine_invalid_response' };
     const denied = new Set(read.json.notOwned);
@@ -120,9 +131,23 @@ export class CustomerHistoryHttpClient {
       const s = record(raw);
       const [productKey, name, because] = [catalogKey(s.productKey), text(s.name), catalogKey(record(s.because).productKey)];
       const boughtWith = because === null ? undefined : own.get(because);
-      return productKey === null || name === null || boughtWith === undefined || own.has(productKey) ? [] : [{ productKey, name, boughtWith, fitReviewed: s.compatibility === 'VERIFIED' }];
+      return productKey === null || name === null || boughtWith === undefined || own.has(productKey) ? [] : [{ productKey, name, boughtWith, fit: s.fit === 'VERIFIED' ? 'reviewed' : s.fit === 'NOT_NEEDED' ? 'not_needed' : 'unknown' }];
     }).slice(0, MAX_SUGGESTIONS);
     return { status: 'found', purchases, suggestions };
+  }
+
+  /**
+   * One opaque reference per product of a reply about to be sent, in its order. Everything the store needs to count what
+   * came of it; nothing here says who the customer is. Never throws: null when the engine did not answer (the reply goes
+   * without references and what follows from it is not measured).
+   */
+  async references(conversationRef: string, products: readonly CitedProduct[]): Promise<readonly SuggestionReference[] | null> {
+    const read = await this.#json(this.#config.engine, 'POST', '/internal/v1/intelligence/suggestions/deliver', JSON.stringify({ session: sessionKeyOf(conversationRef), products }));
+    if ('failure' in read || !Array.isArray(read.json.suggestions)) return null;
+    return read.json.suggestions.flatMap((raw): SuggestionReference[] => {
+      const s = record(raw), productKey = catalogKey(s.productKey);
+      return productKey === null || typeof s.variantId !== 'number' || typeof s.suggestionId !== 'string' || !/^[0-9a-f-]{36}$/.test(s.suggestionId) ? [] : [{ productKey, variantId: s.variantId, suggestionId: s.suggestionId }];
+    });
   }
 
   async #json(endpoint: CustomerHistoryEndpoint, method: 'GET' | 'POST', path: string, body?: string): Promise<{ json: Record<string, unknown> } | { failure: string }> {

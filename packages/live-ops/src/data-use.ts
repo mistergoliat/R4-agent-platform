@@ -22,6 +22,8 @@ export interface DataUseEvent {
 
 export interface DataUseFacts {
   readonly channel: string;
+  /** The channel's own reference of the conversation. */
+  readonly conversationRef: string;
   readonly open: boolean;
   /** The account the channel verified for this conversation. */
   readonly account: VerifiedAccount | null;
@@ -45,10 +47,28 @@ export interface DataUseStore {
   /** The channel now verifies another account, or none: every grant of the conversation ends. */
   endOnIdentityChange(channel: string, conversationKey: string, account: Pick<VerifiedAccount, 'issuer' | 'ref'> | null, at: string): Promise<EndedDataUse | null>;
   factsByTask(taskId: string, purpose: DataUsePurpose): Promise<DataUseFacts | null>;
+  /** Of the open binding of the conversation. */
+  factsByConversation(channel: string, conversationKey: string, purpose: DataUsePurpose): Promise<DataUseFacts | null>;
 }
 
 export type DataUseRefusal = 'no_conversation' | 'not_asked' | 'denied' | 'revoked' | 'expired' | 'notice_changed' | 'no_identity';
 export type DataUseDecision = { readonly allowed: true; readonly permissionId: string; readonly account: VerifiedAccount } | { readonly allowed: false; readonly reason: DataUseRefusal };
+
+/**
+ * What the channel's control may show, decided here: `ask` (an account is verified and nothing was decided under this
+ * notice), `declined`, `active` (until when), or `unavailable` (nobody to ask). Never the account.
+ */
+export interface DataUseState {
+  readonly state: 'unavailable' | 'ask' | 'declined' | 'active';
+  readonly until: string | null;
+}
+export function dataUseState(facts: DataUseFacts | null, now: Date, noticeVersion: string): DataUseState {
+  const { latest = null, account = null } = facts?.open ? facts : {};
+  // The proof of the account is short-lived and renewed by the channel; the permission outlives it, and is only used with it.
+  if (latest?.state === 'granted' && latest.noticeVersion === noticeVersion && latest.validUntil && Date.parse(latest.validUntil) > now.getTime()) return { state: 'active', until: latest.validUntil };
+  if (!account || !(Date.parse(account.until) > now.getTime())) return { state: 'unavailable', until: null };
+  return { state: latest && latest.state !== 'granted' ? 'declined' : 'ask', until: null };
+}
 
 /** Fails closed: anything missing, old or unclear is a refusal. No model takes part. */
 export function decideDataUse(facts: DataUseFacts | null, now: Date, noticeVersion: string): DataUseDecision {

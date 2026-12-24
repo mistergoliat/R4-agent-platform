@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -29,8 +30,9 @@ const discover: CatalogDiscoverPort = { discoverConfigured: true, discover: () =
 
 let db: TestDatabase, pool: Pool, gateway: GatewayPlatform, worker: WorkerPlatform;
 const servers: Server[] = [];
-const delivered: { conversationRef: string; text: string }[] = [];
+const delivered: { conversationRef: string; text: string; suggestions?: unknown }[] = [];
 let calls: string[] = [];
+const sessions: string[] = [];
 let engineUp = true;
 let whileThinking: (() => Promise<void>) | null = null;
 const seen: ModelRequest[] = [];
@@ -87,7 +89,7 @@ const PLAIN = 'Te ayudo a elegir. ¿Qué buscas entrenar?';
 
 beforeAll(async () => {
   const edge = await serve((url, body) => {
-    if (url === '/r4/v1/outbound' || body.text) delivered.push({ conversationRef: String(body.conversationRef), text: String(body.text) });
+    if (url === '/r4/v1/outbound' || body.text) delivered.push({ conversationRef: String(body.conversationRef), text: String(body.text), suggestions: body.suggestions });
     return { status: 201, json: { messageId: `edge-${delivered.length}` } };
   });
   const profile = await serve((url, body) => {
@@ -97,19 +99,21 @@ beforeAll(async () => {
       { productKey: 'P11', name: NAMED, quantity: 1, lastPurchasedOn: '2026-11', netClp: 123456 }, { productKey: 'P12', name: MARKER, quantity: 1, lastPurchasedOn: '2026-10' },
       { productKey: 'P13', name: 'Mancuerna que dijo no tener', quantity: 1, lastPurchasedOn: '2025-01' }] } };
   });
-  const engine = await serve((url) => {
+  const engine = await serve((url, body) => {
     calls.push(`engine ${url}`);
+    sessions.push(String(body.session));
     if (!engineUp) return { status: 503, json: {} };
+    if (url.endsWith('/suggestions/deliver')) return { status: 200, json: { suggestions: (body.products as object[]).map((p, i) => ({ ...p, suggestionId: `00000000-0000-4000-8000-00000000000${i}` })) } };
     return { status: 200, json: { date: '2026-12-24', stage: 'campeones', notOwned: ['P13'], suggestions: [
-      { productKey: 'P21', name: 'Barra Inventada', because: { productKey: 'P11', name: NAMED }, compatibility: 'NOT_VERIFIED', confidence: 0.4 },
-      { productKey: 'P22', name: 'Producto por una compra en tienda', because: { productKey: 'P99', name: 'Compra de otro' }, compatibility: 'VERIFIED' }] } };
+      { productKey: 'P21', name: 'Barra Inventada', because: { productKey: 'P11', name: NAMED }, fit: 'NOT_VERIFIED', confidence: 0.4 },
+      { productKey: 'P22', name: 'Producto por una compra en tienda', because: { productKey: 'P99', name: 'Compra de otro' }, fit: 'VERIFIED' }] } };
   });
   db = await createMigratedTestDatabase();
   pool = openPool(db.url);
   await migrateSales(pool);
   const env = {
     R4_EXECUTION_MODE: 'production', R4_PROD_POLICY_PROFILE: 'sales-web@44', R4_PROD_ROLLOUT_PERCENT: '100', R4_PROD_IDENTITY_HASH_KEY: 'h'.repeat(40), R4_PROD_ALLOW_NETWORK: 'false', R4_PROD_HOLD_RECHECK_MS: '10',
-    R4_DATABASE_URL: db.url, R4_WEB_ACCOUNT_REF: 'shop-test', R4_WEB_SHARED_SECRET: SECRET, R4_WEB_EDGE_URL: edge, R4_WEB_STORE_SESSION_KEY: KEY, R4_WEB_STORE_SESSION_SHOP: SHOP, R4_WEB_DATA_NOTICE_VERSION: NOTICE,
+    R4_DATABASE_URL: db.url, R4_WEB_ACCOUNT_REF: 'shop-test', R4_WEB_SHARED_SECRET: SECRET, R4_WEB_EDGE_URL: edge, R4_WEB_STORE_SESSION_KEY: KEY, R4_WEB_STORE_SESSION_SHOP: SHOP, R4_WEB_DATA_NOTICE_VERSION: NOTICE, R4_SUGGESTION_REFERENCES: 'on',
     R4_CUSTOMER_PROFILE_BASE_URL: profile, R4_CUSTOMER_PROFILE_BEARER_TOKEN: 'p'.repeat(40), R4_OPPORTUNITY_ENGINE_BASE_URL: engine, R4_OPPORTUNITY_ENGINE_BEARER_TOKEN: 'e'.repeat(40),
   };
   const lines: string[] = [];
@@ -123,7 +127,7 @@ beforeAll(async () => {
     modelProvider: new FakeModelProvider(async (request) => {
       seen.push(request);
       await whileThinking?.();
-      return { type: 'structured', data: { type: 'respond', content: JSON.stringify(request.context).includes(NAMED) && JSON.stringify(request.context).includes('data_use:') ? `Para tu ${NAMED} te sirve la Barra Inventada. ¿Qué medida tiene?` : PLAIN } };
+      return { type: 'structured', data: { type: 'respond', content: JSON.stringify(request.context).includes('muéstramela') ? 'Mira esta: [[P21]]' : JSON.stringify(request.context).includes(NAMED) && JSON.stringify(request.context).includes('data_use:') ? `Para tu ${NAMED} te sirve la Barra Inventada. ¿Qué medida tiene?` : PLAIN } };
     }),
     catalog: http(new FixtureCatalog() as CatalogPort), catalogDiscover: discover, shipping: http(new FixtureShipping() as ShippingService), quotes: http(new FixtureQuoteV2Service() as QuoteV2Service), autonomousQuoteLimits: SALES_F1_CANARY_LIMITS,
     deskIngest: { url: 'http://127.0.0.1:9/desk', key: 'k'.repeat(40), fetch: () => Promise.reject(new Error('unused')) }, taskObservations: new PostgresObservationStore(pool), storeKnowledge: () => Promise.resolve([]),
@@ -151,11 +155,34 @@ describe('the same request for help, with and without permission (ADR-091)', { t
     const t = await turn('conversa-si', HELP);
     expect(t.replies).toEqual([`Para tu ${NAMED} te sirve la Barra Inventada. ¿Qué medida tiene?`]);
     expect(t.contexts.at(-1)).toContain(MARKER);
-    expect(t.contexts.at(-1)).toContain('"fitReviewed":false');
+    expect(t.contexts.at(-1)).toContain('"fit":"unknown"');
     for (const never of ['123456', 'campeones', 'ps:4711', '0.4', 'Mancuerna que dijo no tener', 'Compra de otro', 'Producto por una compra en tienda']) expect(t.contexts.join(), never).not.toContain(never);
     expect(calls).toEqual(['profile /v1/capabilities/customer/owned-products {"storeAccountId":4711}', 'engine /internal/v1/intelligence/customers/ps%3A4711/conversation']);
     await turn('conversa-si', '¿Y algo más?');
     expect(calls).toHaveLength(2); // one read serves the conversation
+  });
+
+  it('each product of a reply carries its own reference, with or without permission; the model never sees one and the engine never gets the conversation', async () => {
+    for (const [conv, sub, decision] of [['conversa-tarjeta', '4720', 'granted'], ['conversa-tarjeta-publica', null, null]] as const) {
+      await open(conv, sub, decision);
+      const d0 = delivered.length, t = await turn(conv, 'La barra, muéstramela');
+      expect(delivered.slice(d0)).toMatchObject([{ text: 'Mira esta: [[P21]]', suggestions: [{ id: 21, variantId: 0, token: expect.stringMatching(/^g1\./) }] }]);
+      expect(t.contexts.join()).not.toMatch(/00000000-0000-4000-8000|g1\./);
+      expect(sessions.at(-1)).toBe(createHash('sha256').update(`cci-session|${conv}`).digest('hex'));
+    }
+    expect(calls.some((c) => c.includes('conversa-'))).toBe(false);
+  });
+
+  it('the chat is told what to show: ask, on, off; never which account', async () => {
+    await turn('conversa-control', 'Hola');
+    const say = async (event: object) => (await post([event])).dataUseState;
+    expect(await say(session('conversa-control', null))).toEqual({ state: 'unavailable', until: null });
+    expect(await say(session('conversa-control', '4721'))).toEqual({ state: 'ask', until: null });
+    expect(await say(permission('conversa-control', 'granted'))).toEqual({ state: 'active', until: expect.any(String) });
+    expect(await say(session('conversa-control', '4721'))).toMatchObject({ state: 'active' });
+    expect(await say(permission('conversa-control', 'revoked'))).toEqual({ state: 'unavailable', until: null }); // its case ended
+    await turn('conversa-control', 'Hola otra vez');
+    expect(await say(session('conversa-control', '4721'))).toEqual({ state: 'ask', until: null });
   });
 
   it.each([['never asked', '4712', null], ['said no', '4713', 'denied'], ['allowed nothing because nobody is signed in', null, null]] as const)('%s: nothing is read and the model sees nothing', async (_t, sub, decision) => {

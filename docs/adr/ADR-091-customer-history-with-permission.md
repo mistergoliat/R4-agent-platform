@@ -41,7 +41,8 @@ ese permiso no lo puede decidir ni interpretar un modelo.
 ### Qué recibe el agente
 
 Nombre, clave de catálogo y mes de la última compra; y sugerencias de productos que otros compraron junto con eso, con la
-marca de si una persona revisó que encajan. Se rearma con lista de campos permitidos.
+marca de calce: revisado, no hace falta (nada de uno se monta en el otro) o sin revisar. Sin revisar, el agente tiene que
+aclarar la medida o no afirmarlo. Se rearma con lista de campos permitidos.
 
 **Nunca recibe:** contacto, RUT, montos, frecuencia, segmento, puntaje ni el identificador del cliente.
 
@@ -55,12 +56,32 @@ comparte una clave de identidad con otra cuenta, la respuesta es «ambigua» y n
 El texto que acompaña al dato lo dice: hay que preguntar cuando importe, y lo que el cliente diga ahora manda. Si ya
 corrigió «no lo tengo» en el CRM, ese producto y sus sugerencias no llegan.
 
+### Qué sabe el chat
+
+La respuesta del puente a un evento de sesión o de permiso trae `dataUseState`: `unavailable`, `ask`, `declined` o
+`active` (con su término). El servidor decide y el chat solo dibuja. No dice qué cuenta ni por qué.
+
+### Referencia de cada producto recomendado
+
+Con `R4_SUGGESTION_REFERENCES=on`, al despachar una respuesta del agente la plataforma pide al motor una referencia por
+cada tarjeta del texto, con permiso o sin él, y la firma con la llave de la sesión de la tienda:
+
+`g1.<base64url {r: referencia, p: producto, a: variante, c: conversación, e: vencimiento}>.<base64url HMAC-SHA256>`
+
+Viaja al lado del texto, en `suggestions`. El modelo no la ve ni la escribe. El motor recibe un resumen de la
+conversación, nunca la conversación ni la cuenta. Si el motor no responde, la respuesta sale igual, sin referencias.
+Lo que recomienda una persona del equipo no lleva referencia. Vence a las 12 horas.
+
+**Permiso para usar las compras no es permiso para medir.** La referencia existe siempre, pero solo la tienda decide si
+guarda algo de ella, según una elección aparte del visitante. R4 no registra exposiciones ni ventas.
+
 ## Configuración
 
 | Variable | Efecto |
 |---|---|
 | `R4_WEB_DATA_NOTICE_VERSION` | Versión del aviso vigente. Sin ella no se acepta ningún permiso; negar o revocar sí |
 | `R4_CUSTOMER_HISTORY=on` | Conecta la fuente. Exige el aviso, la sesión de la tienda y los dos servicios |
+| `R4_SUGGESTION_REFERENCES=on` | Una referencia firmada por producto recomendado. Exige la llave de la sesión de la tienda y los dos servicios |
 | `R4_CUSTOMER_PROFILE_*`, `R4_OPPORTUNITY_ENGINE_*` | Dirección y token de cada servicio |
 
 Solo para el canal web. Cualquier otro canal se niega a arrancar con esta opción.
@@ -69,7 +90,7 @@ Solo para el canal web. Cualquier otro canal se niega a arrancar con esta opció
 
 `tests/integration/customer-history-permission.test.ts` corre el recorrido completo (evento del canal, base de datos,
 trabajador, despacho) con un **modelo simulado y clientes inventados**: con permiso, sin permiso, identidad ambigua,
-servicio caído, revocación, revocación mientras se escribe, cierre de sesión, otros propósitos y aviso anterior. Un
+servicio caído, referencias, estado del control, revocación, revocación mientras se escribe, cierre de sesión, otros propósitos y aviso anterior. Un
 producto marcado se busca en **todas las tablas y en los registros**: si aparece, es una fuga.
 
 Tres protecciones se quitaron de a una para comprobar que las pruebas las detectan: borrar el contenido al guardar,
