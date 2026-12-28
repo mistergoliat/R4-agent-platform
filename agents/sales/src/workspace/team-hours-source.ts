@@ -9,7 +9,7 @@ import { salesTeamAnswers } from '../production/service-hours.js';
  * it consults the team. Inside service hours: no item (the call is unchanged). Platform data, never model output.
  */
 export const TEAM_HOURS_ABOUT =
-  'Team hours: nobody of our team answers or calls now. Whenever the customer needs a person (you consult the team, give the contact, record a case or a request, or they ask to be called, to cancel, or report a problem), say in that same reply when the team answers, with these words: «nuestro equipo está entrenando 💪 y te responderá» plus `answers`, by this same chat («por este mismo chat»). For a complaint or a problem with an order leave out the joke: «nuestro equipo te responderá» plus `answers`. Never leave the day out.';
+  'Team hours: nobody of our team answers or calls now. Whenever the customer needs a person (you consult the team, give the contact, record a case or a request, or they ask to be called, to cancel, or report a problem), say in that same reply when the team answers, with these words: «nuestro equipo está entrenando 💪 y te responderá» plus `answers`, by this same chat («por este mismo chat»). For a complaint or a problem with an order leave out the joke: «nuestro equipo te responderá» plus `answers`. Never leave the day out. If they have not written their email in this chat, ask for it once in that same reply, to let them know there when the team answers; when they write it, call channel.notice_address.set with it exactly as they wrote it, before your reply.';
 
 /** Pure: the item's content at `now`, or null while the team answers. `answers` names the day (holidays and closed days included). */
 export function teamHoursContent(now: Date): { about: string; answers: string } | null {
