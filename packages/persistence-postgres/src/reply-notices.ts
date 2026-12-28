@@ -15,7 +15,8 @@ export class PostgresReplyNotices implements ReplyNoticeStore {
   }
 
   async dueReplyNotices(options: { readonly channel: string; readonly delayMs: number; readonly limit: number }): Promise<DueReplyNotice[]> {
-    // A person's message counts only if written after the contact left (one they could still have read does not).
+    // A person's message counts only if written after the contact left (one they could still have read does not). So does
+    // the agent's when it tells how a question to the team ended while they were away: answered, or nobody did in time.
     // presence_at travels as text: a JS Date drops the microseconds and would never match the claimed absence again.
     const rows = (await query<{ binding_id: string; task_id: string | null; recipient_ref: string; notice_address: string; absence_at: string; author_name: string | null }>(
       this.#pool,
@@ -23,7 +24,10 @@ export class PostgresReplyNotices implements ReplyNoticeStore {
          from channel_conversation_bindings b
          join lateral (
            select o.author_name, o.created_at from outbound_messages o
-            where o.binding_id = b.binding_id and o.origin = 'operator' and o.created_at >= b.presence_at
+            where o.binding_id = b.binding_id and o.created_at >= b.presence_at
+              and (o.origin = 'operator' or (o.origin = 'agent' and exists (
+                select 1 from human_requests h where h.task_id = o.task_id and h.kind = 'consultation'
+                   and h.status in ('answered', 'expired') and h.updated_at between b.presence_at and o.created_at)))
               and o.status in ('pending', 'dispatching', 'accepted', 'delivered', 'read')
             order by o.created_at limit 1
          ) first on first.created_at <= clock_timestamp() - make_interval(secs => $2::double precision / 1000)

@@ -56,7 +56,11 @@ describe('notice message', () => {
       expect(p).toContain('te respondió en el chat de La Tienda');
       expect(p).toContain('https://chat.example/volver?t=v1.a.b');
     }
-    expect(replyNoticeContent('La Tienda', null, 'https://x/v').subject).toBe('El equipo te respondió en el chat de La Tienda');
+    // Nobody's name (the agent wrote it): it never says a person answered.
+    const agent = replyNoticeContent('La Tienda', null, 'https://x/v');
+    expect(agent.subject).toBe('Tienes un mensaje nuevo en el chat de La Tienda');
+    expect(agent.html).toContain('<strong style="color:#e6007e">Tienes un mensaje nuevo</strong> en el chat de La Tienda.');
+    expect(agent.text + agent.html).not.toContain('te respondió');
     expect(replyNoticeContent('La Tienda', '<b>x</b>', 'https://x/v').html).not.toContain('<b>x</b>');
   });
 

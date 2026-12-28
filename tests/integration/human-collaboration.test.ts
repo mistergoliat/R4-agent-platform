@@ -188,6 +188,37 @@ describe('(ADR-056 D1) consultation without pause', () => {
     expect((await kinds(taskId)).at(-1)).toMatch(/^WAIT_FOR_INPUT:completed:human$/);
   });
 
+  it('(409 task_terminal) a conversation that ends with a question still open waits for the team: the answer is accepted and reaches the participant', async () => {
+    const taskId = await createActionTask(platform);
+    await (await worker({ script: sequence([ask('¿Hay stock en bodega?'), respond('Lo consulto y te aviso.'), waitInput()]) })).platform.worker.runOnce();
+    const requestId = (await platform.temporal.inspect(taskId)).humans[0]!.requestId;
+    // A message that needs no reply: the agent ends the conversation (the guard asks it once to reconsider).
+    await platform.temporal.submitInput(taskId, input('ok', 'Ok, gracias'), PARTICIPANT, 'nb-ok');
+    const closing = await worker({ script: sequence([complete('nothing left to reply'), complete('nothing left to reply')]) });
+    await closing.platform.worker.runOnce();
+    await closing.platform.worker.runOnce();
+    expect((await platform.tasks.getTask(taskId)).task.status).toBe('waiting');
+    await platform.temporal.respondHuman(requestId, { responseKey: 'nb-late', outcome: 'answer', content: 'Sí, quedan 4.' }, HUMAN);
+    const seen: ModelRequest[] = [];
+    await (await worker({ script: sequence([(r) => (seen.push(r), respond('Quedan 4 en bodega.')), waitInput()]) })).platform.worker.runOnce();
+    expect(JSON.stringify(items(seen[0]!, 'conversation').map((i) => i.content))).toContain('Sí, quedan 4.');
+  });
+
+  it('(409 task_terminal) an answer that lands while a run is ending the conversation is not lost: the task goes on', async () => {
+    const taskId = await createActionTask(platform);
+    await (await worker({ script: sequence([ask('¿Hay stock en bodega?'), respond('Lo consulto y te aviso.'), waitInput()]) })).platform.worker.runOnce();
+    const requestId = (await platform.temporal.inspect(taskId)).humans[0]!.requestId;
+    await platform.temporal.submitInput(taskId, input('ok', 'Ok, gracias'), PARTICIPANT, 'nb-ok');
+    const closing = await worker({ script: sequence([
+      complete('nothing left to reply'),
+      // The team answers between this run's context and its ending (the answer is not in its snapshot).
+      async () => (await platform.temporal.respondHuman(requestId, { responseKey: 'mid-end', outcome: 'answer', content: 'Sí, quedan 4.' }, HUMAN), complete('nothing left to reply')),
+    ]) });
+    await closing.platform.worker.runOnce();
+    await closing.platform.worker.runOnce();
+    expect((await platform.tasks.getTask(taskId)).task.status).toBe('running');
+  });
+
   it('expiry wakes the waiting task', async () => {
     const taskId = await createActionTask(platform);
     const expiresAt = new Date(Date.now() + 3_600_000).toISOString();

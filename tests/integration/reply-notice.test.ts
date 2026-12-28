@@ -3,6 +3,7 @@ import { createSilentLogger } from '@r4/observability';
 import { ReplyNoticeSendError, ReplyNoticeSweep, acceptNoticeAddress, type ReplyNotifier } from '@r4/live-ops';
 import { PostgresReplyNotices } from '@r4/persistence-postgres';
 import { LiveOpsTestbed, keyOf, say } from '../support/live-ops.js';
+import { drain, testScheduler } from '../support/temporal.js';
 
 /**
  * ADR-081 D3 (N1): the «someone replied» notice over PostgreSQL. The sweep is channel-generic, so the testbed's
@@ -45,7 +46,67 @@ const operatorWrites = async (b: LiveOpsTestbed, taskId: string, text = 'Hola, s
 const sweep = (b: LiveOpsTestbed, n: ReplyNotifier, delayMs = 0) => new ReplyNoticeSweep({ store: new PostgresReplyNotices(b.pool), notifier: n, channel: 'whatsapp', delayMs, logger: createSilentLogger() }).sweep();
 const noticeRows = (b: LiveOpsTestbed) => b.rows<{ status: string; address: string; error_code: string | null }>('select status, address, error_code from reply_notices order by created_at');
 
+/** The contact asks something the agent leaves with the team (without pause); it lasts `openMs`. */
+async function question(openMs = 3_600_000) {
+  const { b, taskId, notices } = await conversation();
+  await notices.setNoticeAddress(taskId, 'ana.p@mail.cl');
+  b.next(
+    () => ({ type: 'structured' as const, data: { type: 'request_consultation', question: '¿Se puede cambiar la barra?', contextRefs: [], blocking: false, expiresAt: new Date(Date.now() + openMs).toISOString() } }),
+    say('Lo consulto con el equipo y te aviso.'),
+  );
+  await b.customer(CONTACT, 'wamid.rn-q', '¿Me la pueden cambiar?');
+  await b.runAgent();
+  await b.deliver();
+  const [asked] = await b.rows<{ request_id: string; status: string }>('select request_id, status from human_requests');
+  expect(asked!.status).toBe('requested');
+  const answer = async () => expect((await b.api.app.inject({ method: 'POST', url: `/v1/human-requests/${asked!.request_id}/respond`, payload: { responseKey: 'a1', outcome: 'answer', content: 'Sí, con la boleta.' } })).statusCode).toBeLessThan(300);
+  const agentWrites = async (text: string) => {
+    b.next(say(text));
+    await b.runAgent();
+    await b.deliver();
+  };
+  return { b, taskId, answer, agentWrites };
+}
+const NONE = { sent: 0, failed: 0, unknown: 0 };
+const ONE = { sent: 1, failed: 0, unknown: 0 };
+
 describe('reply notice (ADR-081 D3)', { timeout: 90_000 }, () => {
+  it('(owner 2026-12-23) the agent passing on the answer of the team to a contact who left: one notice, with no name', async () => {
+    const { b, answer, agentWrites } = await question();
+    const n = notifier();
+    await away(b, new Date());
+    await answer();
+    expect(await sweep(b, n)).toEqual(NONE); // nothing to read yet
+    await agentWrites('Sí, te la cambiamos con la boleta.');
+    expect(await sweep(b, n)).toEqual(ONE);
+    expect(n.sent[0]).toMatchObject({ to: 'ana.p@mail.cl', authorName: null, conversationRef: CONTACT });
+    expect(await sweep(b, n)).toEqual(NONE);
+  });
+
+  it('(owner 2026-12-23) nobody answered in time and the agent says so to a contact who left: one notice', async () => {
+    const { b, agentWrites } = await question(4_000);
+    const n = notifier();
+    await away(b, new Date());
+    const { scheduler } = testScheduler(b.pool);
+    await expect.poll(() => drain(scheduler), { timeout: 15_000, interval: 250 }).toBeGreaterThanOrEqual(1);
+    expect((await b.rows('select status from human_requests'))[0]).toEqual({ status: 'expired' });
+    expect(await sweep(b, n)).toEqual(NONE);
+    await agentWrites('El equipo no alcanzó a responder. ¿Te ayudo con otra cosa?');
+    expect(await sweep(b, n)).toEqual(ONE);
+  });
+
+  it('any other message of the agent sends none: an ordinary reply, or one after an answer the contact was there to read', async () => {
+    const { b, answer, agentWrites } = await question();
+    const n = notifier();
+    await answer();
+    await agentWrites('Sí, te la cambiamos con la boleta.');
+    await b.customer(CONTACT, 'wamid.rn-o', '¿Y cuánto pesa?');
+    await away(b, new Date());
+    await agentWrites('Pesa 20 kg.');
+    expect(await b.rows('select origin from outbound_messages where origin <> $1', ['agent'])).toEqual([]);
+    expect(await sweep(b, n)).toEqual(NONE);
+  });
+
   it('accepts only an address the contact wrote in the conversation', async () => {
     const { b, taskId } = await conversation();
     const thread = await b.store.thread(taskId);

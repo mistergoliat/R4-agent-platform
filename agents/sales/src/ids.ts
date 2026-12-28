@@ -74,3 +74,5 @@ export const WORKSPACE_SOURCE_ID = 'sales.workspace';
 export const QUOTE_RECOVERY_SOURCE_ID = 'sales.quote_recovery';
 /** (ADR-076) The owner-signed store knowledge (ADR-052 knowledge entries). */
 export const STORE_KNOWLEDGE_SOURCE_ID = 'sales.store_knowledge';
+/** (sales-web@46) Outside service hours: when the team answers (workspace/team-hours-source.ts). */
+export const TEAM_HOURS_SOURCE_ID = 'sales.team_hours';

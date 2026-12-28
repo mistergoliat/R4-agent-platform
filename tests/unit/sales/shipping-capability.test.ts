@@ -39,6 +39,17 @@ function spyShipping(offers: readonly ShippingOffer[]) {
   return { shipping, requests };
 }
 
+it("(owner 2026-12-23) in a special event the offers carry no date up to the day set, that day included; the rest of the answer is the owner's", async () => {
+  const { d } = setup();
+  const { shipping } = spyShipping([{ ...offer('Flota', 5_000, 0), estimatedDelivery: '1 a 2 días hábiles' }]); // answered 2026-10-02, 16:30 in Chile
+  const quoted = (until?: string) => shippingCapability(shipping, d.catalog, until).handler({ destination: { commune: 'Ñuñoa' }, basis: 'reference' }, { signal: new AbortController().signal } as never);
+  const usual = await quoted();
+  expect(usual.offers.map((o) => o.estimatedDelivery)).toEqual(['1 a 2 días hábiles']);
+  expect(await quoted('2026-10-01')).toEqual(usual);
+  for (const until of ['2026-10-02', '2026-10-31']) expect(await quoted(until), until).toEqual({ ...usual, offers: usual.offers.map((o) => ({ ...o, estimatedDelivery: null })) });
+  expect(() => shippingCapability(shipping, d.catalog, '8 de enero')).toThrow(/R4_SHIPPING_ETA_HIDDEN_UNTIL/);
+});
+
 describe('order basis resolution from the Catalog owner (never from the model)', () => {
   it('sums product weight × quantity in grams and the effective unit finalGross × quantity', async () => {
     const { d } = setup();

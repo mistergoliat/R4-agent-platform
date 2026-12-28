@@ -390,6 +390,8 @@ describe('ADR-079 D3: propose_action.actions and $from (parser)', () => {
   it('accepts a sequence with a reference to a declared referenceable field, and a reply admitted by its last action', () => {
     expect(parse({ type: 'propose_action', actions: [createThing, sendThing()] })).toMatchObject({ ok: true });
     expect(parse({ type: 'propose_action', actions: [createThing, sendThing()], replyOnSuccess: 'Te la envié.', then: [note({})] })).toMatchObject({ ok: true });
+    // The record listed last instead of in `then`: the reply is still about the send.
+    expect(parse({ type: 'propose_action', actions: [createThing, sendThing(), note({})], replyOnSuccess: 'Te la envié.' })).toMatchObject({ ok: true });
   });
 
   it.each([
@@ -403,6 +405,8 @@ describe('ADR-079 D3: propose_action.actions and $from (parser)', () => {
     ['a READ element', { type: 'propose_action', actions: [{ capabilityId: READ_FACT.capabilityId, arguments: {} }] }, 'capability_not_permitted'],
     ['an unknown element capability', { type: 'propose_action', actions: [{ capabilityId: 'platform_test.nope', arguments: {} }] }, 'unknown_capability'],
     ['a reply whose last action does not admit it', { type: 'propose_action', actions: [sendThing('N-1'), createThing], replyOnSuccess: 'listo' }, 'capability_not_permitted'],
+    ['the same closed by a record', { type: 'propose_action', actions: [createThing, note({})], replyOnSuccess: 'listo' }, 'capability_not_permitted'],
+    ['a reply to records only', { type: 'propose_action', actions: [note({})], replyOnSuccess: 'listo' }, 'capability_not_permitted'],
   ])('rejects %s (nothing is recorded)', (_name, data, code) => {
     expect(parse(data)).toMatchObject({ ok: false, error: { code } });
   });

@@ -41,6 +41,7 @@ import { SALES_ROOT_GOAL } from '../goal.js';
 import { SalesWorkspaceContextSource } from '../workspace/context-source.js';
 import { SalesQuoteRecoveryContextSource } from '../workspace/quote-recovery-source.js';
 import { SalesStoreKnowledgeContextSource, type StoreKnowledgeRead } from '../workspace/store-knowledge-source.js';
+import { SalesTeamHoursContextSource } from '../workspace/team-hours-source.js';
 import { SALES_QUOTE_LANE_V22_PROFILE_LABEL } from './profile-v22.js';
 import { SALES_QUOTE_LANE_V23_PROFILE_LABEL, SALES_STOCK_COUNT_PROFILES } from './profile-v23.js';
 import { SALES_NON_PAUSING_CONSULTATION_PROFILES, SALES_QUOTE_LANE_V24_PROFILE_LABEL } from './profile-v24.js';
@@ -52,7 +53,7 @@ import { SALES_QUOTE_LANE_V29_PROFILE_LABEL } from './profile-v29.js';
 import { SALES_QUOTE_LANE_V30_PROFILE_LABEL } from './profile-v30.js';
 import { SALES_QUOTE_LANE_V31_PROFILE_LABEL, SALES_STORE_KNOWLEDGE_PROFILES } from './profile-v31.js';
 import { SALES_NEXT_VERSION_PROFILES, SALES_QUOTE_LANE_V32_PROFILE_LABEL } from './profile-v32.js';
-import { salesConsultationExpiry } from './service-hours.js';
+import { salesConsultationExpiry, salesWebConsultationExpiry } from './service-hours.js';
 import { PostgresSalesStore } from '../workspace/store.js';
 import { SALES_DOMAINS } from './profile.js';
 import { isAutonomousQuoteProfile } from './profile-v5.js';
@@ -94,7 +95,7 @@ import { catalogBuildStepCapability, catalogReplacementsCapability, graphReader,
 import { catalogWithFacts, type ProductFactsSource } from './product-facts.js';
 import type { CatalogDiscoverPort } from '@r4-adapters/catalog-http';
 import { checkoutPurchaseStatusCapability, checkoutRequestLinkCapability, checkoutStartPurchaseCapability } from '../capabilities/checkout.js';
-import { SALES_SHORT_OFFER_PROFILES, SALES_WEB_BAD_RATING_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_PROFILES, SALES_WEB_QUOTE_PROFILES, SALES_WEB_REPLY_FIRST_PROFILES, isSalesWebProfile, salesBadRatingFrame, salesWebAgentVersion, salesWebProfile } from './profile-web.js';
+import { SALES_SHORT_OFFER_PROFILES, SALES_TEAM_HOURS_PROFILES, SALES_WEB_BAD_RATING_PROFILES, SALES_WEB_EMAIL_REQUIRED_PROFILES, SALES_WEB_PROFILES, SALES_WEB_QUOTE_PROFILES, SALES_WEB_REPLY_FIRST_PROFILES, isSalesWebProfile, salesBadRatingFrame, salesWebAgentVersion, salesWebProfile } from './profile-web.js';
 import { LANE_CAPABILITY_IDS, SALES_WEB_AGENT_ID } from '../ids.js';
 import { MetaInboundAdapter, MetaOutboundAdapter, describeMetaChannelConfig, loadMetaChannelConfig, type MetaFetch, type MetaSurface } from '@r4-adapters/meta';
 import { SALES_META_PROFILES, isSalesMetaProfile, salesMetaAgentOf, salesMetaProfile } from './profile-meta.js';
@@ -296,7 +297,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
       throw new Error(`refusing production composition: ${profileLabel(profile)} binds Shipping REAL but no pc-carrier binding was provided (R4_SHIPPING_*)`);
     }
     if (!catalogReal) throw new Error(`refusing production composition: ${profileLabel(profile)} binds Shipping REAL without a REAL Catalog (the order basis reads Catalog)`);
-    if (capabilityAvailability(profile, CAPABILITY_IDS.shippingQuote).available) capabilities.register(progress(shippingCapability(options.shipping, catalog)));
+    if (capabilityAvailability(profile, CAPABILITY_IDS.shippingQuote).available) capabilities.register(progress(shippingCapability(options.shipping, catalog, process.env.R4_SHIPPING_ETA_HIDDEN_UNTIL)));
   }
   // Quote is bound only when the profile makes it REAL (v4): the Quote V2 HTTP adapter, never a fixture.
   // quote.create@2 verifies the approved snapshot against Catalog and Shipping, so both must be REAL too.
@@ -413,6 +414,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
         // (M3) Read-only; only when enabled AND the profile is one the owner allowed (@22; Quote V2 REAL there).
         ...(quoteRecoveryComposed(profile, options) ? [new SalesQuoteRecoveryContextSource({ conversation: options.store, sales, quotes: options.quotes!, windowDays: config.priorConversationDays })] : []),
         ...(storeKnowledge ? [new SalesStoreKnowledgeContextSource(options.storeKnowledge!, options.logger)] : []),
+        ...(SALES_TEAM_HOURS_PROFILES.has(profileLabel(profile)) ? [new SalesTeamHoursContextSource()] : []),
       ],
       actionPolicy: salesActionPolicyFor(profile),
       admission: controls,
@@ -421,7 +423,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
       // definition wait (durable, visible) instead of running with this profile's capabilities.
       servedAgents: [salesAgentOf(profile)],
       // (ADR-056 K3) The platform, not the model, makes these profiles' consultations non-pausing.
-      ...(SALES_NON_PAUSING_CONSULTATION_PROFILES.has(profileLabel(profile)) ? { consultationsWithoutPause: { expiry: salesConsultationExpiry } } : {}),
+      ...(SALES_NON_PAUSING_CONSULTATION_PROFILES.has(profileLabel(profile)) ? { consultationsWithoutPause: { expiry: profile.channel.id === WEB_CHANNEL_ID ? salesWebConsultationExpiry : salesConsultationExpiry } } : {}),
     },
   };
 }
