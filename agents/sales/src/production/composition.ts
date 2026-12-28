@@ -40,6 +40,8 @@ import { SALES_AGENT_ID, SALES_TASK_TYPE, AUTONOMOUS_QUOTE_CAPABILITY_IDS, CAPAB
 import { SALES_ROOT_GOAL } from '../goal.js';
 import { SalesWorkspaceContextSource } from '../workspace/context-source.js';
 import { SalesQuoteRecoveryContextSource } from '../workspace/quote-recovery-source.js';
+import { CustomerHistoryHttpClient, loadCustomerHistoryConfig } from '@r4-adapters/customer-history-http';
+import { CustomerHistoryContextSource, type CustomerHistorySourceOptions } from '../workspace/customer-history-source.js';
 import { SalesStoreKnowledgeContextSource, type StoreKnowledgeRead } from '../workspace/store-knowledge-source.js';
 import { SALES_QUOTE_LANE_V22_PROFILE_LABEL } from './profile-v22.js';
 import { SALES_QUOTE_LANE_V23_PROFILE_LABEL, SALES_STOCK_COUNT_PROFILES } from './profile-v23.js';
@@ -177,6 +179,8 @@ export interface SalesProductionWorkerOptions {
   readonly replyNotices?: Pick<ReplyNoticeStore, 'setNoticeAddress'>;
   /** (ADR-084) Customer Profile's store orders (StoreOrdersHttpClient); required when the selected profile grants customer.store_orders. */
   readonly storeOrders?: StoreOrdersDeps['orders'];
+  /** (ADR-091) What a signed-in visitor bought, shown only while the permission they gave in the conversation holds. Web chat only; absent: never read. */
+  readonly customerHistory?: Omit<CustomerHistorySourceOptions, 'onOutcome'>;
   /** (ADR-066) Master's import list and the presale catalog (incomingSources); required when the selected profile grants catalog.incoming. */
   readonly incoming?: IncomingSources;
   /** (R4-J4-R4) The R4_CUSTOMER_* configuration of the worker; required when the selected profile composes Customer and identity verification (v8). */
@@ -378,6 +382,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
   }
   // (ADR-081 N2) The contact's notice address, accepted only when they wrote it in this conversation.
   if (capabilityAvailability(profile, NOTICE_ADDRESS_CAPABILITY_ID).available) capabilities.registerWrite(noticeAddressCapability({ conversation: options.store, notices: options.replyNotices ?? null }));
+  if (options.customerHistory && profile.channel.id !== WEB_CHANNEL_ID) throw new Error(`refusing production composition: ${profileLabel(profile)} is not the web chat, the only channel with a verified store account and the permission control (ADR-091)`);
   const storeOrders = composeStoreOrders(profile, options, capabilities);
   const incoming = composeIncoming(profile, options, capabilities);
   // (R4-J4-R4) v8: the Customer reads and the identity verification; every other profile leaves Customer UNAVAILABLE.
@@ -413,6 +418,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
         // (M3) Read-only; only when enabled AND the profile is one the owner allowed (@22; Quote V2 REAL there).
         ...(quoteRecoveryComposed(profile, options) ? [new SalesQuoteRecoveryContextSource({ conversation: options.store, sales, quotes: options.quotes!, windowDays: config.priorConversationDays })] : []),
         ...(storeKnowledge ? [new SalesStoreKnowledgeContextSource(options.storeKnowledge!, options.logger)] : []),
+        ...(options.customerHistory ? [new CustomerHistoryContextSource({ ...options.customerHistory, onOutcome: (event) => options.logger.info({ event: 'sales.customer_history', ...event }, 'customer history decided') })] : []),
       ],
       actionPolicy: salesActionPolicyFor(profile),
       admission: controls,
@@ -616,23 +622,28 @@ export function composeSalesWebGateway(options: Omit<SalesGatewayOptions, 'fetch
   const budget = loadWebBudget(options.env);
   const fetchOption = options.fetch ? { fetch: options.fetch } : {};
   const notify = budget ? ntfyBudgetNotifier(options.env) : null;
+  // R4_SUGGESTION_REFERENCES=on: each product of a reply carries the engine's opaque reference, signed for the store. Off (default): replies go as before.
+  const references = options.env.R4_SUGGESTION_REFERENCES === 'on' ? new CustomerHistoryHttpClient({ config: loadCustomerHistoryConfig(options.env, { allowNetwork: config.allowNetwork }), fetch: (url, init) => fetch(url, init) }) : null;
+  if (references && !web.storeSession) throw new Error('R4_SUGGESTION_REFERENCES=on needs R4_WEB_STORE_SESSION_KEY (the store only accepts references signed with it)');
   return {
     ...(budget ? {
       startBudget: (log: (event: string, fields: Record<string, unknown>) => void) =>
         startWebBudgetReporter({ pool: options.pool, adapter: new WebOutboundAdapter(web, fetchOption), accountRef: web.accountRef, agentId: agent.agentId, config: budget, log, now, ...(notify ? { notify } : {}) }),
     } : {}),
-    describe: { ...describeWebChannelConfig(web), ...describeWebReplyNoticeConfig(notice), dailySpendCapUsd: budget ? String(budget.capUsd) : 'off', dailySpendCapAlerts: notify ? 'ntfy' : 'off' },
+    describe: { ...describeWebChannelConfig(web), ...describeWebReplyNoticeConfig(notice), suggestionReferences: references ? 'on' : 'off', dailySpendCapUsd: budget ? String(budget.capUsd) : 'off', dailySpendCapAlerts: notify ? 'ntfy' : 'off' },
     bindings: {
       production: options.production,
       profile,
       inbound: [new WebInboundAdapter(web)],
-      outbound: [new WebOutboundAdapter(web, fetchOption)],
+      outbound: [new WebOutboundAdapter(web, { ...fetchOption, ...(references ? { references: (ref, products) => references.references(ref, products) } : {}) })],
       taskFactory: salesConversationTaskFactory(options.pool, agent.version, agent.agentId),
       runFailureFallback: { text: SALES_WEB_RUN_FAILURE_FALLBACK_TEXT },
       // (ADR-077 T3) Observed only: how many follow-ups would be due on the website chat. Nothing is sent.
       contactObserved: salesObservedContact(options.pool, profile.channel.id),
       // (ADR-053 F2) The edge's bridge codes are recorded here; they are redeemed on WhatsApp.
       bridge: {},
+      // (ADR-091) The visitor's own choice about their past purchases, only with a notice configured.
+      ...(web.dataNoticeVersion ? { dataUse: { noticeVersion: web.dataNoticeVersion } } : {}),
       // (ADR-082 D1) A «mal» of the conversation wakes the agent, only for a web profile whose definition reads it.
       ...(SALES_WEB_BAD_RATING_PROFILES.has(profileLabel(profile)) ? { badRating: { profiles: [profileLabel(profile)], frame: salesBadRatingFrame } } : {}),
       retention: SALES_RETENTION,

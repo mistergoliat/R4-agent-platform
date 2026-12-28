@@ -36,6 +36,7 @@ const alias = {
   '@r4-adapters/quote-http': src('./adapters/domains/quote/http/src/index.ts'),
   '@r4-adapters/checkout-http': src('./adapters/domains/checkout/http/src/index.ts'),
   // R4-J4-R2: Customer Profile HTTP adapter (outside Core; bound by no profile: synthetic only).
+  '@r4-adapters/customer-history-http': src('./adapters/domains/customer-history/http/src/index.ts'),
   '@r4-adapters/customer-http': src('./adapters/domains/customer/http/src/index.ts'),
   // R4-J4-R3: Customer Identity Authority HTTP adapter (outside Core; synthetic, loopback only; bound by no production profile).
   '@r4-adapters/identity-http': src('./adapters/domains/identity/http/src/index.ts'),

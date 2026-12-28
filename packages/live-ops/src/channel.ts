@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { inputContextSchema, timestampSchema } from '@r4/contracts';
+import type { DataUseEvent } from './data-use.js';
 import { PROVIDER_STATUSES, type OutboundOrigin, type SubmissionResult } from './delivery.js';
 
 /**
@@ -198,6 +199,8 @@ export interface ParsedNotification {
   readonly verifiedAccounts?: readonly VerifiedAccountEvent[];
   /** (ADR-084) Why each account proof was dropped without effect (not verified, or not configured): for metrics only. */
   readonly droppedAccountProofs?: readonly string[];
+  /** (ADR-091) What the contact allowed or refused with the channel's own control. Never an input: the agent never sees it. */
+  readonly dataUse?: readonly DataUseEvent[];
 }
 
 export type HeaderBag = Readonly<Record<string, string | undefined>>;

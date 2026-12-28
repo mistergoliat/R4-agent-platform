@@ -5,6 +5,7 @@ import type {
   ContactBridgeEvent,
   ContactFeedbackEvent,
   ContactPresenceEvent,
+  DataUseEvent,
   FeedbackValue,
   HeaderBag,
   InboundChannelAdapter,
@@ -59,7 +60,11 @@ export interface WebChannelConfig {
   readonly maxSkewMs: number;
   /** (ADR-084) The key the store signs session proofs with, and the shop it names. Null: every proof is dropped. */
   readonly storeSession: { readonly key: string; readonly shop: string } | null;
+  /** (ADR-091) The notice the chat shows before asking to use past purchases. Null: a grant is refused (a refusal or a revocation never is). */
+  readonly dataNoticeVersion: string | null;
 }
+
+const NOTICE_VERSION = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 
 export function loadWebChannelConfig(env: Readonly<Record<string, string | undefined>>, options: { readonly allowNetwork: boolean }): WebChannelConfig {
   const accountRef = env.R4_WEB_ACCOUNT_REF?.trim() ?? '';
@@ -68,7 +73,10 @@ export function loadWebChannelConfig(env: Readonly<Record<string, string | undef
   const maxSkewMs = Number(env.R4_WEB_MAX_SKEW_MS ?? 300_000);
   const storeKey = env.R4_WEB_STORE_SESSION_KEY ?? '';
   const storeShop = env.R4_WEB_STORE_SESSION_SHOP?.trim() ?? '';
+  const dataNoticeVersion = env.R4_WEB_DATA_NOTICE_VERSION?.trim() || null;
   const problems: string[] = [];
+  if (dataNoticeVersion && !NOTICE_VERSION.test(dataNoticeVersion)) problems.push('R4_WEB_DATA_NOTICE_VERSION must be 1 to 40 characters of a-z, 0-9, dot, dash or underscore');
+  if (dataNoticeVersion && !storeKey) problems.push('R4_WEB_DATA_NOTICE_VERSION needs R4_WEB_STORE_SESSION_KEY (a permission needs a verified account)');
   if (!SLUG.test(accountRef)) problems.push('R4_WEB_ACCOUNT_REF must be a slug');
   if (sharedSecret.length < 32) problems.push('R4_WEB_SHARED_SECRET must have at least 32 characters');
   if (storeKey) {
@@ -90,12 +98,12 @@ export function loadWebChannelConfig(env: Readonly<Record<string, string | undef
   }
   if (!Number.isInteger(maxSkewMs) || maxSkewMs < 1_000 || maxSkewMs > 900_000) problems.push('R4_WEB_MAX_SKEW_MS must be an integer in [1000, 900000]');
   if (problems.length > 0) throw new Error(`invalid web channel configuration: ${problems.join('; ')}`);
-  return Object.freeze({ accountRef, sharedSecret, edgeUrl, maxSkewMs, storeSession: storeKey ? Object.freeze({ key: storeKey, shop: storeShop }) : null });
+  return Object.freeze({ accountRef, sharedSecret, edgeUrl, maxSkewMs, storeSession: storeKey ? Object.freeze({ key: storeKey, shop: storeShop }) : null, dataNoticeVersion });
 }
 
 /** Never echoes a secret. */
 export function describeWebChannelConfig(config: WebChannelConfig): Record<string, string> {
-  return { channel: WEB_CHANNEL_ID, accountRef: config.accountRef, edgeUrl: config.edgeUrl, sharedSecret: 'set', storeSession: config.storeSession ? `on (${config.storeSession.shop})` : 'off' };
+  return { channel: WEB_CHANNEL_ID, accountRef: config.accountRef, edgeUrl: config.edgeUrl, sharedSecret: 'set', storeSession: config.storeSession ? `on (${config.storeSession.shop})` : 'off', dataNotice: config.dataNoticeVersion ?? 'off' };
 }
 
 /** (ADR-084 D1) A store session proof holds 10 minutes from its issue; R4 allows 60 s of clock skew either way. */
@@ -113,6 +121,29 @@ export function signStoreSessionClaim(key: string, payload: Record<string, unkno
   const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   return `s1.${body}.${storeSessionMac(key, body)}`;
 }
+
+/** What a card of the chat carries to the store: the reference of one suggestion, for one product, in one conversation. */
+export interface SuggestionToken {
+  readonly suggestionId: string;
+  readonly productId: number;
+  readonly variantId: number;
+  readonly conversationRef: string;
+  /** Epoch seconds. */
+  readonly expiresAt: number;
+}
+/** `g1.<payload in base64url>.<HMAC-SHA256 in base64url>`, with the key the store and R4 share: the edge and the browser can only carry it. */
+export function signSuggestion(key: string, t: SuggestionToken): string {
+  const body = Buffer.from(JSON.stringify({ r: t.suggestionId, p: t.productId, a: t.variantId, c: t.conversationRef, e: t.expiresAt }), 'utf8').toString('base64url');
+  return `g1.${body}.${createHmac('sha256', key).update(`r4-suggestion|g1|${body}`, 'utf8').digest('base64url')}`;
+}
+const SUGGESTION_TTL_S = 12 * 3_600;
+/** The products a text shows as cards, in its order and without repeating one (the edge's own markers and limit). */
+export function citedProducts(text: string): { productKey: string; variantId: number }[] {
+  const out = new Map<string, { productKey: string; variantId: number }>();
+  for (const m of text.matchAll(/\[\[P([1-9]\d{0,8})(?:-V(\d{1,9}))?(?: ?x(?:10|[1-9]))?\]\]/g)) out.set(`${m[1]!}-${m[2] ?? '0'}`, { productKey: `P${m[1]!}`, variantId: Number(m[2] ?? 0) });
+  return [...out.values()].slice(0, 6);
+}
+export type SuggestionReferences = (conversationRef: string, products: readonly { productKey: string; variantId: number }[]) => Promise<readonly { productKey: string; variantId: number; suggestionId: string }[] | null>;
 
 export type StoreSessionVerification = { readonly ok: true; readonly issuedAt: string; readonly account: VerifiedAccount | null } | { readonly ok: false; readonly reason: string };
 
@@ -250,6 +281,7 @@ export class WebInboundAdapter implements InboundChannelAdapter {
     const feedback: ContactFeedbackEvent[] = [];
     const bridges: ContactBridgeEvent[] = [];
     const accounts: VerifiedAccountEvent[] = [];
+    const dataUse: DataUseEvent[] = [];
     const dropped: string[] = [];
     let payload: unknown;
     try {
@@ -295,6 +327,16 @@ export class WebInboundAdapter implements InboundChannelAdapter {
         }
         continue;
       }
+      // (ADR-091) The visitor's tap on the chat's own control. Only this purpose: a tap here never allows a message to them later.
+      if (e.type === 'data_use') {
+        const decision = e.decision === 'granted' || e.decision === 'denied' || e.decision === 'revoked' ? e.decision : null;
+        const notice = typeof e.noticeVersion === 'string' && NOTICE_VERSION.test(e.noticeVersion) ? e.noticeVersion : null;
+        if (typeof e.conversationRef !== 'string' || !REF.test(e.conversationRef) || !decision || e.purpose !== 'conversation_personalization') rejected.push({ providerEventId: id, reason: 'invalid_event' });
+        else if (!occurred || Number.isNaN(occurred.getTime())) rejected.push({ providerEventId: id, reason: 'invalid_timestamp' });
+        else if (decision === 'granted' && (notice === null || notice !== this.#config.dataNoticeVersion)) rejected.push({ providerEventId: id, reason: 'notice_not_current' });
+        else dataUse.push({ accountRef: this.#config.accountRef, conversationRef: e.conversationRef, eventId: id, purpose: 'conversation_personalization', decision, noticeVersion: notice, occurredAt: occurred.toISOString() });
+        continue;
+      }
       // (ADR-067 D1) A rating of the conversation or of one reply: closed lists, delivered apart, never an input.
       if (e.type === 'feedback') {
         const scope = e.scope === 'conversation' || e.scope === 'message' ? e.scope : null;
@@ -326,7 +368,7 @@ export class WebInboundAdapter implements InboundChannelAdapter {
     }
     return {
       inbound, statuses: [], rejected, ...(presence.length ? { presence } : {}), ...(feedback.length ? { feedback } : {}), ...(bridges.length ? { bridges } : {}),
-      ...(accounts.length ? { verifiedAccounts: accounts } : {}), ...(dropped.length ? { droppedAccountProofs: dropped } : {}),
+      ...(accounts.length ? { verifiedAccounts: accounts } : {}), ...(dropped.length ? { droppedAccountProofs: dropped } : {}), ...(dataUse.length ? { dataUse } : {}),
     };
   }
 }
@@ -351,9 +393,12 @@ export class WebOutboundAdapter implements OutboundChannelAdapter {
   readonly dedupesByIdempotencyKey = true;
   readonly #config: WebChannelConfig;
   readonly #fetch: WebFetch;
+  readonly #references: SuggestionReferences | null;
 
-  constructor(config: WebChannelConfig, options: { readonly fetch?: WebFetch } = {}) {
+  /** `references`: who issues the reference of each product a reply shows. Absent, or no answer: the reply goes without them. */
+  constructor(config: WebChannelConfig, options: { readonly fetch?: WebFetch; readonly references?: SuggestionReferences } = {}) {
     this.#config = config;
+    this.#references = options.references ?? null;
     this.#fetch = options.fetch ?? (globalThis.fetch);
   }
 
@@ -361,7 +406,7 @@ export class WebOutboundAdapter implements OutboundChannelAdapter {
     const started = Date.now();
     const result = (r: Omit<SubmissionResult, 'latencyMs'>): SubmissionResult => ({ ...r, latencyMs: Date.now() - started });
     if (submission.accountRef !== this.#config.accountRef) return result({ outcome: 'rejected', providerMessageId: null, httpStatus: null, errorClass: 'foreign_account', errorCode: null, retryAfterMs: null });
-    const body = { outboundId: submission.outboundId, idempotencyKey: submission.idempotencyKey, accountRef: submission.accountRef, conversationRef: submission.recipientRef, text: submission.text, ...(submission.origin === 'operator' ? { from: 'person', ...(submission.authorName ? { author: submission.authorName } : {}) } : {}) };
+    const body = { outboundId: submission.outboundId, idempotencyKey: submission.idempotencyKey, accountRef: submission.accountRef, conversationRef: submission.recipientRef, text: submission.text, ...(submission.origin === 'operator' ? { from: 'person', ...(submission.authorName ? { author: submission.authorName } : {}) } : await this.#suggestions(submission)) };
     const sent = await this.#post('/r4/v1/outbound', body, options.timeoutMs);
     if ('error' in sent) return result(sent.error);
     const { status, json } = sent;
@@ -373,6 +418,19 @@ export class WebOutboundAdapter implements OutboundChannelAdapter {
     if (status === 429) return result({ outcome: 'not_sent', providerMessageId: null, httpStatus: status, errorClass: 'rate_limited', errorCode, retryAfterMs: null });
     if ([400, 401, 403, 404].includes(status)) return result({ outcome: 'rejected', providerMessageId: null, httpStatus: status, errorClass: status === 404 ? 'conversation_not_found' : status === 400 ? 'invalid_request' : 'auth', errorCode, retryAfterMs: null });
     return result({ outcome: 'unknown', providerMessageId: null, httpStatus: status, errorClass: status >= 500 ? 'provider_5xx' : 'unexpected_status', errorCode, retryAfterMs: null });
+  }
+
+  /** Only for the agent's own replies: what a person of the team recommends is theirs. A suggestion never holds a reply back. */
+  async #suggestions(submission: OutboundSubmission): Promise<{ suggestions?: readonly { readonly id: number; readonly variantId: number; readonly token: string }[] }> {
+    const key = this.#config.storeSession?.key, products = this.#references && key ? citedProducts(submission.text) : [];
+    if (!this.#references || !key || products.length === 0) return {};
+    const issued = await this.#references(submission.recipientRef, products).catch(() => null);
+    if (!issued?.length) return {};
+    const expiresAt = Math.floor(Date.now() / 1000) + SUGGESTION_TTL_S;
+    return { suggestions: issued.map((s) => {
+      const id = Number(s.productKey.slice(1));
+      return { id, variantId: s.variantId, token: signSuggestion(key, { suggestionId: s.suggestionId, productId: id, variantId: s.variantId, conversationRef: submission.recipientRef, expiresAt }) };
+    }) };
   }
 
   async signalWorking(signal: { readonly accountRef: string; readonly providerEventId: string }, options: { readonly timeoutMs: number }): Promise<boolean> {
