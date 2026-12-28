@@ -504,21 +504,26 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
   async completionWithin(uow: ExecutionUnitOfWork, task: AgentTask, step: RunStep, events: PendingEvent[]): Promise<TurnCompletionVerdict> {
     const p = temporalOf(uow);
     const now = await p.now();
+    const humans = await p.listHumans(task.taskId);
     const blocked =
-      // A running task waits for no consultation: one still open was superseded by a takeover or a hold (G2).
-      (await p.listHumans(task.taskId)).some((h) => h.kind !== 'consultation' && (h.status === 'requested' || h.status === 'active')) ||
+      // A pausing consultation still open was superseded by a takeover or a hold (G2).
+      humans.some((h) => h.kind !== 'consultation' && (h.status === 'requested' || h.status === 'active')) ||
       (await uow.countUncertainActionExecutions(task.taskId)) > 0 ||
       (await p.terminalIntent(task.taskId)) !== null;
+    // (ADR-056) A consultation without pause outlives the turn that asked it. Ending the task would leave it on the
+    // team's list with nobody able to answer it (409 task_terminal), or drop an answer this run never saw.
+    const owed = humans.some((h) => h.kind === 'consultation' && h.status === 'requested' && h.payload.blocking === false) || (await p.hasUnseenConsultationOutcome(task.taskId, step.contextSnapshotId));
+    const done: TurnCompletionVerdict = owed ? { kind: 'answer_owed' } : { kind: 'complete' };
     const verdict = await this.#closureVerdict(p, task.taskId, step.contextSnapshotId);
     if (this.#options.turnGuard === 'observe') {
       const code = blocked ? 'turn_closure_blocked' : verdict.kind === 'unseen' ? 'turn_input_unseen' : verdict.kind === 'undelivered' ? TURN_CLOSURE_UNDELIVERED : verdict.kind === 'reconsider' ? TURN_REPLY_PENDING.code : null;
       if (code) await this.event(uow, task, verdict.kind === 'none' ? task.taskId : verdict.input.inputId, 'turn.closure.would_defer', now, events, { decision: 'complete', code, stepId: step.stepId });
-      return { kind: 'complete' };
+      return done;
     }
     if (blocked) throw new PlatformError('conflict', 'turn_closure_blocked', 'a task with an open human request, an uncertain effect or a terminal intent cannot complete');
     switch (verdict.kind) {
       case 'none':
-        return { kind: 'complete' };
+        return done;
       case 'unseen':
         return { kind: 'deferred', code: 'turn_input_unseen', inputId: verdict.input.inputId };
       case 'undelivered':
@@ -528,8 +533,16 @@ export class TemporalRuntime implements RunFailureHandoff, TurnCompletionGuard {
         return { kind: 'deferred', code: TURN_REPLY_PENDING.code, inputId: verdict.input.inputId };
       case 'ratified':
         await this.#closedWithoutReply(uow, task, 'complete', verdict, step.stepId, now, events);
-        return { kind: 'complete' };
+        return done;
     }
+  }
+
+  async waitForAnswerWithin(uow: ExecutionUnitOfWork, task: AgentTask, run: AgentRun, step: RunStep, actor: Principal, events: PendingEvent[]): Promise<AgentTask> {
+    const p = temporalOf(uow);
+    const now = await p.now();
+    const waiting = await transitionTaskWithin(uow, this.#options.ids, task, 'waiting', 'waiting', actor, task.correlationId, now, events);
+    const wait = await this.#openWait(uow, waiting, run.runId, 'WAIT_FOR_INPUT', null, null, now, events);
+    return (await p.hasUnseenConsultationOutcome(task.taskId, step.contextSnapshotId)) ? this.wakeWithin(uow, waiting, wait, 'human', now, events) : waiting;
   }
 
   /** A `wait` for input. UNSEEN is left to the existing horizon wake (F3); `observe` only records. */

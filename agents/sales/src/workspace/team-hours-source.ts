@@ -1,7 +1,7 @@
 import type { ContextContributionInput } from '@r4/contracts';
 import type { ContextSource, ContextSourceRequest } from '@r4/context-compiler';
 import { SALES_TASK_TYPE, TEAM_HOURS_SOURCE_ID } from '../ids.js';
-import { SALES_SERVICE_HOURS, salesServiceWindow } from '../production/service-hours.js';
+import { salesTeamAnswers } from '../production/service-hours.js';
 
 /**
  * (owner 2026-12-18 «quiero que sea un mensaje que el pesín diga») Outside the team's service hours (work calendar
@@ -9,16 +9,12 @@ import { SALES_SERVICE_HOURS, salesServiceWindow } from '../production/service-h
  * it consults the team. Inside service hours: no item (the call is unchanged). Platform data, never model output.
  */
 export const TEAM_HOURS_ABOUT =
-  'Team hours: our team is not answering now (outside service hours). If you consult the team, say it in that same reply with these words: «nuestro equipo está entrenando 💪 y te responderá» plus `answers`, by this same chat («por este mismo chat»).';
+  'Team hours: nobody of our team answers or calls now. Whenever the customer needs a person (you consult the team, give the contact, record a case or a request, or they ask to be called, to cancel, or report a problem), say in that same reply when the team answers, with these words: «nuestro equipo está entrenando 💪 y te responderá» plus `answers`, by this same chat («por este mismo chat»). For a complaint or a problem with an order leave out the joke: «nuestro equipo te responderá» plus `answers`. Never leave the day out.';
 
-const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
-
-/** Pure: the item's content at `now`, or null while the team answers. */
+/** Pure: the item's content at `now`, or null while the team answers. `answers` names the day (holidays and closed days included). */
 export function teamHoursContent(now: Date): { about: string; answers: string } | null {
-  const w = salesServiceWindow(now);
-  if (w.open) return null;
-  const day = w.reopens === 'today' ? 'hoy' : 'el siguiente día hábil';
-  return { about: TEAM_HOURS_ABOUT, answers: `${day}, entre las ${hh(SALES_SERVICE_HOURS.opens)} y las ${hh(SALES_SERVICE_HOURS.closes)}` };
+  const answers = salesTeamAnswers(now);
+  return answers && { about: TEAM_HOURS_ABOUT, answers: answers.text };
 }
 
 export class SalesTeamHoursContextSource implements ContextSource {

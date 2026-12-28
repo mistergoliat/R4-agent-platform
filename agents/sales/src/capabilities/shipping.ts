@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { CatalogPort, ShippingService } from '@r4-adapters/domains';
 import type { CapabilityRegistration } from '@r4/capability-runtime';
 import { CAPABILITY_IDS, SCOPES } from '../ids.js';
+import { chileDay } from '../production/work-calendar.js';
 import { domainRead, itemQuantitySchema, moneySchema, readDefinition } from './common.js';
 import { referenceLowestGross, resolveOrderBasis } from './shipping-basis.js';
 
@@ -56,8 +57,13 @@ export const shippingQuoteOutput = z.strictObject({
  * Structured arguments in, the Shipping owner's prices out (R4-J2B). For
  * basis=order the weight and declared value are resolved from the Catalog
  * owner, never taken from the model. Logistics never live in the prompt.
+ *
+ * `etaHiddenUntil` (R4_SHIPPING_ETA_HIDDEN_UNTIL, a Chilean day, inclusive): in the store's special events (Christmas,
+ * Cyber, Black Friday) every delivery takes more days than the owner counts, so until that day the offers carry no date
+ * and the signed terms answer. Unset: the owner's dates, as always.
  */
-export function shippingCapability(shipping: ShippingService, catalog: CatalogPort): CapabilityRegistration<z.infer<typeof shippingQuoteInput>, z.infer<typeof shippingQuoteOutput>> {
+export function shippingCapability(shipping: ShippingService, catalog: CatalogPort, etaHiddenUntil = ''): CapabilityRegistration<z.infer<typeof shippingQuoteInput>, z.infer<typeof shippingQuoteOutput>> {
+  if (etaHiddenUntil && !/^\d{4}-\d{2}-\d{2}$/.test(etaHiddenUntil)) throw new Error('refusing: R4_SHIPPING_ETA_HIDDEN_UNTIL must be a day, YYYY-MM-DD');
   return {
     definition: readDefinition({
       capabilityId: CAPABILITY_IDS.shippingQuote,
@@ -74,11 +80,12 @@ export function shippingCapability(shipping: ShippingService, catalog: CatalogPo
         const items = input.basis === 'order' ? (input.items ?? []) : [];
         const basis = input.basis === 'order' ? { type: 'order' as const, ...(await resolveOrderBasis(catalog, items, { signal: context.signal })) } : { type: 'reference' as const };
         const quote = await shipping.quote({ destination: { commune: input.destination.commune }, basis }, { signal: context.signal });
+        const noDates = chileDay(new Date(quote.asOf)) <= etaHiddenUntil;
         const offers = quote.offers.map((o) => ({
           carrierName: o.carrierName,
           serviceType: o.serviceType,
           price: { ownerNet: { ...o.price.ownerNet }, tax: { ...o.price.tax }, customerGross: { ...o.price.customerGross }, grossDerivedBy: o.price.grossDerivedBy },
-          estimatedDelivery: o.estimatedDelivery,
+          estimatedDelivery: noDates ? null : o.estimatedDelivery,
           ownerPosition: o.ownerPosition,
         }));
         return {

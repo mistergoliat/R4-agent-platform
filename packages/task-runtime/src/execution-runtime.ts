@@ -101,6 +101,8 @@ export interface RunFailureHandoff {
 /** (R4-J4-R7-2) What the Turn Completion Guard establishes about a `complete`. */
 export type TurnCompletionVerdict =
   | { readonly kind: 'complete' }
+  /** (ADR-056) The team still owes the participant an answer: the run ends as decided, the task waits instead of ending. */
+  | { readonly kind: 'answer_owed' }
   /** The run ends as decided, the task does not: still running, no active run, the next claim starts a new run. */
   | { readonly kind: 'deferred'; readonly code: 'turn_input_unseen' | 'turn_reply_pending'; readonly inputId: string };
 
@@ -111,6 +113,8 @@ export type TurnCompletionVerdict =
  */
 export interface TurnCompletionGuard {
   completionWithin(uow: ExecutionUnitOfWork, task: AgentTask, step: RunStep, events: PendingEvent[]): Promise<TurnCompletionVerdict>;
+  /** `answer_owed`: the task waits for its participant; the team's answer (or its expiry) wakes it. */
+  waitForAnswerWithin(uow: ExecutionUnitOfWork, task: AgentTask, run: AgentRun, step: RunStep, actor: Principal, events: PendingEvent[]): Promise<AgentTask>;
 }
 
 export interface ClaimCommand {
@@ -695,7 +699,9 @@ export class ExecutionRuntime {
       const actor = workerPrincipal(token.owner);
       const base = { taskId: owned.task.taskId, runId: run.runId, agentId: owned.task.agentId, workerId: token.owner, terminationReason: reason, failureClass: run.termination?.failureClass ?? null, code: run.termination?.code ?? null };
       let task: AgentTask;
-      if (deferred) {
+      if (guarded?.kind === 'answer_owed') {
+        task = await this.#turnGuard!.waitForAnswerWithin(uow, owned.task, run, finalStep!, actor, events);
+      } else if (deferred) {
         // R4-J4-R7-2: the completion is deferred; still running, no active run: the next claim starts a new run.
         task = owned.task;
         events.push(['turn.closure.deferred', { ...base, code: deferred.code, inputId: deferred.inputId }]);

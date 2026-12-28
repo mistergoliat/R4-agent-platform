@@ -53,7 +53,7 @@ import { SALES_QUOTE_LANE_V29_PROFILE_LABEL } from './profile-v29.js';
 import { SALES_QUOTE_LANE_V30_PROFILE_LABEL } from './profile-v30.js';
 import { SALES_QUOTE_LANE_V31_PROFILE_LABEL, SALES_STORE_KNOWLEDGE_PROFILES } from './profile-v31.js';
 import { SALES_NEXT_VERSION_PROFILES, SALES_QUOTE_LANE_V32_PROFILE_LABEL } from './profile-v32.js';
-import { salesConsultationExpiry } from './service-hours.js';
+import { salesConsultationExpiry, salesWebConsultationExpiry } from './service-hours.js';
 import { PostgresSalesStore } from '../workspace/store.js';
 import { SALES_DOMAINS } from './profile.js';
 import { isAutonomousQuoteProfile } from './profile-v5.js';
@@ -297,7 +297,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
       throw new Error(`refusing production composition: ${profileLabel(profile)} binds Shipping REAL but no pc-carrier binding was provided (R4_SHIPPING_*)`);
     }
     if (!catalogReal) throw new Error(`refusing production composition: ${profileLabel(profile)} binds Shipping REAL without a REAL Catalog (the order basis reads Catalog)`);
-    if (capabilityAvailability(profile, CAPABILITY_IDS.shippingQuote).available) capabilities.register(progress(shippingCapability(options.shipping, catalog)));
+    if (capabilityAvailability(profile, CAPABILITY_IDS.shippingQuote).available) capabilities.register(progress(shippingCapability(options.shipping, catalog, process.env.R4_SHIPPING_ETA_HIDDEN_UNTIL)));
   }
   // Quote is bound only when the profile makes it REAL (v4): the Quote V2 HTTP adapter, never a fixture.
   // quote.create@2 verifies the approved snapshot against Catalog and Shipping, so both must be REAL too.
@@ -423,7 +423,7 @@ export function composeSalesProductionWorker(options: SalesProductionWorkerOptio
       // definition wait (durable, visible) instead of running with this profile's capabilities.
       servedAgents: [salesAgentOf(profile)],
       // (ADR-056 K3) The platform, not the model, makes these profiles' consultations non-pausing.
-      ...(SALES_NON_PAUSING_CONSULTATION_PROFILES.has(profileLabel(profile)) ? { consultationsWithoutPause: { expiry: salesConsultationExpiry } } : {}),
+      ...(SALES_NON_PAUSING_CONSULTATION_PROFILES.has(profileLabel(profile)) ? { consultationsWithoutPause: { expiry: profile.channel.id === WEB_CHANNEL_ID ? salesWebConsultationExpiry : salesConsultationExpiry } } : {}),
     },
   };
 }

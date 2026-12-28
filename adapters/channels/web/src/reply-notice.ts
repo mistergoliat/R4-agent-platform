@@ -67,16 +67,18 @@ const cleanName = (s: string | null) => (s ?? '').replace(/[\r\n<>"]/g, ' ').rep
 
 /**
  * The notice's subject, text and HTML: a fixed platform template in the store's look (table layout and inline styles,
- * so mail clients render it). `site` is the store's domain (the sender's), shown in the footer. Exported for tests.
+ * so mail clients render it). `site` is the store's domain (the sender's), shown in the footer. Without a person's name
+ * (the agent wrote it) it only says there is a new message. Exported for tests.
  */
 export function replyNoticeContent(brand: string, authorName: string | null, link: string, site?: string): { subject: string; text: string; html: string } {
-  const who = cleanName(authorName) || 'El equipo';
-  const subject = `${who} te respondió en el chat de ${brand}`;
+  const name = cleanName(authorName);
+  const [who, did] = name ? [name, ' te respondió'] : ['Tienes un mensaje nuevo', ''];
+  const subject = `${who}${did} en el chat de ${brand}`;
   const footer = site ? `${brand} · ${site}` : brand;
   const text = [
     'Hola:',
     '',
-    `${who} te respondió en el chat de ${brand}.`,
+    `${subject}.`,
     '',
     'Para leer la respuesta y seguir la conversación, abre este enlace:',
     link,
@@ -92,13 +94,13 @@ export function replyNoticeContent(brand: string, authorName: string | null, lin
   const siteLink = site ? `<a href="https://${escapeHtml(site)}" style="color:#888888;text-decoration:none">${escapeHtml(site)}</a>` : '';
   const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(subject)}</title></head>`
     + `<body style="margin:0;padding:0;background:#f2f2f2">`
-    + `<div style="display:none;max-height:0;overflow:hidden;opacity:0">${w} te respondió en el chat de ${b}</div>`
+    + `<div style="display:none;max-height:0;overflow:hidden;opacity:0">${w}${did} en el chat de ${b}</div>`
     + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f2f2f2"><tr><td align="center" style="padding:24px 12px">`
     + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:#ffffff;border-radius:8px">`
     + `<tr><td style="padding:22px 32px;border-bottom:3px solid #e6007e;${font};font-size:22px;font-weight:700;color:#222222;letter-spacing:.3px">${b}</td></tr>`
     + `<tr><td style="padding:28px 32px 8px;${font};font-size:16px;line-height:1.55;color:#333333">`
     + `<p style="margin:0 0 14px">Hola:</p>`
-    + `<p style="margin:0 0 14px"><strong style="color:#e6007e">${w}</strong> te respondió en el chat de ${b}.</p>`
+    + `<p style="margin:0 0 14px"><strong style="color:#e6007e">${w}</strong>${did} en el chat de ${b}.</p>`
     + `<p style="margin:0">Para leer la respuesta y seguir la conversación:</p></td></tr>`
     + `<tr><td align="center" style="padding:22px 32px">`
     + `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" bgcolor="#e6007e" style="border-radius:6px">`

@@ -482,7 +482,7 @@ export const SALES_WEB_PROFILE_V47: ProductionProfile = Object.freeze({
 } satisfies ProductionProfile);
 
 /** (@46) Profiles whose calls carry the team-hours item outside service hours (workspace/team-hours-source.ts). */
-export const SALES_TEAM_HOURS_PROFILES: ReadonlySet<string> = new Set(['sales-web@46', 'sales-web@47']);
+export const SALES_TEAM_HOURS_PROFILES: ReadonlySet<string> = new Set(['sales-web@44', 'sales-web@46', 'sales-web@47']);
 
 /** (@44) Profiles whose quote offer is the short template v3 (quote.preview@6, quote.create@7). */
 export const SALES_SHORT_OFFER_PROFILES: ReadonlySet<string> = new Set(['sales-web@44', 'sales-web@45', 'sales-web@46', 'sales-web@47']);

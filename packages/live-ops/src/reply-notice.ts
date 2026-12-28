@@ -3,8 +3,9 @@ import type { ThreadEntry } from './ports.js';
 
 /**
  * (ADR-081 D3) The «someone replied» notice: when a person of the team writes to a contact who has left the conversation,
- * one email per absence with a link back to that conversation. Generic channel primitive: no agent or domain semantics.
- * The channel adapter builds the link and the message; Core decides only who is due, once, durably.
+ * or the agent tells them how their question to the team ended, one email per absence with a link back to that
+ * conversation. Generic channel primitive: no agent or domain semantics. The channel adapter builds the link and the
+ * message; Core decides only who is due, once, durably.
  */
 
 /** One mailbox, strict: no spaces, no list or comment syntax, exactly one @. */
@@ -30,7 +31,7 @@ export function acceptNoticeAddress(thread: readonly Pick<ThreadEntry, 'kind' | 
   return contactAddresses(thread).includes(address) ? { ok: true, address } : { ok: false, code: 'address_not_from_contact' };
 }
 
-/** A contact due a notice: away, with a notice address, and written to by a person since leaving. */
+/** A contact due a notice: away, with a notice address, and written to since leaving (see ReplyNoticeStore). */
 export interface DueReplyNotice {
   readonly bindingId: string;
   readonly taskId: string | null;
@@ -38,14 +39,17 @@ export interface DueReplyNotice {
   readonly address: string;
   /** When the contact went away: with the binding, the identity of the notice (one per absence). */
   readonly absenceAt: string;
-  /** The name of the first person who wrote since then (null: none recorded). */
+  /** The name of the first person who wrote since then (null: none recorded, or the agent wrote it). */
   readonly authorName: string | null;
 }
 
 export interface ReplyNoticeStore {
   /** Records the accepted address on the open binding of the task. False when the task has no open binding. */
   setNoticeAddress(taskId: string, address: string): Promise<boolean>;
-  /** Contacts of `channel` away for whom a person wrote at least `delayMs` ago, after they left, with no notice yet. */
+  /**
+   * Contacts of `channel` away, with no notice yet, for whom at least `delayMs` ago and after they left a person wrote, or
+   * the agent did once a question to the team was answered or expired.
+   */
   dueReplyNotices(options: { readonly channel: string; readonly delayMs: number; readonly limit: number }): Promise<DueReplyNotice[]>;
   /** Writes the notice as 'sending' BEFORE any send. Null when this absence already has one (another sweep won). */
   claimReplyNotice(notice: DueReplyNotice): Promise<string | null>;

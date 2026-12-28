@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CapabilityDefinition } from '@r4/contracts';
 import { createSilentLogger } from '@r4/observability';
 import { loadProductionConfig, profileFingerprint, profileLabel, type ProductionStore } from '@r4/live-ops';
@@ -34,6 +34,7 @@ import {
   loadSalesWebAgentDefinition,
   salesActionPolicyFor,
   salesAgentOf,
+  salesWebConsultationExpiry,
 } from '@r4-sales/agent/production';
 
 /**
@@ -77,6 +78,16 @@ describe('sales-web@44: sales-web@42 with the short offer and a quote in fewer s
     expect([...SALES_SHORT_OFFER_PROFILES]).toEqual(['sales-web@44', 'sales-web@45', 'sales-web@46', 'sales-web@47']);
     expect(SALES_WEB_PROFILES.map(profileLabel)).toContain('sales-web@44');
     expect(CANARY_PROFILES.map(profileLabel)).not.toContain('sales-web@44');
+  });
+
+  it('(owner 2026-12-23) a question asked out of hours stays open until the hours the customer was told, and the delivery dates can be hidden by a setting', () => {
+    expect(composeSalesProductionWorker(options('sales-web@44')).bindings.consultationsWithoutPause).toEqual({ expiry: salesWebConsultationExpiry });
+    vi.stubEnv('R4_SHIPPING_ETA_HIDDEN_UNTIL', '8 de enero');
+    try {
+      expect(() => composeSalesProductionWorker(options('sales-web@44'))).toThrow(/R4_SHIPPING_ETA_HIDDEN_UNTIL/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('composes quote.preview@6 and quote.create@7 instead of @5 and @6; nothing else moves', () => {

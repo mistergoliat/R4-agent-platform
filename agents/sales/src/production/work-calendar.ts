@@ -104,6 +104,9 @@ export async function readSalesWorkCalendar(config: SalesWorkCalendarConfig, now
 
 /** Reads the calendar now and every hour in the background (nothing when it is not configured). */
 export function startSalesWorkCalendar(env: Readonly<Record<string, string | undefined>>, logger: StructuredLogger, fetchImpl?: CalendarFetch): void {
+  // Days off written by hand (`2026-12-30,2026-12-31`): what holds until the calendar answers (its answer for a day wins),
+  // and, without the calendar's settings, a day off to try in QA.
+  if (env.R4_WORK_CALENDAR_CLOSED_DAYS) setSalesClosings(new Map((env.R4_WORK_CALENDAR_CLOSED_DAYS.match(/\d{4}-\d{2}-\d{2}/g) ?? []).map((day) => [day, 0])));
   const config = loadSalesWorkCalendar(env);
   if (!config) return;
   let shown = '';
